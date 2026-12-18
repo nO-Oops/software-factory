@@ -1,0 +1,25 @@
+# Registre des décisions — Software Factory V1
+
+Document vivant : toute modification actée du cahier des charges doit y être consignée.
+Chaque décision dispose d'un ADR détaillé (contexte, conséquences) dans
+[`docs/adr/`](docs/adr/) ; les deux documents évoluent ensemble.
+
+| Date | Décision | Statut | Conséquences |
+|------|----------|--------|--------------|
+| 2026-12-18 | **D1** — Restauration depuis `archived` | HORS V1 | `archived` est un état terminal ; table de transitions figée, extension future possible sans rupture. |
+| 2026-12-18 | **D2** — Stockage plat `projects/<project_id>/` | ACTÉ | Le statut vit uniquement dans `project.yaml` ; l'archivage ne déplace pas le répertoire. Source de vérité unique. |
+| 2026-12-18 | **D3** — Frontend | **HTMX** (révision de la proposition React/TS) | Templates serveur Jinja2 + `htmx.min.js` servi statiquement (vendorisé, pas de CDN ni de chaîne Node). L'API JSON reste le contrat principal ; l'UI consomme des fragments HTML. Jalon E6 adapté en conséquence. |
+| 2026-12-18 | **D4** — Temporal | ABSENT du code V1 | Aucun dossier `workflows/activities/workers` créé. La frontière de modules (`api → services → filesystem`) permet de le brancher plus tard sans refactor. |
+| 2026-12-18 | **D5** — Authentification | AUCUNE en V1 | Bind par défaut `127.0.0.1`, acteur des événements = `system`. À traiter avant toute exposition réseau. |
+| 2026-12-18 | **D6** — Identifiant projet | FOURNI par le client | Slug validé `^[a-z0-9]+(?:-[a-z0-9]+)*$`, ≤ 64 caractères. Immuables après création. |
+| 2026-12-18 | **D7** — Champs YAML inconnus | REFUSÉS (`extra="forbid"`) | Rigueur maximale ; toute migration de schéma devra prévoir une étape d'assouplissement. |
+| 2026-12-18 | **D8** — `/status` vs `/archive` | DEUX endpoints, UNE règle | `/archive` est une façade appelant la même transition validée par le service. |
+| 2026-12-18 | **D9** — Métadonnées | Forme contrôlée | Carte plate `str → str \| list[str]`, ≤ 32 clés, valeurs ≤ 500 caractères, listes ≤ 32 éléments. Pas de structures imbriquées, pas de secrets. |
+| 2026-12-18 | **D10** — Emplacement du dépôt | `/Users/oops/Projects/software-factory/` | Dépôt neuf ; `software-production-platform/` (hors périmètre V1) n'est pas importé, seulement inspirant. |
+
+## Notes techniques annexes
+
+- Dates toujours stockées en UTC ISO-8601 avec suffixe `Z` (sérialisation), tolérance à l'ingestion pour les dates naïves (interprétées comme UTC).
+- Historique : fichier JSONL append-only `projects/<id>/.orchestrator/history/events.jsonl`, écriture best-effort (l'audit ne doit jamais corrompre l'état courant).
+- Verrouillage concurrent : `fcntl.flock` par projet (cible macOS/Linux ; limitation Windows documentée).
+- Cibles de qualité : `pytest` (unitaires + intégration + API), `ruff`, `mypy` sur `src/`.

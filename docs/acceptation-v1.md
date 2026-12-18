@@ -1,0 +1,50 @@
+# Critères d'acceptation V1 — matrice de traçabilité
+
+Référence : §14 du cahier des charges
+([`specifications/software_factory_v1_gestion_projets.md`](../specifications/software_factory_v1_gestion_projets.md)).
+Les 14 scénarios sont tous couverts automatiquement par la suite pytest
+(173 tests) et recoupés par des preuves « réelles » (serveur uvicorn, script
+curl, sonde de concurrence).
+
+Légende des colonnes : *Tests* = fonctions pytest concernées (préfixe de
+fichier omis quand évident).
+
+| # | Scénario (§14) | Tests automatisés |
+|---|----------------|-------------------|
+| 1 | Créer un projet valide | `test_api_projects.py::creation_projet_valide` ; `test_project_service.py::creation_valide_persiste_un_projet_draft` ; `test_filesystem_repository.py::save_new_cree_les_artefacts_attendus` |
+| 2 | Refuser un identifiant déjà existant | `test_api_projects.py::creation_identifiant_duplique_refusee` ; `test_filesystem_repository.py::save_new_doublon_refuse` ; `test_project_service.py::identifiant_deja_utilis_est_refuse` ; UI : `test_web_ui.py::creation_en_double_affiche_un_bandeau_sans_perdre_la_saisie` |
+| 3 | Lister les projets existants | `test_api_projects.py::liste_tri_and_pagination`, `::parametres_de_page_hors_limites_refuses` ; `test_project_service.py::liste_ordonnee_de_la_plus_recente_a_la_plus_ancienne`, `::ex_aequo_d_horodatage_departage_par_identifiant` ; UI : `test_web_ui.py::liste_ordonee_des_projets_avec_liens` |
+| 4 | Consulter un projet par son identifiant | `test_api_projects.py::consulter_projet_connu`, `::consulter_projet_inconnu_404_sans_fuite` ; `test_project_service.py::consulter_un_projet_inconnu_leve_introuvable` |
+| 5 | Modifier sa description | `test_api_projects.py::modifier_la_description` ; `test_project_service.py::modifier_la_description`, `::description_nulle_efface_la_description` |
+| 6 | Modifier ses métadonnées | `test_api_projects.py::modifier_les_metadonnees` ; `test_project_service.py::modifier_les_metadonnees`, `::remplacement_complet_des_metadonnees_permis` ; bornes : `test_models.py::formes_de_metadonnees_refusees` et dérivés ; UI : `test_web_ui.py::modification_enregistree_et_tracee_dans_l_historique` |
+| 7 | Changer son statut selon les transitions autorisées | `test_api_projects.py::changement_statut_autorise` ; `test_project_service.py::transitions_autorises` ; `test_models.py::matrice_de_transitions_complete` |
+| 8 | Refuser une transition interdite | `test_api_projects.py::changement_statut_interdit_409` ; `test_project_service.py::transitions_interdites_refusees` ; `test_models.py::auto_transition_interdite` ; UI : `test_web_ui.py::transition_interdite_renvoie_une_carte_inchangee_avec_erreur` |
+| 9 | Archiver un projet sans perdre ses données | `test_api_projects.py::archivage_puis_terminal_sans_restauration` ; `test_project_service.py::archivage_conserve_toutes_les_donnees`, `::projet_archive_est_terminal_en_v1`, `::archivage_et_statut_emettent_le_meme_evenement` |
+| 10 | Redémarrer l'application et retrouver les projets | `test_api_projects.py::redemarrage_visibilise_les_projets` ; `test_filesystem_repository.py::redemarrage_retrouve_les_projets` ; `test_project_service.py::nouveau_service_sur_meme_racine_retrouve_tout` |
+| 11 | Gérer proprement un fichier `project.yaml` invalide | `test_api_projects.py::integrite_propre_puis_anomalie_signalee` ; `test_filesystem_repository.py::yaml_corrompu_lev_e_erreur_metier`, `::schema_invalide_rejete_proprement`, `::manifeste_corrompu_detecte_et_signale`, `::balayage_ignore_les_projets_corrompus`, `::manifest_absent_signale` |
+| 12 | Empêcher un identifiant ou chemin malveillant de sortir du stockage | `test_api_projects.py::creation_identifiant_invalide_refusee`, `::identifiant_malforme_en_url_reste_sobre` ; `test_filesystem_repository.py::identifiants_non_slug_refuses`, `::symlink_vers_exterieur_refuse`, `::exists_sur_identifiant_malfarme_est_faux` ; `test_models.py::identifiants_invalides_rejetes` |
+| 13 | Erreur d'écriture sans fichier partiellement écrit | `test_filesystem_repository.py::echec_de_replace_ne_laisse_aucun_fichier_partiel` (rollback `shutil.rmtree`), `::manifest_trop_volumineux_refuse` ; preuve réelle : sonde de concurrence ci-dessous |
+| 14 | L'API ne révèle ni chemins locaux ni traces internes | `test_api_projects.py::aucune_reponse_derreur_ne_divulgue_le_stockage`, `::exception_imprevue_repond_par_un_500_generic` ; UI : `test_web_ui.py::detail_introuvable_repond_404_sobre` |
+
+## Preuves complémentaires (hors pytest)
+
+| Preuve | Contenu | Résultat constaté |
+|--------|---------|-------------------|
+| `scripts/e2e_demo.sh` (E5) | 12 vérifications curl contre un vrai serveur uvicorn isolé (`SOFTWARE_FACTORY_CONFIG`) : santé, création, doublon, pagination, PATCH, transitions, archivage, restauration refusée, historique, intégrité | **12 succès, 0 échec** |
+| Sonde de concurrence (E5) | 2 processus Python distincts effectuant chacun 15 mises à jour du même projet | **30/30 événements tracés, 0 anomalie**, écritures sérialisées par verrou `flock` |
+| Démo UI live (E6) | Serveur réel : formulaire natif, fragment HTMX, statiques vendorisés | POST → **303**, fragment `<div id="zone-carte">` échangé, `/static/*` → 200 |
+
+## Comment rejouer
+
+```bash
+source .venv/bin/activate
+pytest -q                          # 173 tests
+ruff check src tests               # lint
+mypy src                           # typage
+
+# Démo API bout-en-bout (serveur isolé sur le port 8123)
+mkdir -p /tmp/sf-demo && printf 'storage:\n  projects_root: /tmp/sf-demo/projects\n' > /tmp/sf-demo/application.yaml
+SOFTWARE_FACTORY_CONFIG=/tmp/sf-demo/application.yaml \
+  uvicorn orchestrator.api.main:app --port 8123 &
+scripts/e2e_demo.sh                # 12 vérifications curl
+```

@@ -1,0 +1,4 @@
+{# Bandeaux de retour utilisateur : réutilisé par les pages complètes et le
+   fragment HTMX, afin qu'un échange de fragment affiche lui aussi les messages. #}
+{% if info %}<p class="flash info">{{ info }}</p>{% endif %}
+{% if erreur %}<p class="flash erreur">{{ erreur }}</p>{% endif %}

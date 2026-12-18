@@ -1,0 +1,12 @@
+# Configuration applicative — Software Factory V1
+# Les chemins relatifs sont résolués depuis la racine du dépôt.
+
+storage:
+  projects_root: projects
+
+server:
+  host: 127.0.0.1   # V1 sans authentification (décision D5) : écoute locale uniquement
+  port: 8000
+
+logging:
+  level: INFO

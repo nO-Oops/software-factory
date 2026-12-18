@@ -1,0 +1,134 @@
+/* Software Factory V1 — feuille de style minimale de l'UI HTMX (jalon E6). */
+
+:root {
+  --encre: #1c2333;
+  --fond: #f6f7fb;
+  --carte: #ffffff;
+  --ligne: #dfe3ee;
+  --accent: #2f5fd0;
+  --vert: #1e7e45;
+  --orange: #b25e09;
+  --gris: #5a6478;
+  --rouge: #b3261e;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--encre);
+  background: var(--fond);
+  line-height: 1.5;
+}
+
+.bandeau {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.9rem 1.5rem;
+  background: var(--carte);
+  border-bottom: 1px solid var(--ligne);
+}
+
+.marque { font-weight: 700; font-size: 1.05rem; color: var(--encre); text-decoration: none; }
+.marque span { font-weight: 400; color: var(--gris); font-size: 0.85rem; margin-left: 0.5rem; }
+.bandeau nav a { color: var(--accent); text-decoration: none; font-size: 0.9rem; }
+
+main { max-width: 960px; margin: 1.5rem auto 3rem; padding: 0 1rem; }
+
+footer {
+  max-width: 960px;
+  margin: 0 auto 2rem;
+  padding: 0 1rem;
+  color: var(--gris);
+  font-size: 0.8rem;
+}
+
+h1 { font-size: 1.4rem; margin: 0.4rem 0 1rem; }
+h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+
+.carte {
+  background: var(--carte);
+  border: 1px solid var(--ligne);
+  border-radius: 10px;
+  padding: 1.2rem 1.4rem;
+}
+
+table { width: 100%; border-collapse: collapse; background: var(--carte); }
+
+th, td {
+  text-align: left;
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--ligne);
+  font-size: 0.92rem;
+}
+
+th { color: var(--gris); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.03em; }
+
+tbody tr:hover { background: #f0f3fa; }
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge-draft { background: #e8eaf1; color: var(--gris); }
+.badge-active { background: #dcf3e4; color: var(--vert); }
+.badge-blocked { background: #fbeedd; color: var(--orange); }
+.badge-archived { background: #e3e0ea; color: #4a4458; }
+
+.flash { padding: 0.6rem 0.9rem; border-radius: 8px; margin: 0 0 1rem; font-size: 0.92rem; }
+.flash.info { background: #e2ecfd; color: #1d4ed8; }
+.flash.erreur { background: #fdecea; color: var(--rouge); }
+
+.note { color: var(--gris); font-style: italic; }
+
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0; }
+
+.bouton {
+  display: inline-block;
+  padding: 0.42rem 0.9rem;
+  border: 1px solid var(--ligne);
+  border-radius: 8px;
+  background: var(--carte);
+  color: var(--encre);
+  font-size: 0.9rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.bouton:hover { border-color: var(--accent); color: var(--accent); }
+
+.bouton-principal { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bouton-principal:hover { background: #244ca8; color: #fff; }
+
+.formulaire { background: var(--carte); border: 1px solid var(--ligne); border-radius: 10px; padding: 1.2rem 1.4rem; }
+.formulaire label { display: block; margin-bottom: 0.9rem; font-weight: 600; font-size: 0.9rem; }
+.formulaire input, .formulaire textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--ligne);
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 400;
+}
+.formulaire input:focus, .formulaire textarea:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+
+.aide { color: var(--gris); font-size: 0.8rem; margin: -0.5rem 0 0.9rem; }
+
+dl { display: grid; grid-template-columns: 9rem 1fr; gap: 0.35rem 1rem; margin: 0.8rem 0; }
+dt { color: var(--gris); font-size: 0.85rem; }
+dd { margin: 0; font-size: 0.95rem; }
+dd pre { margin: 0; background: var(--fond); padding: 0.5rem; border-radius: 6px; font-size: 0.82rem; overflow-x: auto; }
+
+.entete-liste { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+
+.actions form { margin: 0; }
+h1 .badge { margin-left: 0.4rem; vertical-align: middle; }

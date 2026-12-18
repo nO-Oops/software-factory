@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block titre %}{{ "Nouveau projet" if mode == "creation" else "Modifier un projet" }} — Software Factory V1{% endblock %}
+{% block contenu %}
+<h1>{{ "Créer un projet" if mode == "creation" else "Modifier « " ~ projet.id ~ " »" }}</h1>
+
+<form class="formulaire" method="post" action="{{ action_form }}">
+  {% if erreurs %}
+  <div class="flash erreur">
+    <strong>Corrections requises :</strong>
+    <ul>
+      {% for message in erreurs %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if mode == "creation" %}
+  <label>Identifiant
+    <input name="id_projet" required maxlength="{{ limites.id }}"
+           pattern="[a-z0-9]+(-[a-z0-9]+)*" value="{{ valeurs.id }}" autocomplete="off">
+  </label>
+  <p class="aide">Minuscules, chiffres et tirets uniquement (ex. « project-alpha »),
+    1 à {{ limites.id }} caractères. L'identifiant est immutable après création.</p>
+  {% else %}
+  <label>Identifiant
+    <input value="{{ valeurs.id }}" disabled>
+  </label>
+  <p class="aide">L'identifiant ne se modifie pas.</p>
+  {% endif %}
+
+  <label>Nom
+    <input name="nom" required maxlength="{{ limites.nom }}" value="{{ valeurs.nom }}">
+  </label>
+
+  <label>Description
+    <textarea name="description" rows="4" maxlength="{{ limites.description }}">{{ valeurs.description }}</textarea>
+  </label>
+
+  <label>Métadonnées (JSON)
+    <textarea name="metadonnees" rows="4" spellcheck="false">{{ valeurs.metadonnees }}</textarea>
+  </label>
+  <p class="aide">Objet JSON optionnel, par exemple {"owner": "admin", "tags": ["demo"]}.</p>
+
+  <div class="actions">
+    <button type="submit" class="bouton bouton-principal">
+      {{ "Créer le projet" if mode == "creation" else "Enregistrer" }}
+    </button>
+    <a class="bouton" href="{{ annuler }}">Annuler</a>
+  </div>
+</form>
+{% endblock %}

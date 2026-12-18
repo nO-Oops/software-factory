@@ -1,0 +1,21 @@
+# Environnement virtuel et artefacts Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Outils de qualité
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Données d'exécution (les projets = source de vérité métier, jamais versionnés ici)
+projects/*!
+!projects/.gitkeep
+logs/*!
+!logs/.gitkeep
+
+# Système de fichiers macOS
+.DS_Store

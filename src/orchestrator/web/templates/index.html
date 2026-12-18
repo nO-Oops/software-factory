@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block titre %}Projets — Software Factory V1{% endblock %}
+{% block contenu %}
+<div class="entete-liste">
+  <h1>Projets</h1>
+  <a class="bouton bouton-principal" href="/projets/nouveau">Nouveau projet</a>
+</div>
+
+{% if projets %}
+<table>
+  <thead>
+    <tr>
+      <th>Nom</th>
+      <th>Identifiant</th>
+      <th>Statut</th>
+      <th>Mise à jour</th>
+      <th>Action</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for projet in projets %}
+    <tr>
+      <td>{{ projet.name }}</td>
+      <td><code>{{ projet.id }}</code></td>
+      <td><span class="badge badge-{{ projet.status.value }}">{{ libelles_statut[projet.status] }}</span></td>
+      <td>{{ projet.updated_at.strftime("%d/%m/%Y %H:%M") }}</td>
+      <td><a href="/projets/{{ projet.id }}">Consulter</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="note">{{ projets|length }} projet(s), du plus récent au plus ancien.</p>
+{% else %}
+<p class="note">Aucun projet pour l'instant. Créez le premier avec « Nouveau projet ».</p>
+{% endif %}
+{% endblock %}
