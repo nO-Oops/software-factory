@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.5  
+**Version :** 0.6  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.6** (2026-12-19) — §3.5 précisé : application automatique des modifications de configuration sans approbation humaine ; absence de gestion de révision pour le moment (position provisoire) ; prévention des courses par renvoi à D12 et §10 ; journal du §3.5 aligné sur D15 (différence avant/après ajoutée) ; point 9 du §14 annoté comme spécifié (décision D20, ADR-020).
 - **0.5** (2026-12-19) — §8.4 créé : politique de reprise par position (table position × échec fonctionnel, granularité étape entière, scanner comme canal de détection unique, absence de compteur, nuance du blocage global) ; renvoi depuis §8.2 ; point 3 du §14 annoté comme spécifié (décision D19, ADR-019).
 - **0.4** (2026-12-19) — §3.6 créé : graphe des transitions autorisées (arcs, six interdictions, acteurs, graphe effectif, boucle `test ↔ correction` laissée sans borne pour le moment) ; renvois croisés depuis §3.2, §3.3, §5.3, §7.3, §8.2 ; point 1 du §14 annoté comme spécifié (décision D18, ADR-018).
 - **0.3** (2026-12-19) — §7.4 : suppression de l'état `done` — le déplacement vers `completed` constitue la livraison, aucun état persistant supplémentaire ; ordre inversé (déplacement puis clôture du workflow) ; §12 : entrée « Livraisons » ajoutée (décision D17, ADR-017).
@@ -135,8 +136,15 @@ Un journal des modifications doit conserver au minimum :
 
 - La date.
 - La nature de la modification.
+- La différence avant/après.
 
 Comme en V1, la Software Factory ne comporte pas d'authentification et n'enregistre aucune identité d'acteur. Les décisions humaines (approbations, refus, autorisations de reprise) restent tracées comme événements, sans identification de leur origine.
+
+**Application automatique.** Toute modification de configuration s'applique automatiquement et immédiatement, sans approbation humaine préalable (décision D20). Les règles ci-dessus demeurent inchangées : une Recipe Goose déjà en cours termine son exécution normalement avant l'application opérationnelle de la nouvelle configuration ; en cas de plusieurs modifications successives pendant une exécution, seule la dernière configuration effective est appliquée à la fin de la Recipe.
+
+**Absence de gestion de révision.** Pour le moment, aucune gestion de révision des configurations n'est prévue : aucune version restaurable, aucun retour arrière, aucun magasin de versions (décision D20 — position provisoire, explicitement reconsidérable). Le journal des modifications demeure la seule trace des changements : tracer une modification n'est pas la gérer comme une révision.
+
+**Prévention des courses.** La prévention des courses entre scanner et Temporal repose sur les décisions existantes : le scanner émet des intentions sans jamais lancer de traitement lui-même (décision D12), l'identifiant de workflow est l'identifiant de la fonctionnalité (sémantique exactement-fois native) et le scanner est idempotent (§10). Tout lecteur de configuration observe le dernier état effectif ; la décision est prise au moment de la consommation de l'intention (lancement, admission), non au moment de son émission. Les détails d'implémentation — sérialisation des ticks, validation de l'intention au lancement — relèvent de la conception technique.
 
 ## 3.6. Graphe des transitions
 
@@ -592,7 +600,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 6. Définition du mécanisme indépendant de reconstruction des dossiers supprimés.
 7. Stratégie de synchronisation entre le scanner et Temporal.
 8. Gestion des interruptions et de la terminaison des processus Goose.
-9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes.
+9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes — *spécifié au §3.5 (décision D20)*.
 10. Versionnement des Subrecipes et reproductibilité des exécutions.
 11. Définition précise des critères de validation par type de tâche.
 12. Valeur initiale et contraintes de l'intervalle de scan.
