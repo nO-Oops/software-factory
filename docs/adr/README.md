@@ -37,6 +37,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-025](ADR-025-interruptions-terminaison-processus-goose.md) | Orchestration | Interruptions et terminaison des processus Goose : borne de durée, arrêt depuis l'interface, arbre de processus | Accepté (D25) |
 | [ADR-026](ADR-026-intervalle-scan-valeur-initiale-et-contraintes.md) | Orchestration | Intervalle de scan : valeur initiale 60 s, plancher 5 s, portée globale, changement à chaud sans effet de bord | Accepté (D26) |
 | [ADR-027](ADR-027-dossiers-non-admits-dans-ready.md) | Cycledevie | Dossiers partiellement déposés dans ready : admission recalculée, quatre voies de remède, retour en backlog via interface | Accepté (D27) |
+| [ADR-028](ADR-028-validite-et-collisions-des-noms-de-dossiers.md) | Données | Validité des noms de dossiers : liste blanche, forme canonique NFC, jumeaux et dispositions humaines | Accepté (D28) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

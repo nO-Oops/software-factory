@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.12  
+**Version :** 0.13  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.13** (2026-12-19) — §4.1 complété : validité des noms de dossiers, collisions et équivalences (décision D28) — liste blanche (lettres latines accentuées, chiffres, espaces, tirets, soulignés), interdits (contrôles, barre oblique, point en toute position, bordures, vide après suppression, plus de 100 points de code, noms réservés minimaux d'OS) ; comparaison sur forme canonique NFC avec repli déterministe de la casse, octets physiques jamais réécrits ; unicité au sein du projet, composition Temporal accusée et diffrée ; jumeaux équivalents exposés à l'interface, dispositions humaines, aucun départage automatique ; validité ajoutée aux contrôles d'admission (§4.2) ; tri du §5.2 qualifié comme ordre déterministe des points de code ; point 14 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-028).
 - **0.12** (2026-12-19) — §4.2 complété : dossiers partiellement déposés dans `ready` (décision D27) — admission recalculée à chaque tick, jamais stockée ; dossier non admis non électible, tracé (« Refus et motifs », §12) et visible ; quatre voies de remède dont le retour en `backlog` par décision humaine explicite depuis l'interface — correction d'arrivée, non transition, réservé aux dossiers jamais admis (§9.3 et §11.1 intacts) ; suppression d'un jamais admis sans reconstruction (§11.2) ; incomplétude transitoire tolérée par le cadencement ; contrôle en amont pour le passage décidé, après coup pour le dépôt direct ; §5.2 qualifié (éligibles), renvoi du §10 ajouté, ligne interface complétée au §13 ; point 13 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-027).
 - **0.11** (2026-12-19) — §10 complété : intervalle de scan fixé (décision D26) — valeur initiale de 60 secondes en secondes entières, plancher de 5 secondes, aucune borne haute imposée, valeur unique globale portée par la configuration applicative, réglage statique ; modification appliquée au tick suivant sans révision ni effet de bord sur les exécutions en cours (D20) ; périmètre du cadencement clarifié : latences d'entrée et de détection, non l'avancement inter-étapes confié aux workflows Temporal (D12) ; renvois des §8.2 et §8.4 mis à jour ; point 12 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-026).
 - **0.10** (2026-12-19) — §8.5 créé : interruptions et terminaison des processus Goose (décision D25) — exécution sans terme classée erreur technique (§8.1 enrichi), borne de durée par exécution (valeurs en conception technique), arrêt depuis l'interface avec échelle gracieuse puis forcée tracée au §12 (sans identité, D16), terminaison en unité d'arbre de processus (Subrecipes incluses, §6.2), réconciliation au redémarrage sur le journal-mémoire (D24), cycle de vie propriété des activités Temporal (D12) ; catégories « Démarrage et fin des exécutions » portées critiques (§12) ; cellules « terminaison normale » du §3.6 complétées d'un renvoi au §8.5 ; responsabilité de l'interface complétée au §13 (arrêts d'exécution) ; point 8 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-025).
@@ -247,6 +248,16 @@ Le nom du dossier constitue son identifiant et doit être unique au sein du proj
 
 Le renommage est interdit.
 
+**Nom valide.** Un nom de dossier de fonctionnalité n'est valide que s'il se compose exclusivement de lettres latines, accents compris, de chiffres, d'espaces, de tirets et de soulignés. Sont interdits : les caractères de contrôle, la barre oblique, le point en toute position, les espaces et les tirets en bordure, le vide après suppression des espaces, tout nom dépassant 100 points de code et les noms réservés par les systèmes d'exploitation (CON, PRN, AUX, NUL, COM1 à COM9, LPT1 à LPT9). La borne de 100 points de code s'exprime en caractères ; sa traduction exacte en octets relève de la conception technique.
+
+**Forme canonique et casse.** Toute comparaison d'égalité ou d'unicité entre noms s'effectue sur leur forme canonique NFC, avec repli déterministe de la casse. Les octets physiques d'un dossier ne sont jamais réécrits : on canonlise pour comparer, pas pour muter, le renommage restant interdit. L'unicité est donc appréciée sans tenir compte de la casse, tandis que l'ordre d'élection (§5.2) demeure fondé sur les points de code.
+
+**Portée de l'unicité.** L'unicité du nom est définie au sein du projet. L'identification des workflows Temporal combine le contexte du projet et l'identifiant de la fonctionnalité ; cette composition relève de la conception technique.
+
+**Collisions et jumeaux.** Deux dossiers d'un même répertoire ne peuvent porter des noms strictement identiques ; l'attention porte donc sur les équivalences : formes Unicode distinctes mais canoniquement égales (NFC contre NFD), ou casse différente. Un tel couple de jumeaux est exposé à l'interface ; les deux dossiers ne sont pas admis tant qu'une disposition humaine n'est pas intervenue — annulation (§4.5) ou suppression de l'un des deux. Aucun départage automatique n'est prévu.
+
+**Application des contrôles.** La création depuis l'interface est soumise à un garde-fou en amont : un nom invalide y est refusé. Le dépôt manuel, dépourvu de moment de validation, voit son nom constaté après coup par le scanner (§10). Dans `ready`, un nom invalide entraîne un défaut d'admission (§4.2) : le motif est tracé aux journaux (§12, catégorie « Refus et motifs ») et rendu visible dans l'interface (§13) ; comme le nom ne se corrige ni sur place ni par le retour en `backlog`, la sortie passe par l'annulation (§4.5) ou la suppression, suivies d'une recréation. Dans `backlog`, un nom invalide est toléré mais constaté et exposé : il est consigné une fois, suivi jusqu'à résolution, sans répétition aux ticks du scanner.
+
 ## 4.2. Passage à ready
 
 Le passage de `backlog` à `ready` est une décision manuelle de l'utilisateur.
@@ -255,6 +266,7 @@ Avant d'admettre une fonctionnalité dans `ready`, Software Factory vérifie la 
 
 - Une description.
 - Des critères d'acceptation.
+- Un nom de dossier valide (§4.1).
 
 Ces informations sont conservées dans le dossier de la fonctionnalité.
 
@@ -317,7 +329,7 @@ Lorsqu'une fonctionnalité termine son parcours et rejoint `completed`, la suiva
 
 ## 5.2. Ordonnancement
 
-Les fonctionnalités prêtes sont sélectionnées selon l'ordre alphabétique du nom de leur dossier (parmi celles admises à `ready`, §4.2).
+Les fonctionnalités prêtes sont sélectionnées selon l'ordre alphabétique du nom de leur dossier (parmi celles admises à `ready`, §4.2), cet ordre alphabétique étant entendu comme l'ordre déterministe des points de code (§4.1).
 
 Aucune priorité numérique ni dépendance entre fonctionnalités n'est prévue.
 
@@ -724,7 +736,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 11. Définition précise des critères de validation par type de tâche.
 12. Valeur initiale et contraintes de l'intervalle de scan — *spécifié au §10 (décision D26)*.
 13. Gestion des dossiers partiellement déposés dans `ready` — *spécifié au §4.2 (décision D27)*.
-14. Traitement des collisions de noms et des noms de dossiers invalides.
+14. Traitement des collisions de noms et des noms de dossiers invalides — *spécifié au §4.1 (décision D28)*.
 
 # 15. Critères généraux d'acceptation
 
@@ -752,6 +764,7 @@ La V2 devra notamment démontrer que :
 - Une exécution sans terme est traitée comme erreur technique, et l'utilisateur peut arrêter une exécution en cours depuis l'interface (§8.5).
 - Un changement de l'intervalle de scan prend effet au tick suivant sans affecter les exécutions en cours (§10).
 - Un dossier déposé directement dans `ready` sans informations complètes n'est ni élu ni perdu : il attend sa complétion, son retour en `backlog` ou une disposition humaine, de façon visible et tracée (§4.2).
+- Un dossier dont le nom est invalide ou équivalent au nom d'un autre dossier du même répertoire n'est ni élu ni perdu : il est détecté, tracé et soumis à une disposition humaine (§4.1).
 - Les journaux sont conservés sans suppression automatique.
 - Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
