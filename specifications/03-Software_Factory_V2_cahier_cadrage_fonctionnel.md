@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.3  
+**Version :** 0.4  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.4** (2026-12-19) — §3.6 créé : graphe des transitions autorisées (arcs, six interdictions, acteurs, graphe effectif, boucle `test ↔ correction` laissée sans borne pour le moment) ; renvois croisés depuis §3.2, §3.3, §5.3, §7.3, §8.2 ; point 1 du §14 annoté comme spécifié (décision D18, ADR-018).
 - **0.3** (2026-12-19) — §7.4 : suppression de l'état `done` — le déplacement vers `completed` constitue la livraison, aucun état persistant supplémentaire ; ordre inversé (déplacement puis clôture du workflow) ; §12 : entrée « Livraisons » ajoutée (décision D17, ADR-017).
 - **0.2** (2026-12-19) — §3.5 : retrait du champ « auteur » du journal des modifications ; la Software Factory V2 ne comporte pas d'authentification et n'enregistre aucune identité d'acteur (décision D16, ADR-016).
 - **0.1** (2026-12-19) — version initiale, décisions consolidées.
@@ -74,6 +75,8 @@ L'entrée dans `ready` est une décision explicite de l'utilisateur.
 
 Le passage dans `completed` nécessite obligatoirement une approbation humaine de la livraison.
 
+Le détail des transitions autorisées entre ces étapes est défini au §3.6.
+
 ## 3.3. Boucle de correction
 
 L'étape `test` comporte une branche conditionnelle :
@@ -84,6 +87,8 @@ L'étape `test` comporte une branche conditionnelle :
 - Le cycle se répète jusqu'à ce qu'aucune correction ne soit nécessaire.
 
 Une correction ne peut jamais conduire directement à `delivery`.
+
+Le graphe complet des transitions est défini au §3.6.
 
 ## 3.4. Workflow configurable
 
@@ -131,6 +136,56 @@ Un journal des modifications doit conserver au minimum :
 - La nature de la modification.
 
 Comme en V1, la Software Factory ne comporte pas d'authentification et n'enregistre aucune identité d'acteur. Les décisions humaines (approbations, refus, autorisations de reprise) restent tracées comme événements, sans identification de leur origine.
+
+## 3.6. Graphe des transitions
+
+Les transitions autorisées entre les étapes forment un graphe, conformément à la décision D13 : la configuration porte les nœuds et les arcs, et non une liste ordonnée.
+
+**Nœuds.** Les nœuds du graphe sont les neuf étapes standard du catalogue (§3.1) et l'état terminal `completed`. Le graphe effectif d'un projet est restreint aux étapes activées (§3.4) : une étape désactivée est sautée et ses voisines sont reliées directement dans le graphe effectif ; des désactivations consécutives compriment la chaîne.
+
+**Surcouches.** `blocked` n'est pas un nœud du graphe : une fonctionnalité bloquée conserve sa position physique et porte un drapeau (décision D11). Les formules « la fonctionnalité passe à `blocked` » (§5.3, §7.3, §8.2) s'interprètent en conséquence : la fonctionnalité est marquée bloquée, sa position est conservée. L'arrêt global du projet (§5.3) suspend le traitement sans modifier les positions. L'annulation d'une fonctionnalité (§14.4) reste à spécifier.
+
+**Entrées.** L'arrivée dans le workflow n'est pas un arc : `backlog` s'atteint par dépôt manuel ou création depuis l'interface (§4.1) ; `ready` s'atteint par décision explicite de l'utilisateur depuis `backlog`, ou par dépôt direct soumis aux mêmes contrôles d'admission (§4.2, décision D14).
+
+**Arcs d'exécution.** Ces transitions sont réalisées par des mouvements de dossiers exécutés dans le cadre des workflows Temporal (activités prédéfinies, §13), après validation réussie de l'étape courante selon son mode de validation (§7.2) :
+
+| Arc | Condition |
+|---|---|
+| `ready → analysis` | Sélection par ordre alphabétique (§5.2), séquentialité par projet (§5.1), idempotence du scanner (§10) |
+| `analysis → specifications` | Validation de `analysis` |
+| `specifications → architecture` | Validation de `specifications` |
+| `architecture → development` | Validation de `architecture` |
+| `development → test` | Validation de `development` |
+| `test → delivery` | Test concluant : aucune correction nécessaire |
+| `test → correction` | Test non concluant |
+| `correction → test` | Retour obligatoire après correction |
+
+**Arc à verrou humain.**
+
+| Arc | Acteur | Garde |
+|---|---|---|
+| `delivery → completed` | Mouvement atomique réalisé par les activités Temporal prédéfinies (§13) | Approbation humaine préalable de la livraison (§7.4) ; le déplacement précède la clôture du workflow Temporal (décision D17) |
+
+**Arc de décision manuelle.**
+
+| Arc | Acteur | Garde |
+|---|---|---|
+| `backlog → ready` | Décision explicite de l'utilisateur | Contrôles d'admission (§4.2) ; jamais automatisé (décision D14) |
+
+**Interdictions.**
+
+1. `correction → delivery` : jamais (§3.3).
+2. Aucun retour arrière en cours de parcours : l'évolution d'un besoin passe par une nouvelle fonctionnalité dans `backlog` (§4.3, §3.5). Le « retour vers une étape antérieure » résultant d'une modification d'ordre de configuration (§3.5) est une mutation du graphe, pas une transition d'exécution.
+3. `completed` est terminal : aucun arc sortant, aucune réouverture (§4.4).
+4. Aucun contournement d'étape à l'exécution : le saut n'existe que par désactivation (§3.4).
+5. Les retries d'erreurs techniques se font dans l'étape, sans mouvement (§8.1) : ils ne sont pas des transitions.
+6. Aucun arc vers ou depuis `blocked` : la reprise revient à la position même et ne consomme aucun arc (§8.2).
+
+**Boucle de correction.** La boucle `test ↔ correction` est laissée volontairement sans borne pour le moment : il n'existe pas de compteur métier de tentatives (§8.2) et aucune limite n'est introduite par cette spécification. Cette position est provisoire et pourra être revue.
+
+**Déplacements manuels.** Tout déplacement manuel hors des arcs définis ci-dessus est détecté par le scanner (§10) et traité comme une anomalie d'intégrité à enquêter (§11). Il n'est pas accepté silencieusement.
+
+Le schéma exact de représentation de ce graphe dans la configuration relève du §14.5 et de la conception technique.
 
 # 4. Gestion des fonctionnalités
 
@@ -208,6 +263,8 @@ Lorsqu'une fonctionnalité passe à `blocked` :
 
 Une fois la fonctionnalité débloquée et son parcours terminé, le traitement des fonctionnalités suivantes peut reprendre.
 
+`blocked` n'est pas une position du workflow : la fonctionnalité bloquée conserve sa position physique (§3.6, décision D11).
+
 # 6. Gestion des Recipes Goose
 
 ## 6.1. Sélection
@@ -273,6 +330,8 @@ En cas de refus :
 
 La reprise nécessite une autorisation explicite depuis l'interface Software Factory.
 
+Le statut `blocked` est une surcouche de suspension : la fonctionnalité conserve sa position physique (§3.6, décision D11).
+
 ## 7.4. Livraison
 
 La validation finale de `delivery` est obligatoirement humaine.
@@ -319,6 +378,8 @@ Lorsqu'une intervention humaine est nécessaire, la fonctionnalité passe à `bl
 La reprise est uniquement autorisée depuis l'interface.
 
 Le dossier reste à sa position dans le workflow jusqu'à ce que la reprise soit autorisée.
+
+Le statut `blocked` et le graphe des transitions sont décrits au §3.6 (décisions D11 et D18).
 
 ## 8.3. Livrables
 
@@ -483,7 +544,7 @@ Les opérations Git restent exclusivement réalisées par des activités Tempora
 
 Les décisions fonctionnelles principales sont consolidées, mais les sujets suivants nécessitent encore une spécification détaillée avant le développement.
 
-1. Définition précise des transitions autorisées entre les neuf étapes.
+1. Définition précise des transitions autorisées entre les neuf étapes — *spécifié au §3.6 (décision D18)*.
 2. Représentation du cas où une étape est désactivée alors que le dossier se trouve déjà dans cette étape.
 3. Politique de reprise exacte pour chaque position du workflow.
 4. Gestion de l'annulation d'une fonctionnalité.
