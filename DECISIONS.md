@@ -29,6 +29,7 @@ portent sur la V2 (cadrage fonctionnel E10).
 | 2026-12-19 | **D11** — Représentation physique du blocage | ACTÉ | Pas d'armoire `blocked` : la fonctionnalité reste dans le dossier de son étape courante ; drapeau dans `feature.yaml` + marqueur latéral. Précédence : « le drapeau suspend, la position localise ». Même principe pour la représentation physique de l'annulation (§14.4 du cadrage V2). |
 | 2026-12-19 | **D12** — Scanner / Temporal : rôle de chacun | ACTÉ | Le scanner est un détecteur pur qui émet des intentions ; Temporal est le seul lanceur : un workflow par fonctionnalité, identifié par l'identifiant de la fonctionnalité (sémantique exactement-fois native). Résout une partie des §14.7 et §14.8 du cadrage V2. |
 | 2026-12-19 | **D13** — Workflow configurable : graphe de transitions | ACTÉ | La configuration porte un graphe (nœuds = étapes activées, arcs = transitions permises) plutôt qu'une liste ordonnée. Fusionne les §14.1, §14.2 et §14.3 du cadrage V2 en une seule décision de modélisation. |
+| 2026-12-19 | **D14** — Entrée dans `ready` : exclusivement manuelle | ACTÉ | Le dépôt d'une fonctionnalité dans `ready` est manuel ; aucune action automatique n'y place de fonctionnalité. Ni le scanner ni Temporal n'initient `backlog → ready` ; les contrôles d'admission (description, critères d'acceptation) s'appliquent quel que soit le mode de dépôt. Lève la tension T4 entre §3.2 et §4.2 du cadrage V2. |
 
 ## Notes techniques annexes
 
