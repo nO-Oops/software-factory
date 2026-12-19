@@ -35,6 +35,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-023](ADR-023-contrat-minimal-feature-yaml.md) | Données | Contrat minimal de `feature.yaml` : liste close, fenêtres de mutation | Accepté (D23) |
 | [ADR-024](ADR-024-reconstruction-apres-suppression.md) | Fiabilité | Suppression accidentelle : reconstruction du squelette depuis le journal critique | Accepté (D24) |
 | [ADR-025](ADR-025-interruptions-terminaison-processus-goose.md) | Orchestration | Interruptions et terminaison des processus Goose : borne de durée, arrêt depuis l'interface, arbre de processus | Accepté (D25) |
+| [ADR-026](ADR-026-intervalle-scan-valeur-initiale-et-contraintes.md) | Orchestration | Intervalle de scan : valeur initiale 60 s, plancher 5 s, portée globale, changement à chaud sans effet de bord | Accepté (D26) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

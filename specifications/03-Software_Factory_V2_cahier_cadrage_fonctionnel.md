@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.10  
+**Version :** 0.11  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.11** (2026-12-19) — §10 complété : intervalle de scan fixé (décision D26) — valeur initiale de 60 secondes en secondes entières, plancher de 5 secondes, aucune borne haute imposée, valeur unique globale portée par la configuration applicative, réglage statique ; modification appliquée au tick suivant sans révision ni effet de bord sur les exécutions en cours (D20) ; périmètre du cadencement clarifié : latences d'entrée et de détection, non l'avancement inter-étapes confié aux workflows Temporal (D12) ; renvois des §8.2 et §8.4 mis à jour ; point 12 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-026).
 - **0.10** (2026-12-19) — §8.5 créé : interruptions et terminaison des processus Goose (décision D25) — exécution sans terme classée erreur technique (§8.1 enrichi), borne de durée par exécution (valeurs en conception technique), arrêt depuis l'interface avec échelle gracieuse puis forcée tracée au §12 (sans identité, D16), terminaison en unité d'arbre de processus (Subrecipes incluses, §6.2), réconciliation au redémarrage sur le journal-mémoire (D24), cycle de vie propriété des activités Temporal (D12) ; catégories « Démarrage et fin des exécutions » portées critiques (§12) ; cellules « terminaison normale » du §3.6 complétées d'un renvoi au §8.5 ; responsabilité de l'interface complétée au §13 (arrêts d'exécution) ; point 8 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-025).
 - **0.9** (2026-12-19) — Suppression accidentelle : mécanisme de reconstruction défini (§11.2, décision D24) — journal des déplacements porté critique comme mémoire indépendante (§12 : événements « Transitions » et « Déplacements de dossiers » écrits avant tout mouvement), investigation préalable selon §11.1, reconstruction automatique du squelette (identifiant, position d'avant suppression, exigences figées restaurées telles qu'au gel §4.3), livrables régénérés par le jeu normal des Recipes (§8.3), balisage en journaux uniquement (contrat §9.4 inchangé), détection au tick suivant et visibilité interface seules (D5/D16) ; frontière §8.4 refermée ; point 6 du §14 résolu ; critère compagnon ajouté au §15 (ADR-024).
 - **0.8** (2026-12-19) — §4.5 créé : annulation vers le répertoire terminal `cancelled` — décision humaine explicite depuis l'interface, admise depuis toute position sauf `completed`, y compris `blocked` ; nœud terminal du graphe doté d'une septième interdiction (§3.6) ; levée de l'arrêt global si la fonctionnalité annulée était bloquée (§5.3) ; dossier intact, aucune réouverture. §9.4 créé : contrat minimal de `feature.yaml` (liste close, fenêtres de mutation, exclusions motivées) ; §9.1 redirigé vers ce contrat. Réparations de cohérence : §9.2 qualifié pour l'état suspendu `blocked` (résidu D21) et renvoi du schéma du graphe (§3.6) ramené à la conception technique. §8.4 : frontière d'annulation refermée, ligne `cancelled` ajoutée à la table de reprise. Renvois internes au §14.5 mis à jour vers §9.4. Points 4 et 5 du §14 annotés comme spécifiés ; critères compagnons ajoutés au §15 (décisions D22 et D23, ADR-022 et ADR-023).
@@ -480,7 +481,7 @@ Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked
 
 **Granularité.** La reprise se fait à granularité d'étape entière : l'étape courante est rejouée (Recipe rejouée), les nouveaux livrables remplacent les précédents (§8.3), les journaux d'exécution restent conservés (§12). Aucune reprise à mi-étape n'est prévue.
 
-**Canal de détection.** La reprise est autorisée uniquement depuis l'interface (§7.3, §8.2). L'autorisation humaine est enregistrée comme événement (§12, sans identité d'acteur, décision D16) ; c'est le scanner qui détecte au tick suivant la fonctionnalité en `blocked` dont la reprise est autorisée et émet l'intention du mouvement de retour (décision D12) : canal de détection unique, aucune intention émise directement par l'interface. La latence de reprise est bornée par l'intervalle de scan (§10 ; valeur à définir, §14.12). Temporal (re)lance alors le workflow identifié par l'identifiant de la fonctionnalité (décision D12) ; l'idempotence du scanner empêche tout lancement multiple (§10).
+**Canal de détection.** La reprise est autorisée uniquement depuis l'interface (§7.3, §8.2). L'autorisation humaine est enregistrée comme événement (§12, sans identité d'acteur, décision D16) ; c'est le scanner qui détecte au tick suivant la fonctionnalité en `blocked` dont la reprise est autorisée et émet l'intention du mouvement de retour (décision D12) : canal de détection unique, aucune intention émise directement par l'interface. La latence de reprise est bornée par l'intervalle de scan (§10, décision D26). Temporal (re)lance alors le workflow identifié par l'identifiant de la fonctionnalité (décision D12) ; l'idempotence du scanner empêche tout lancement multiple (§10).
 
 **Absence de compteur.** Il n'existe pas de compteur métier de tentatives (§8.2) : aucun cycle échec → bloqué → reprise n'est borné par cette spécification.
 
@@ -488,7 +489,7 @@ Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked
 
 **Traçabilité.** Chaque reprise est journalisée (§12 : « Reprises »), avec la date et la nature, sans identité d'acteur (§3.5, décision D16).
 
-**Frontières laissées ouvertes.** Cette politique ne règle pas : les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12). Le dossier supprimé ou introuvable au moment de la reprise suit le mécanisme de reconstruction du §11.2 (décision D24). L'annulation d'une fonctionnalité, y compris bloquée, ne prolonge pas cette politique : elle clôt le cycle de vie vers `cancelled` (§4.5, décision D22).
+**Frontières laissées ouvertes.** Cette politique ne règle pas : les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§10, décision D26). Le dossier supprimé ou introuvable au moment de la reprise suit le mécanisme de reconstruction du §11.2 (décision D24). L'annulation d'une fonctionnalité, y compris bloquée, ne prolonge pas cette politique : elle clôt le cycle de vie vers `cancelled` (§4.5, décision D22).
 
 ## 8.5. Interruptions et terminaison des processus Goose
 
@@ -612,7 +613,13 @@ Le scanner :
 
 Aucun filesystem watcher n'est prévu.
 
-L'intervalle de scan est configurable. Sa valeur initiale reste à définir.
+L'intervalle de scan est configurable. Sa valeur initiale est de 60 secondes, exprimée en secondes entières ; il ne peut pas descendre sous 5 secondes. Ce plancher évite un cadencement agressif inutile ; aucune borne haute n'est imposée, une valeur longue n'ayant d'autre coût qu'une latence de détection accrue (§11.2, §15).
+
+Une seule valeur s'applique à toute l'usine : elle est portée par la configuration applicative, au même titre que les autres réglages techniques. Le réglage est statique : aucune adaptation automatique selon l'activité n'est prévue.
+
+Conformément à la décision D20, une modification de l'intervalle est appliquée automatiquement, sans révision : la nouvelle valeur s'applique au tick suivant, sans effet de bord sur les exécutions en cours, grâce à l'idempotence du scanner.
+
+Ce cadencement borde les latences d'entrée et de détection : l'élection d'un dossier déposé dans `ready` (§5.2), la reprise après débloquage (§8.4), la détection des dossiers supprimés ou incohérents (§11.2) et des déplacements manuels hors arcs (§3.6). Il ne borde pas l'avancement entre étapes à l'intérieur d'une fonctionnalité en traitement : chacune dispose de son workflow Temporal (décision D12), dont le rythme est celui des Recipes. Cette limite de périmètre sera confirmée en conception technique.
 
 Le scanner doit être idempotent et empêcher le lancement multiple d'une même fonctionnalité.
 
@@ -704,7 +711,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes — *spécifié au §3.5 (décision D20)*.
 10. Versionnement des Subrecipes et reproductibilité des exécutions.
 11. Définition précise des critères de validation par type de tâche.
-12. Valeur initiale et contraintes de l'intervalle de scan.
+12. Valeur initiale et contraintes de l'intervalle de scan — *spécifié au §10 (décision D26)*.
 13. Gestion des dossiers partiellement déposés dans `ready`.
 14. Traitement des collisions de noms et des noms de dossiers invalides.
 
@@ -732,6 +739,7 @@ La V2 devra notamment démontrer que :
 - La position physique reste la référence métier.
 - Les erreurs techniques et fonctionnelles sont traitées séparément.
 - Une exécution sans terme est traitée comme erreur technique, et l'utilisateur peut arrêter une exécution en cours depuis l'interface (§8.5).
+- Un changement de l'intervalle de scan prend effet au tick suivant sans affecter les exécutions en cours (§10).
 - Les journaux sont conservés sans suppression automatique.
 - Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
