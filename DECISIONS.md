@@ -31,6 +31,7 @@ portent sur la V2 (cadrage fonctionnel E10).
 | 2026-12-19 | **D13** — Workflow configurable : graphe de transitions | ACTÉ | La configuration porte un graphe (nœuds = étapes activées, arcs = transitions permises) plutôt qu'une liste ordonnée. Fusionne les §14.1, §14.2 et §14.3 du cadrage V2 en une seule décision de modélisation. |
 | 2026-12-19 | **D14** — Entrée dans `ready` : exclusivement manuelle | ACTÉ | Le dépôt d'une fonctionnalité dans `ready` est manuel ; aucune action automatique n'y place de fonctionnalité. Ni le scanner ni Temporal n'initient `backlog → ready` ; les contrôles d'admission (description, critères d'acceptation) s'appliquent quel que soit le mode de dépôt. Lève la tension T4 entre §3.2 et §4.2 du cadrage V2. |
 | 2026-12-19 | **D15** — Configurations : traçabilité sans réversibilité | ACTÉ | Le journal des modifications de configuration est append-only (date, auteur, nature, diff avant/après) ; aucune ancienne configuration n'est restaurable, pas de retour arrière. §3.5 et §12 du cadrage V2 deviennent complémentaires : le journal est une preuve, pas un magasin de versions. Ne tranche pas la question de l'« auteur » (T6). |
+| 2026-12-19 | **D16** — Aucune authentification, aucune identité enregistrée (V2) | ACTÉ | Prolonge la posture V1 (D5) à la V2 : pas d'authentification, aucun enregistrement d'identité d'acteur. Spécifications V2 révisées en 0.2 en ce sens (§3.5 : journal limité à la date et à la nature, champ « auteur » retiré). Ajuste D15/ADR-015 (amendé en partie). Tranche la tension T6. |
 
 ## Notes techniques annexes
 

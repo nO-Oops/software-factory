@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D15, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Amendement** : ADR-016 (décision D16) — le champ « auteur » hérité du §3.5 est retiré de la spécification (révision 0.2) ; la décision D15 reste entière pour le reste.
 
 ## Contexte
 

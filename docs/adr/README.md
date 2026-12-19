@@ -25,6 +25,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-013](ADR-013-graphe-transitions.md) | Configuration | Graphe de transitions configurable plutôt que liste ordonnée | Accepté (D13) |
 | [ADR-014](ADR-014-entree-manuelle-dans-ready.md) | Cycle de vie | Entrée dans `ready` exclusivement manuelle (aucune promotion automatique) | Accepté (D14) |
 | [ADR-015](ADR-015-config-tracee-non-restaurable.md) | Configuration | Modifications de configuration : journal append-only, aucune restauration | Accepté (D15) |
+| [ADR-016](ADR-016-aucune-identite-enregistree.md) | Sécurité | Aucune authentification ni identité enregistrée en V2 (prolonge D5) | Accepté (D16) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

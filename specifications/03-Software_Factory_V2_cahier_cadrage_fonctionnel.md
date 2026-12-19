@@ -1,8 +1,13 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.1  
+**Version :** 0.2  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
+
+**Révisions :**
+
+- **0.2** (2026-12-19) — §3.5 : retrait du champ « auteur » du journal des modifications ; la Software Factory V2 ne comporte pas d'authentification et n'enregistre aucune identité d'acteur (décision D16, ADR-016).
+- **0.1** (2026-12-19) — version initiale, décisions consolidées.
 
 ---
 
@@ -122,8 +127,9 @@ La configuration actuelle est conservée. Les anciennes configurations ne sont p
 Un journal des modifications doit conserver au minimum :
 
 - La date.
-- L'auteur.
 - La nature de la modification.
+
+Comme en V1, la Software Factory ne comporte pas d'authentification et n'enregistre aucune identité d'acteur. Les décisions humaines (approbations, refus, autorisations de reprise) restent tracées comme événements, sans identification de leur origine.
 
 # 4. Gestion des fonctionnalités
 
