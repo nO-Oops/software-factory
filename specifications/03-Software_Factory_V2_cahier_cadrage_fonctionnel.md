@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.11  
+**Version :** 0.12  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.12** (2026-12-19) — §4.2 complété : dossiers partiellement déposés dans `ready` (décision D27) — admission recalculée à chaque tick, jamais stockée ; dossier non admis non électible, tracé (« Refus et motifs », §12) et visible ; quatre voies de remède dont le retour en `backlog` par décision humaine explicite depuis l'interface — correction d'arrivée, non transition, réservé aux dossiers jamais admis (§9.3 et §11.1 intacts) ; suppression d'un jamais admis sans reconstruction (§11.2) ; incomplétude transitoire tolérée par le cadencement ; contrôle en amont pour le passage décidé, après coup pour le dépôt direct ; §5.2 qualifié (éligibles), renvoi du §10 ajouté, ligne interface complétée au §13 ; point 13 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-027).
 - **0.11** (2026-12-19) — §10 complété : intervalle de scan fixé (décision D26) — valeur initiale de 60 secondes en secondes entières, plancher de 5 secondes, aucune borne haute imposée, valeur unique globale portée par la configuration applicative, réglage statique ; modification appliquée au tick suivant sans révision ni effet de bord sur les exécutions en cours (D20) ; périmètre du cadencement clarifié : latences d'entrée et de détection, non l'avancement inter-étapes confié aux workflows Temporal (D12) ; renvois des §8.2 et §8.4 mis à jour ; point 12 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-026).
 - **0.10** (2026-12-19) — §8.5 créé : interruptions et terminaison des processus Goose (décision D25) — exécution sans terme classée erreur technique (§8.1 enrichi), borne de durée par exécution (valeurs en conception technique), arrêt depuis l'interface avec échelle gracieuse puis forcée tracée au §12 (sans identité, D16), terminaison en unité d'arbre de processus (Subrecipes incluses, §6.2), réconciliation au redémarrage sur le journal-mémoire (D24), cycle de vie propriété des activités Temporal (D12) ; catégories « Démarrage et fin des exécutions » portées critiques (§12) ; cellules « terminaison normale » du §3.6 complétées d'un renvoi au §8.5 ; responsabilité de l'interface complétée au §13 (arrêts d'exécution) ; point 8 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-025).
 - **0.9** (2026-12-19) — Suppression accidentelle : mécanisme de reconstruction défini (§11.2, décision D24) — journal des déplacements porté critique comme mémoire indépendante (§12 : événements « Transitions » et « Déplacements de dossiers » écrits avant tout mouvement), investigation préalable selon §11.1, reconstruction automatique du squelette (identifiant, position d'avant suppression, exigences figées restaurées telles qu'au gel §4.3), livrables régénérés par le jeu normal des Recipes (§8.3), balisage en journaux uniquement (contrat §9.4 inchangé), détection au tick suivant et visibilité interface seules (D5/D16) ; frontière §8.4 refermée ; point 6 du §14 résolu ; critère compagnon ajouté au §15 (ADR-024).
@@ -261,6 +262,16 @@ Un dépôt direct dans `ready` est autorisé, mais doit respecter les mêmes con
 
 Les informations restent modifiables tant que l'analyse n'a pas commencé.
 
+**Dossier non admis.** Un dossier présent dans `ready` dont la description ou les critères d'acceptation sont absents, vides ou illisibles, ou dont le fichier comporte une clé inconnue (§9.4, décision D7), n'est pas admis : il n'est pas électible (§5.2) et attend une disposition humaine. Ce verdict est recalculé à chaque tick du scanner (§10) ; aucun état supplémentaire n'est stocké, conformément au contrat du §9.4. Le motif est consigné aux journaux (§12, catégorie « Refus et motifs ») et rendu visible dans l'interface (§13). Une incomplétude résultant d'une copie en cours est tolérée : l'idempotence du scanner (§10) et la revalidation au tick suivant l'absorbent ; tout mécanisme de stabilisation relève de la conception technique.
+
+**Voies de remède.** Quatre voies sont reconnues : compléter les informations sur place — la fenêtre de mutation étant ouverte jusqu'à l'entrée dans `analysis`, la revalidation au tick suivant restaure l'éligibilité ; renvoyer le dossier dans `backlog` ; annuler la fonctionnalité depuis l'interface (§4.5, décision D22) ; supprimer le dossier. Le retour en `backlog` est une décision humaine explicite depuis l'interface (§13), exécutée par Software Factory de manière contrôlée, atomique et tracée (§9.3), consignée aux journaux (§12, catégorie « Déplacements de dossiers »). La suppression d'un dossier jamais admis ne déclenche aucune reconstruction (§11.2) : aucun mouvement de ce dossier n'a été journalisé.
+
+**Nature du retour.** Le retour en `backlog` n'est pas une transition : l'arrivée dans le workflow n'est pas un arc (§3.6), et le retour corrige une arrivée prématurée d'un dossier qui n'a pas entamé son parcours. L'interdiction de retour arrière en cours de parcours (§3.6) reste inchangée ; aucun arc, aucun répertoire et aucune interdiction ne sont ajoutés au graphe.
+
+**Périmètre du retour.** Le retour est réservé aux dossiers jamais admis. Un dossier admis mais non démarré ne peut pas être renvoyé : son évolution passe par une nouvelle fonctionnalité dans `backlog` (§4.3), son abandon par l'annulation (§4.5). Un glisser-déposer manuel vers `backlog` ne constitue jamais une autorisation (§9.3) : le déplacement manuel reste traité comme une anomalie, avec remise en place (§3.6, §11.1).
+
+**Canaux de contrôle et redéploiement.** Pour le passage décidé depuis `backlog`, le contrôle joue en amont : la décision d'admission est refusée tant que les informations manquent, et le dossier reste dans `backlog`. Pour un dépôt direct, le constat est fait après coup par le scanner (§10). Les deux canaux conduisent au même traitement : dossier non admis, visible, tracé, en attente de complétion, de retour ou d'annulation. Un dossier revenu dans `backlog` peut y conserver une fiche imparfaite, sans effet : en `backlog`, aucun fichier descriptif n'est obligatoire (§4.1). Tout redépôt soumet de nouveau le dossier aux mêmes contrôles.
+
 ## 4.3. Gel des exigences
 
 Dès l'entrée dans `analysis` :
@@ -306,7 +317,7 @@ Lorsqu'une fonctionnalité termine son parcours et rejoint `completed`, la suiva
 
 ## 5.2. Ordonnancement
 
-Les fonctionnalités prêtes sont sélectionnées selon l'ordre alphabétique du nom de leur dossier.
+Les fonctionnalités prêtes sont sélectionnées selon l'ordre alphabétique du nom de leur dossier (parmi celles admises à `ready`, §4.2).
 
 Aucune priorité numérique ni dépendance entre fonctionnalités n'est prévue.
 
@@ -608,7 +619,7 @@ Le scanner :
 - Détecte les nouveaux dossiers.
 - Détecte les changements de position.
 - Identifie les dossiers manquants ou incohérents.
-- Vérifie les conditions d'admission.
+- Vérifie les conditions d'admission (§4.2).
 - Déclenche les traitements nécessaires.
 
 Aucun filesystem watcher n'est prévu.
@@ -692,7 +703,7 @@ Les catégories « Démarrage et fin des exécutions » sont également portées
 | Temporal | Orchestration durable, activités, reprises, gestion technique des erreurs |
 | Goose AI | Exécution des Recipes et Subrecipes |
 | Filesystem | Source de vérité de la position et stockage des données métier |
-| Interface utilisateur | Gestion des fonctionnalités, approbations, autorisations de reprise et arrêts d'exécution |
+| Interface utilisateur | Gestion des fonctionnalités, approbations, autorisations de reprise, arrêts d'exécution et retours en `backlog` des dossiers non admis |
 
 Les opérations Git restent exclusivement réalisées par des activités Temporal prédéfinies. Goose ne reçoit pas la responsabilité de piloter directement les opérations Git.
 
@@ -712,7 +723,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 10. Versionnement des Subrecipes et reproductibilité des exécutions.
 11. Définition précise des critères de validation par type de tâche.
 12. Valeur initiale et contraintes de l'intervalle de scan — *spécifié au §10 (décision D26)*.
-13. Gestion des dossiers partiellement déposés dans `ready`.
+13. Gestion des dossiers partiellement déposés dans `ready` — *spécifié au §4.2 (décision D27)*.
 14. Traitement des collisions de noms et des noms de dossiers invalides.
 
 # 15. Critères généraux d'acceptation
@@ -740,6 +751,7 @@ La V2 devra notamment démontrer que :
 - Les erreurs techniques et fonctionnelles sont traitées séparément.
 - Une exécution sans terme est traitée comme erreur technique, et l'utilisateur peut arrêter une exécution en cours depuis l'interface (§8.5).
 - Un changement de l'intervalle de scan prend effet au tick suivant sans affecter les exécutions en cours (§10).
+- Un dossier déposé directement dans `ready` sans informations complètes n'est ni élu ni perdu : il attend sa complétion, son retour en `backlog` ou une disposition humaine, de façon visible et tracée (§4.2).
 - Les journaux sont conservés sans suppression automatique.
 - Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
