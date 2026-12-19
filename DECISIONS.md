@@ -1,8 +1,13 @@
-# Registre des décisions — Software Factory V1
+# Registre des décisions — Software Factory
 
 Document vivant : toute modification actée du cahier des charges doit y être consignée.
 Chaque décision dispose d'un ADR détaillé (contexte, conséquences) dans
 [`docs/adr/`](docs/adr/) ; les deux documents évoluent ensemble.
+
+Les décisions D1 à D10 portent sur la V1 ; les décisions D11 et suivantes
+portent sur la V2 (cadrage fonctionnel E10).
+
+## Décisions V1
 
 | Date | Décision | Statut | Conséquences |
 |------|----------|--------|--------------|
@@ -16,6 +21,14 @@ Chaque décision dispose d'un ADR détaillé (contexte, conséquences) dans
 | 2026-12-18 | **D8** — `/status` vs `/archive` | DEUX endpoints, UNE règle | `/archive` est une façade appelant la même transition validée par le service. |
 | 2026-12-18 | **D9** — Métadonnées | Forme contrôlée | Carte plate `str → str \| list[str]`, ≤ 32 clés, valeurs ≤ 500 caractères, listes ≤ 32 éléments. Pas de structures imbriquées, pas de secrets. |
 | 2026-12-18 | **D10** — Emplacement du dépôt | Répertoire `software-factory/` avec dépôt git dédié (emplacement local libre) | Dépôt neuf ; `software-production-platform/` (hors périmètre V1) n'est pas importé, seulement inspirant. |
+
+## Décisions V2 (cadrage E10)
+
+| Date | Décision | Statut | Conséquences |
+|------|----------|--------|--------------|
+| 2026-12-19 | **D11** — Représentation physique du blocage | ACTÉ | Pas d'armoire `blocked` : la fonctionnalité reste dans le dossier de son étape courante ; drapeau dans `feature.yaml` + marqueur latéral. Précédence : « le drapeau suspend, la position localise ». Même principe pour la représentation physique de l'annulation (§14.4 du cadrage V2). |
+| 2026-12-19 | **D12** — Scanner / Temporal : rôle de chacun | ACTÉ | Le scanner est un détecteur pur qui émet des intentions ; Temporal est le seul lanceur : un workflow par fonctionnalité, identifié par l'identifiant de la fonctionnalité (sémantique exactement-fois native). Résout une partie des §14.7 et §14.8 du cadrage V2. |
+| 2026-12-19 | **D13** — Workflow configurable : graphe de transitions | ACTÉ | La configuration porte un graphe (nœuds = étapes activées, arcs = transitions permises) plutôt qu'une liste ordonnée. Fusionne les §14.1, §14.2 et §14.3 du cadrage V2 en une seule décision de modélisation. |
 
 ## Notes techniques annexes
 

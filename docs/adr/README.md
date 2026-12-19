@@ -1,6 +1,6 @@
-# Registre des Architectural Decision Records (ADR) — Software Factory V1
+# Registre des Architectural Decision Records (ADR) — Software Factory
 
-Chaque décision structurante de la V1 est consignée ici sous forme d'ADR autonome
+Chaque décision structurante de la Software Factory (V1 puis V2) est consignée ici sous forme d'ADR autonome
 (contexte, décision, conséquences). Le registre chronologique global reste
 [`DECISIONS.md`](../../DECISIONS.md) à la racine ; les deux documents doivent
 évoluer ensemble.
@@ -20,3 +20,12 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-008](ADR-008-status-et-archive.md) | API | `/status` et `/archive` : deux points d'entrée, une seule règle | Accepté (D8) |
 | [ADR-009](ADR-009-metadata-controlees.md) | Données | Métadonnées bornées : carte plate, profondeur 1, tailles plafonnées | Accepté (D9) |
 | [ADR-010](ADR-010-depot-dedicace.md) | Dépôt | Travail confiné à `software-factory/`, dépôt git dédié | Accepté (D10) |
+| [ADR-011](ADR-011-blocage-par-drapeau.md) | Cycle de vie | Fonctionnalité bloquée : position conservée, drapeau + marqueur latéral | Accepté (D11) |
+| [ADR-012](ADR-012-scanner-detecteur-temporal-lanceur.md) | Orchestration | Scanner = détecteur pur émettant des intentions ; Temporal seul lanceur | Accepté (D12) |
+| [ADR-013](ADR-013-graphe-transitions.md) | Configuration | Graphe de transitions configurable plutôt que liste ordonnée | Accepté (D13) |
+
+> Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
+> « journalisation best effort », mais l'arbitrage utilisateur a écarté la création
+> d'un ADR (voir [`rapport-validation-e8.md`](../rapport-validation-e8.md)) ; aucun
+> ADR-011 n'a été créé à ce moment-là. Le numéro est attribué ici, pour la première
+> fois, à la décision D11.
