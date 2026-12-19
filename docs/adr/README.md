@@ -27,10 +27,12 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-015](ADR-015-config-tracee-non-restaurable.md) | Configuration | Modifications de configuration : journal append-only, aucune restauration | Accepté (D15) |
 | [ADR-016](ADR-016-aucune-identite-enregistree.md) | Sécurité | Aucune authentification ni identité enregistrée en V2 (prolonge D5) | Accepté (D16) |
 | [ADR-017](ADR-017-suppression-etat-done-livraison-par-position.md) | Cycle de vie | Livraison = position dans `completed` ; état `done` supprimé | Accepté (D17) |
-| [ADR-018](ADR-018-graphe-des-transitions-autorisees.md) | Cycle de vie | Graphe des transitions autorisées entre les étapes (§3.6) ; six interdictions | Accepté (D18, amendé par ADR-021) |
+| [ADR-018](ADR-018-graphe-des-transitions-autorisees.md) | Cycle de vie | Graphe des transitions autorisées entre les étapes (§3.6) ; six interdictions | Accepté (D18, amendé par ADR-021, complété par ADR-022) |
 | [ADR-019](ADR-019-politique-reprise-par-position.md) | Cycle de vie | Politique de reprise par position (§8.4) ; échec fonctionnel hors `test` → `blocked` | Accepté (D19) |
 | [ADR-020](ADR-020-application-automatique-config-sans-revisions.md) | Configuration | Application automatique des configurations ; aucune gestion de révision pour le moment | Accepté (D20) |
 | [ADR-021](ADR-021-blocked-noeud-du-graphe-et-position.md) | Cycle de vie | `blocked` : nœud du graphe et position du workflow ; sortie par autorisation interface | Accepté (D21) |
+| [ADR-022](ADR-022-annulation-repertoire-terminal-cancelled.md) | Cycle de vie | Annulation : répertoire terminal `cancelled`, décision humaine depuis l'interface | Accepté (D22) |
+| [ADR-023](ADR-023-contrat-minimal-feature-yaml.md) | Données | Contrat minimal de `feature.yaml` : liste close, fenêtres de mutation | Accepté (D23) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

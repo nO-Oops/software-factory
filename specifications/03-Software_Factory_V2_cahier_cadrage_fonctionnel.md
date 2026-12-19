@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.7  
+**Version :** 0.8  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.8** (2026-12-19) — §4.5 créé : annulation vers le répertoire terminal `cancelled` — décision humaine explicite depuis l'interface, admise depuis toute position sauf `completed`, y compris `blocked` ; nœud terminal du graphe doté d'une septième interdiction (§3.6) ; levée de l'arrêt global si la fonctionnalité annulée était bloquée (§5.3) ; dossier intact, aucune réouverture. §9.4 créé : contrat minimal de `feature.yaml` (liste close, fenêtres de mutation, exclusions motivées) ; §9.1 redirigé vers ce contrat. Réparations de cohérence : §9.2 qualifié pour l'état suspendu `blocked` (résidu D21) et renvoi du schéma du graphe (§3.6) ramené à la conception technique. §8.4 : frontière d'annulation refermée, ligne `cancelled` ajoutée à la table de reprise. Renvois internes au §14.5 mis à jour vers §9.4. Points 4 et 5 du §14 annotés comme spécifiés ; critères compagnons ajoutés au §15 (décisions D22 et D23, ADR-022 et ADR-023).
 - **0.7** (2026-12-19) — `blocked` promu nœud du graphe et position du workflow (§3.1, §3.6, §9.1) : remplacement de la doctrine du drapeau (D11/ADR-011 remplacé) et de l'interdiction 6 (ADR-018 amendé) ; position pré-blocage enregistrée dans `feature.yaml` avant tout mouvement (contrainte §14.5) ; sortie unique sous autorisation explicite depuis l'interface, y compris après réactivation d'une étape ; arrêt global maintenu hors `blocked` ; §3.6, §5.3, §7.3, §8.2 et §8.4 réécrits en conséquence ; point 2 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (décision D21, ADR-021).
 - **0.6** (2026-12-19) — §3.5 précisé : application automatique des modifications de configuration sans approbation humaine ; absence de gestion de révision pour le moment (position provisoire) ; prévention des courses par renvoi à D12 et §10 ; journal du §3.5 aligné sur D15 (différence avant/après ajoutée) ; point 9 du §14 annoté comme spécifié (décision D20, ADR-020).
 - **0.5** (2026-12-19) — §8.4 créé : politique de reprise par position (table position × échec fonctionnel, granularité étape entière, scanner comme canal de détection unique, absence de compteur, nuance du blocage global) ; renvoi depuis §8.2 ; point 3 du §14 annoté comme spécifié (décision D19, ADR-019).
@@ -69,6 +70,8 @@ Le workflow standard comporte neuf répertoires :
 Un répertoire supplémentaire `completed` accueille les fonctionnalités dont la livraison a été approuvée.
 
 Un répertoire supplémentaire `blocked` accueille les fonctionnalités suspendues, en attente d'intervention (décision D21). Contrairement à `completed`, ce n'est pas un état terminal : c'est une position de suspension traversante (§3.6).
+
+Un répertoire supplémentaire `cancelled` accueille les fonctionnalités annulées, en position terminale (décision D22). Contrairement à `blocked`, aucune sortie n'existe depuis `cancelled` : l'annulation clot définitivement la fonctionnalité (§4.5).
 
 ## 3.2. Parcours nominal
 
@@ -153,9 +156,9 @@ Comme en V1, la Software Factory ne comporte pas d'authentification et n'enregis
 
 Les transitions autorisées entre les étapes forment un graphe, conformément à la décision D13 : la configuration porte les nœuds et les arcs, et non une liste ordonnée.
 
-**Nœuds.** Les nœuds du graphe sont les neuf étapes standard du catalogue (§3.1), l'état terminal `completed` et la position de suspension `blocked` (décision D21). Le graphe effectif d'un projet est restreint aux étapes activées (§3.4) : une étape désactivée est sautée et ses voisines sont reliées directement dans le graphe effectif ; des désactivations consécutives compriment la chaîne. `blocked` est hors chaîne : il ne participe ni au saut ni à la compression.
+**Nœuds.** Les nœuds du graphe sont les neuf étapes standard du catalogue (§3.1), l'état terminal `completed`, la position de suspension `blocked` (décision D21) et l'état terminal `cancelled` (décision D22). Le graphe effectif d'un projet est restreint aux étapes activées (§3.4) : une étape désactivée est sautée et ses voisines sont reliées directement dans le graphe effectif ; des désactivations consécutives compriment la chaîne. `blocked` est hors chaîne : il ne participe ni au saut ni à la compression. `cancelled` aussi : nœud terminal alimenté par décision humaine (§4.5), sans participation au saut ni à la compression.
 
-**Position `blocked`.** `blocked` est un nœud du graphe et une position du workflow (décision D21 ; remplace la doctrine du drapeau — ADR-011 remplacé par ADR-021) : une fonctionnalité bloquée est physiquement déposée dans le répertoire `blocked` (§3.1, §9.1) et sa position pré-blocage est enregistrée dans `feature.yaml` (§14.5). Les formules « la fonctionnalité passe à `blocked` » (§5.3, §7.3, §8.2) désignent un mouvement réel de dossier, réalisé comme les autres arcs (§13). L'arrêt global du projet (§5.3) demeure un interrupteur de traitement : il suspend le travail sans transférer de dossiers vers `blocked`. La réintégration promise au §3.5 (« une étape réactivée doit être réintégrée dans les parcours concernés ») s'opère au moment de la reprise autorisée, non automatiquement (décision D21). L'annulation d'une fonctionnalité (§14.4) reste à spécifier.
+**Position `blocked`.** `blocked` est un nœud du graphe et une position du workflow (décision D21 ; remplace la doctrine du drapeau — ADR-011 remplacé par ADR-021) : une fonctionnalité bloquée est physiquement déposée dans le répertoire `blocked` (§3.1, §9.1) et sa position pré-blocage est enregistrée dans `feature.yaml` (§9.4). Les formules « la fonctionnalité passe à `blocked` » (§5.3, §7.3, §8.2) désignent un mouvement réel de dossier, réalisé comme les autres arcs (§13). L'arrêt global du projet (§5.3) demeure un interrupteur de traitement : il suspend le travail sans transférer de dossiers vers `blocked`. La réintégration promise au §3.5 (« une étape réactivée doit être réintégrée dans les parcours concernés ») s'opère au moment de la reprise autorisée, non automatiquement (décision D21). L'annulation d'une fonctionnalité est spécifiée au §4.5 (décision D22).
 
 **Entrées.** L'arrivée dans le workflow n'est pas un arc : `backlog` s'atteint par dépôt manuel ou création depuis l'interface (§4.1) ; `ready` s'atteint par décision explicite de l'utilisateur depuis `backlog`, ou par dépôt direct soumis aux mêmes contrôles d'admission (§4.2, décision D14).
 
@@ -192,7 +195,7 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 | Refus humain | `delivery → blocked` | §7.3 : motif enregistré, observations conservées |
 | Désactivation d'une étape | Depuis toute étape occupée | §3.4, §3.5 : le mouvement intervient après terminaison normale d'une Recipe Goose en cours |
 
-Dans les trois cas, la position pré-blocage est enregistrée dans `feature.yaml` avant le mouvement (invariant de reprise, décision D21 ; champ à spécifier au §14.5).
+Dans les trois cas, la position pré-blocage est enregistrée dans `feature.yaml` avant le mouvement (invariant de reprise, décision D21 ; contrat au §9.4).
 
 **Mouvement depuis `blocked`.**
 
@@ -202,6 +205,14 @@ Dans les trois cas, la position pré-blocage est enregistrée dans `feature.yaml
 
 Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux étapes via `blocked` (interdiction 4), pas de sortie automatique, y compris lors de la réactivation d'une étape désactivée (décision D21).
 
+**Annulation vers `cancelled`.**
+
+| Arc | Acteur | Garde |
+|---|---|---|
+| Toute position sauf `completed` → `cancelled` | Décision humaine explicite depuis l'interface (§4.5) | Mouvement après terminaison normale d'une Recipe Goose en cours ; levée de l'arrêt global si la fonctionnalité annulée était suspendue en `blocked` (§5.3) (décision D22) |
+
+`cancelled` est terminal : aucun arc sortant (interdiction 7). Le dossier reste intact ; livrables et journaux sont conservés (§4.5, §12).
+
 **Interdictions.**
 
 1. `correction → delivery` : jamais (§3.3).
@@ -210,12 +221,13 @@ Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux
 4. Aucun contournement d'étape à l'exécution : le saut n'existe que par désactivation (§3.4).
 5. Les retries d'erreurs techniques se font dans l'étape, sans mouvement (§8.1) : ils ne sont pas des transitions.
 6. `blocked` ne possède qu'un arc sortant — vers la position pré-blocage enregistrée — sous autorisation humaine explicite depuis l'interface (§7.3, §8.2) : aucune sortie automatique, y compris lors de la réactivation d'une étape désactivée (décision D21).
+7. `cancelled` est terminal : aucun arc sortant, aucune réouverture (§4.5, décision D22).
 
 **Boucle de correction.** La boucle `test ↔ correction` est laissée volontairement sans borne pour le moment : il n'existe pas de compteur métier de tentatives (§8.2) et aucune limite n'est introduite par cette spécification. Cette position est provisoire et pourra être revue.
 
 **Déplacements manuels.** Tout déplacement manuel hors des arcs définis ci-dessus est détecté par le scanner (§10) et traité comme une anomalie d'intégrité à enquêter (§11). Il n'est pas accepté silencieusement.
 
-Le schéma exact de représentation de ce graphe dans la configuration relève du §14.5 et de la conception technique.
+Le schéma exact de représentation de ce graphe dans la configuration relève de la conception technique.
 
 # 4. Gestion des fonctionnalités
 
@@ -265,6 +277,20 @@ Toute évolution d'une fonctionnalité présente dans `completed` doit faire l'o
 
 Le dossier précédent reste intact dans `completed`.
 
+## 4.5. Annulation
+
+Une fonctionnalité peut être annulée à tout moment, depuis n'importe quelle position du workflow, à l'exception de `completed` (état terminal, interdiction 3 du §3.6), y compris `blocked` (décision D22). L'annulation est une décision humaine explicite, prise depuis l'interface Software Factory (§9.3) ; aucun mécanisme automatique ne l'initie.
+
+L'annulation transfère le dossier dans le répertoire terminal `cancelled` (§3.1, §3.6). Le mouvement intervient après terminaison normale d'une Recipe Goose en cours, comme pour la désactivation d'une étape (§3.5), et est réalisé exclusivement par Software Factory (§9.3).
+
+Conséquences de l'annulation :
+
+- Le dossier reste intact dans `cancelled` : les livrables sont conservés et les journaux d'exécution restent conservés (§12).
+- La fonctionnalité est définitivement close : aucune réouverture n'est possible. La règle d'évolution des fonctionnalités closes s'applique (§4.4) : toute évolution donne lieu à une nouvelle fonctionnalité dans `backlog`.
+- Si la fonctionnalité annulée était suspendue en `blocked` et que l'arrêt global du projet en découle (§5.3), l'arrêt est levé : la cause d'attente disparaît. Aucune autre fonctionnalité n'est déplacée.
+
+Sur le graphe des transitions (§3.6), `cancelled` est traité comme un nœud terminal : arcs entrants sous décision humaine explicite, aucun arc sortant (interdiction 7).
+
 # 5. Exécution des fonctionnalités
 
 ## 5.1. Séquentialité
@@ -293,7 +319,9 @@ Lorsqu'une fonctionnalité passe à `blocked` :
 
 Une fois la fonctionnalité débloquée et son parcours terminé, le traitement des fonctionnalités suivantes peut reprendre.
 
-`blocked` est une position du workflow (décision D21) : la fonctionnalité bloquée est physiquement déposée dans le répertoire `blocked` (§3.1, §3.6) et sa position pré-blocage est enregistrée (§14.5). L'arrêt global du projet reste un interrupteur de traitement : il ne transfère aucune autre fonctionnalité vers `blocked`.
+`blocked` est une position du workflow (décision D21) : la fonctionnalité bloquée est physiquement déposée dans le répertoire `blocked` (§3.1, §3.6) et sa position pré-blocage est enregistrée (§9.4). L'arrêt global du projet reste un interrupteur de traitement : il ne transfère aucune autre fonctionnalité vers `blocked`.
+
+L'annulation d'une fonctionnalité suspendue en `blocked` met fin à son attente et lève l'arrêt global qui en découlait (§4.5, décision D22) ; elle ne déplace aucune autre fonctionnalité.
 
 # 6. Gestion des Recipes Goose
 
@@ -360,7 +388,7 @@ En cas de refus :
 
 La reprise nécessite une autorisation explicite depuis l'interface Software Factory.
 
-Le statut `blocked` est une position du workflow (décision D21) : la fonctionnalité est déposée dans le répertoire `blocked` et sa position pré-blocage est enregistrée (§3.6, §14.5).
+Le statut `blocked` est une position du workflow (décision D21) : la fonctionnalité est déposée dans le répertoire `blocked` et sa position pré-blocage est enregistrée (§3.6, §9.4).
 
 ## 7.4. Livraison
 
@@ -443,6 +471,7 @@ La stratégie de reprise dépend de la position de la fonctionnalité dans le wo
 | `correction` | La fonctionnalité passe à `blocked` | Retour en `correction` (position pré-blocage), rejeu de l'étape, puis retour obligatoire en `test` (§3.3) |
 | `delivery` | Refus humain : la fonctionnalité passe à `blocked` (§7.3) | Retour en `delivery` (position pré-blocage) ; le circuit d'approbation reprend, une approbation entraînant son déplacement vers `completed` (§7.4, décision D17) |
 | `completed` | Sans objet : état terminal, aucune reprise (§4.4, §3.6) | Sans objet : évolution via une nouvelle fonctionnalité dans `backlog` |
+| `cancelled` | Sans objet : état terminal, aucune reprise (§4.5) | Sans objet : évolution via une nouvelle fonctionnalité dans `backlog` (§4.4) |
 
 Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked` : aucune relance automatique d'une étape en échec fonctionnel n'est prévue. Chaque entrée en `blocked` enregistre la position pré-blocage avant le mouvement (§3.6, décision D21) ; la reprise autorisée réalise le mouvement inverse, vers cette position.
 
@@ -456,7 +485,7 @@ Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked
 
 **Traçabilité.** Chaque reprise est journalisée (§12 : « Reprises »), avec la date et la nature, sans identité d'acteur (§3.5, décision D16).
 
-**Frontières laissées ouvertes.** Cette politique ne règle pas : le dossier supprimé ou introuvable au moment de la reprise (§14.6) ; l'annulation d'une fonctionnalité (§14.4) ; les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12).
+**Frontières laissées ouvertes.** Cette politique ne règle pas : le dossier supprimé ou introuvable au moment de la reprise (§14.6) ; les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12). L'annulation d'une fonctionnalité, y compris bloquée, ne prolonge pas cette politique : elle clot le cycle de vie vers `cancelled` (§4.5, décision D22).
 
 # 9. Architecture filesystem
 
@@ -476,6 +505,7 @@ projects/
     ├── delivery/
     ├── completed/
     ├── blocked/
+    ├── cancelled/
     ├── project.yaml
     └── .orchestrator/
 ```
@@ -497,22 +527,13 @@ development/
     └── logs/
 ```
 
-Le fichier `feature.yaml` contient les informations structurées de la fonctionnalité, notamment :
-
-- Identifiant, correspondant au nom du dossier.
-- Description.
-- Critères d'acceptation.
-- Métadonnées de suivi.
-- Références des Recipes.
-- Informations nécessaires à l'orchestration.
-
-La structure exacte et les champs obligatoires restent à spécifier.
+Le fichier `feature.yaml` contient les informations structurées de la fonctionnalité. Son contrat — liste close de champs, types, fenêtres de mutation — est défini au §9.4 (décision D23).
 
 ## 9.2. Source de vérité
 
 La position physique du dossier détermine la position métier de la fonctionnalité.
 
-Les métadonnées ne peuvent pas contredire cette position.
+Les métadonnées ne peuvent pas contredire cette position, sauf pour l'état suspendu `blocked`, où la position pré-blocage est portée par les métadonnées (§3.6, décision D21) ; hors `blocked`, le champ correspondant est nul (§9.4).
 
 Temporal conserve l'état d'orchestration, mais ne constitue pas la source de vérité de la position physique.
 
@@ -527,6 +548,35 @@ Ils doivent être contrôlés, atomiques autant que possible et traçables.
 Goose ne peut pas déplacer les dossiers.
 
 Un déplacement manuel ne constitue jamais une autorisation de transition ou de reprise.
+
+## 9.4. Contrat du fichier `feature.yaml`
+
+Le fichier `feature.yaml` siège à la racine du dossier de chaque fonctionnalité ; son contrat, établi par la décision D23, prend effet dès l'admission dans `ready` (§4.2) ; dans `backlog`, aucun fichier descriptif n'est obligatoire (§4.1).
+
+**Liste close de champs.** La liste ci-dessous est exhaustive : toute clé inconnue rejette la lecture du fichier (décision D7, ADR-007).
+
+| Champ | Type | Nullabilité | Rédacteur | Fenêtre de mutation |
+|---|---|---|---|---|
+| `description` | Texte | Non nul à partir de `ready` | Utilisateur | Modifiable jusqu'à l'entrée dans `analysis`, figée ensuite (§4.2, §4.3) |
+| `criteres_acceptation` | Liste de textes | Non vide à partir de `ready` | Utilisateur | Idem (`description`) |
+| `position_pre_blocage` | Étape du catalogue ou nul | Nul hors `blocked` | Software Factory | Écrit avant tout mouvement vers `blocked` (§3.6, décision D21) ; remis à nul lors du retour autorisé |
+| `raison_blocage` | Texte ou nul | Facultatif | Acteur à l'origine du blocage : motif de refus (§7.3) ou échec fonctionnel (§8.4) | Écrit à l'entrée en `blocked` ; remis à nul lors du retour autorisé |
+
+**Gel des exigences.** Les fenêtres de mutation encodent le gel du §4.3 : passé l'entrée dans `analysis`, la description et les critères d'acceptation sont figés. Le contrôle d'exécution de ce gel relève de la conception technique.
+
+**Invariants.** Hors `blocked`, `position_pre_blocage` et `raison_blocage` sont nulles : les métadonnées ne contredisent jamais la position physique (§9.2). En `blocked`, la position pré-blocage est portée par les métadonnées (décision D21).
+
+**Exclusions motivées.** Sont explicitement exclus du contrat :
+
+- L'identifiant : porté par le nom du dossier (§2, principe 3 ; §4.1), jamais redondé dans les métadonnées.
+- Toute identité d'acteur (décision D16).
+- Tout état persistant supplémentaire : la position physique est l'état métier (§9.2, décision D17).
+- Tout compteur de tentatives (§8.2).
+- Toute valeur calculée : un indicateur dérivé se recalcule, il ne se stocke pas.
+- Les références de Recipes : elles appartiennent aux tâches d'exécution (§6.2), pas à la fiche fonctionnelle ; l'épinglage des versions relève du §14.10 (ouvert).
+- Les informations d'orchestration et la sérialisation exacte du fichier : relèvent de la conception technique (§16).
+
+**Métadonnées de suivi.** Aucune métadonnée de suivi n'est rendue obligatoire à ce stade ; un bornage éventuel (forme, volumétrie) sera fixé en conception technique, dans l'esprit des métadonnées contrôlées de la V1 (décision D9).
 
 # 10. Scanner périodique
 
@@ -617,8 +667,8 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 1. Définition précise des transitions autorisées entre les neuf étapes — *spécifié au §3.6 (décision D18)*.
 2. Représentation du cas où une étape est désactivée alors que le dossier se trouve déjà dans cette étape — *spécifié au §3.6 (décision D21)*.
 3. Politique de reprise exacte pour chaque position du workflow — *spécifié au §8.4 (décision D19)*.
-4. Gestion de l'annulation d'une fonctionnalité.
-5. Structure complète de `feature.yaml`.
+4. Gestion de l'annulation d'une fonctionnalité — *spécifié au §4.5 (décision D22)*.
+5. Structure complète de `feature.yaml` — *contrat minimal spécifié au §9.4 (décision D23) ; sérialisation différée à la conception technique*.
 6. Définition du mécanisme indépendant de reconstruction des dossiers supprimés.
 7. Stratégie de synchronisation entre le scanner et Temporal.
 8. Gestion des interruptions et de la terminaison des processus Goose.
@@ -635,6 +685,7 @@ La V2 devra notamment démontrer que :
 
 - Une fonctionnalité peut être créée dans `backlog` par dépôt de dossier.
 - L'admission dans `ready` exige description et critères d'acceptation.
+- Une fonctionnalité admise dans `ready` possède un `feature.yaml` conforme au contrat (§9.4).
 - Une seule fonctionnalité est exécutée simultanément par projet.
 - L'ordre de sélection est alphabétique.
 - Le workflow respecte les étapes activées et leur ordre configuré.
@@ -645,6 +696,8 @@ La V2 devra notamment démontrer que :
 - Une fonctionnalité ne rejoint `completed` qu'après approbation humaine de la livraison.
 - Un refus humain provoque un blocage.
 - Un blocage suspend le traitement des autres fonctionnalités du projet.
+- L'annulation transfère le dossier dans `cancelled`, dont le contenu reste intact et la réouverture impossible.
+- L'annulation d'une fonctionnalité bloquée lève l'arrêt global du projet.
 - Une reprise exige une autorisation depuis l'interface.
 - Les déplacements physiques sont contrôlés par Software Factory.
 - La position physique reste la référence métier.
