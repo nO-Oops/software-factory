@@ -16,7 +16,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-004](ADR-004-temporal-absent.md) | Orchestration | Temporal absent du code V1 | Accepté (D4) |
 | [ADR-005](ADR-005-pas-authentification.md) | Sécurité | Aucune authentification en V1 (bind local) | Accepté (D5) |
 | [ADR-006](ADR-006-id-fourni-par-client.md) | Données | Identifiant fourni par le client, slug validé et immuable | Accepté (D6) |
-| [ADR-007](ADR-007-entrées-strictes.md) | Données | Entrées strictes `extra="forbid"` (sauf projections de sortie) | Accepté (D7) |
+| [ADR-007](ADR-007-entrees-strictes.md) | Données | Entrées strictes `extra="forbid"` (sauf projections de sortie) | Accepté (D7) |
 | [ADR-008](ADR-008-status-et-archive.md) | API | `/status` et `/archive` : deux points d'entrée, une seule règle | Accepté (D8) |
 | [ADR-009](ADR-009-metadata-controlees.md) | Données | Métadonnées bornées : carte plate, profondeur 1, tailles plafonnées | Accepté (D9) |
 | [ADR-010](ADR-010-depot-dedicace.md) | Dépôt | Travail confiné à `software-factory/`, dépôt git dédié | Accepté (D10) |
