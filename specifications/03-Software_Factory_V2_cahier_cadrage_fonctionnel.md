@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.9  
+**Version :** 0.10  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.10** (2026-12-19) — §8.5 créé : interruptions et terminaison des processus Goose (décision D25) — exécution sans terme classée erreur technique (§8.1 enrichi), borne de durée par exécution (valeurs en conception technique), arrêt depuis l'interface avec échelle gracieuse puis forcée tracée au §12 (sans identité, D16), terminaison en unité d'arbre de processus (Subrecipes incluses, §6.2), réconciliation au redémarrage sur le journal-mémoire (D24), cycle de vie propriété des activités Temporal (D12) ; catégories « Démarrage et fin des exécutions » portées critiques (§12) ; cellules « terminaison normale » du §3.6 complétées d'un renvoi au §8.5 ; responsabilité de l'interface complétée au §13 (arrêts d'exécution) ; point 8 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-025).
 - **0.9** (2026-12-19) — Suppression accidentelle : mécanisme de reconstruction défini (§11.2, décision D24) — journal des déplacements porté critique comme mémoire indépendante (§12 : événements « Transitions » et « Déplacements de dossiers » écrits avant tout mouvement), investigation préalable selon §11.1, reconstruction automatique du squelette (identifiant, position d'avant suppression, exigences figées restaurées telles qu'au gel §4.3), livrables régénérés par le jeu normal des Recipes (§8.3), balisage en journaux uniquement (contrat §9.4 inchangé), détection au tick suivant et visibilité interface seules (D5/D16) ; frontière §8.4 refermée ; point 6 du §14 résolu ; critère compagnon ajouté au §15 (ADR-024).
 - **0.8** (2026-12-19) — §4.5 créé : annulation vers le répertoire terminal `cancelled` — décision humaine explicite depuis l'interface, admise depuis toute position sauf `completed`, y compris `blocked` ; nœud terminal du graphe doté d'une septième interdiction (§3.6) ; levée de l'arrêt global si la fonctionnalité annulée était bloquée (§5.3) ; dossier intact, aucune réouverture. §9.4 créé : contrat minimal de `feature.yaml` (liste close, fenêtres de mutation, exclusions motivées) ; §9.1 redirigé vers ce contrat. Réparations de cohérence : §9.2 qualifié pour l'état suspendu `blocked` (résidu D21) et renvoi du schéma du graphe (§3.6) ramené à la conception technique. §8.4 : frontière d'annulation refermée, ligne `cancelled` ajoutée à la table de reprise. Renvois internes au §14.5 mis à jour vers §9.4. Points 4 et 5 du §14 annotés comme spécifiés ; critères compagnons ajoutés au §15 (décisions D22 et D23, ADR-022 et ADR-023).
 - **0.7** (2026-12-19) — `blocked` promu nœud du graphe et position du workflow (§3.1, §3.6, §9.1) : remplacement de la doctrine du drapeau (D11/ADR-011 remplacé) et de l'interdiction 6 (ADR-018 amendé) ; position pré-blocage enregistrée dans `feature.yaml` avant tout mouvement (contrainte §14.5) ; sortie unique sous autorisation explicite depuis l'interface, y compris après réactivation d'une étape ; arrêt global maintenu hors `blocked` ; §3.6, §5.3, §7.3, §8.2 et §8.4 réécrits en conséquence ; point 2 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (décision D21, ADR-021).
@@ -194,7 +195,7 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 |---|---|---|
 | Échec fonctionnel hors `test` | Depuis l'étape courante (`analysis`, `specifications`, `architecture`, `development`, `correction`) | §8.1, §8.4 : aucune relance automatique |
 | Refus humain | `delivery → blocked` | §7.3 : motif enregistré, observations conservées |
-| Désactivation d'une étape | Depuis toute étape occupée | §3.4, §3.5 : le mouvement intervient après terminaison normale d'une Recipe Goose en cours |
+| Désactivation d'une étape | Depuis toute étape occupée | §3.4, §3.5 : le mouvement intervient après terminaison normale d'une Recipe Goose en cours ; fin de l'attente assurée par le §8.5 |
 
 Dans les trois cas, la position pré-blocage est enregistrée dans `feature.yaml` avant le mouvement (invariant de reprise, décision D21 ; contrat au §9.4).
 
@@ -210,7 +211,7 @@ Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux
 
 | Arc | Acteur | Garde |
 |---|---|---|
-| Toute position sauf `completed` → `cancelled` | Décision humaine explicite depuis l'interface (§4.5) | Mouvement après terminaison normale d'une Recipe Goose en cours ; levée de l'arrêt global si la fonctionnalité annulée était suspendue en `blocked` (§5.3) (décision D22) |
+| Toute position sauf `completed` → `cancelled` | Décision humaine explicite depuis l'interface (§4.5) | Mouvement après terminaison normale d'une Recipe Goose en cours (fin de l'attente assurée par le §8.5) ; levée de l'arrêt global si la fonctionnalité annulée était suspendue en `blocked` (§5.3) (décision D22) |
 
 `cancelled` est terminal : aucun arc sortant (interdiction 7). Le dossier reste intact ; livrables et journaux sont conservés (§4.5, §12).
 
@@ -421,10 +422,11 @@ Ils sont traités selon les règles de reprise du workflow.
 
 - Indisponibilité réseau.
 - Interruption de processus.
+- Exécution sans terme : processus vivant, sans progression ni achèvement (§8.5).
 - Indisponibilité temporaire de service.
 - Incident d'infrastructure.
 
-Elles sont gérées par Temporal et ses mécanismes techniques de retry.
+Elles sont gérées par Temporal et ses mécanismes techniques de retry. La gestion des interruptions et de la terminaison des processus Goose est précisée au §8.5 (décision D25).
 
 ## 8.2. Reprise fonctionnelle
 
@@ -487,6 +489,22 @@ Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked
 **Traçabilité.** Chaque reprise est journalisée (§12 : « Reprises »), avec la date et la nature, sans identité d'acteur (§3.5, décision D16).
 
 **Frontières laissées ouvertes.** Cette politique ne règle pas : les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12). Le dossier supprimé ou introuvable au moment de la reprise suit le mécanisme de reconstruction du §11.2 (décision D24). L'annulation d'une fonctionnalité, y compris bloquée, ne prolonge pas cette politique : elle clôt le cycle de vie vers `cancelled` (§4.5, décision D22).
+
+## 8.5. Interruptions et terminaison des processus Goose
+
+**Classification.** Une exécution sans terme — processus vivant mais sans progression ni achèvement — est une erreur technique (§8.1, décision D25). Toute interruption d'exécution, quelle qu'en soit la cause, conduit au rejeu de l'étape entière (§8.4) : aucune reprise à mi-parcours n'est prévue et aucun état partiel n'est sauvé ; les protections contre les états partiellement écrits restent applicables (§11.3) et les livrables résiduels sont remplacés au rejeu (§8.3).
+
+**Borne de durée.** Chaque exécution est soumise à une borne de durée, au-delà de laquelle elle est considérée sans terme et traitée comme erreur technique (§8.1). La valeur de cette borne et sa configurabilité relèvent de la conception technique. Une borne de durée n'est pas un compteur de tentatives (§8.2) : elle ne contredit aucune décision antérieure.
+
+**Arrêt depuis l'interface.** L'utilisateur peut arrêter l'exécution en cours depuis l'interface (§13). L'arrêt suit une échelle d'escalade : signal gracieux, délai borné, puis terminaison forcée. Chaque cran est consigné aux journaux (§12), sans identité d'acteur (décision D16). Ces mécanismes donnent une fin assurée aux attentes « après terminaison normale d'une Recipe Goose en cours » (§3.5, §3.6, §4.5) : ni une exécution suspendue ni un processus récalcitrant ne peuvent immobiliser indéfiniment le projet (§5.1) ni différer indéfiniment un mouvement vers `blocked` ou `cancelled`.
+
+**Unité d'arbre de processus.** La terminaison porte sur l'ensemble de l'arbre de processus de l'exécution, y compris les Subrecipes gérées en interne par Goose (§6.2) : interrompre le seul processus principal laisserait des descendants vivants écrire sur le dossier de la fonctionnalité, y compris après une relance. Ce principe sera validé en conception technique par le contrat d'invocation de Goose (spike G2).
+
+**Hygiène au redémarrage.** Au redémarrage de Software Factory ou d'un worker Temporal, les exécutions démarrées sans fin enregistrée (§12) sont rapprochées de la réalité du filesystem et les processus orphelins neutralisés avant toute relance. Le rapprochement s'appuie sur le journal comme mémoire indépendante (décision D24) ; son mécanisme relève de la conception technique.
+
+**Propriétaire du cycle de vie.** Le cycle de vie des processus Goose appartient aux activités Temporal : Temporal est le lanceur unique (décision D12) et tient la gestion technique des erreurs (§13). Software Factory ne met fin à aucun processus en dehors de ces activités.
+
+**Hors périmètre du cadrage.** Ne relèvent pas de cette spécification : les valeurs numériques (borne de durée, délai gracieux), le choix des signaux, le suivi technique des processus (fichier d'identification éventuel dans `.orchestrator/`) et les limites de ressources entre projets — conception technique et spikes G2/G6.
 
 # 9. Architecture filesystem
 
@@ -657,6 +675,8 @@ La conservation des journaux doit rester indépendante du remplacement des livra
 
 Les catégories « Transitions » et « Déplacements de dossiers » sont portées critiques (décision D24) : l'événement de journal précède tout mouvement de dossier, et aucun mouvement n'existe sans son événement de journal. Cette exigence alimente le mécanisme de reconstruction des dossiers supprimés (§11.2).
 
+Les catégories « Démarrage et fin des exécutions » sont également portées critiques (décision D25) : aucune exécution ne démarre sans son événement de démarrage, et toute terminaison — normale, anormale ou forcée — porte son événement de fin. Ces événements alimentent la détection des exécutions sans terme et la réconciliation au redémarrage (§8.5).
+
 # 13. Répartition des responsabilités
 
 | Composant | Responsabilités |
@@ -665,7 +685,7 @@ Les catégories « Transitions » et « Déplacements de dossiers » sont porté
 | Temporal | Orchestration durable, activités, reprises, gestion technique des erreurs |
 | Goose AI | Exécution des Recipes et Subrecipes |
 | Filesystem | Source de vérité de la position et stockage des données métier |
-| Interface utilisateur | Gestion des fonctionnalités, approbations et autorisations de reprise |
+| Interface utilisateur | Gestion des fonctionnalités, approbations, autorisations de reprise et arrêts d'exécution |
 
 Les opérations Git restent exclusivement réalisées par des activités Temporal prédéfinies. Goose ne reçoit pas la responsabilité de piloter directement les opérations Git.
 
@@ -680,7 +700,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 5. Structure complète de `feature.yaml` — *contrat minimal spécifié au §9.4 (décision D23) ; sérialisation différée à la conception technique*.
 6. Définition du mécanisme indépendant de reconstruction des dossiers supprimés — *spécifié au §11.2 (décision D24)*.
 7. Stratégie de synchronisation entre le scanner et Temporal.
-8. Gestion des interruptions et de la terminaison des processus Goose.
+8. Gestion des interruptions et de la terminaison des processus Goose — *spécifié au §8.5 (décision D25)*.
 9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes — *spécifié au §3.5 (décision D20)*.
 10. Versionnement des Subrecipes et reproductibilité des exécutions.
 11. Définition précise des critères de validation par type de tâche.
@@ -711,6 +731,7 @@ La V2 devra notamment démontrer que :
 - Les déplacements physiques sont contrôlés par Software Factory.
 - La position physique reste la référence métier.
 - Les erreurs techniques et fonctionnelles sont traitées séparément.
+- Une exécution sans terme est traitée comme erreur technique, et l'utilisateur peut arrêter une exécution en cours depuis l'interface (§8.5).
 - Les journaux sont conservés sans suppression automatique.
 - Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
