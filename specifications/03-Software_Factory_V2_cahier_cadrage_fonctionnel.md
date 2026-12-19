@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.13  
+**Version :** 0.14  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.14** (2026-12-20) — §6.2 complété : versionnement des Recipes et reproductibilité des exécutions (décision D29) — référence explicite consignée telle quelle à chaque lancement au niveau de la tâche d'exécution ; immuabilité entendue contractuellement (un seul état de contenu, embarquements compris) ; horizon d'épinglage par lancement, règle uniforme pour les retries techniques et les rejeux après incident ; doctrine de couverture transitive des Subrecipes (graphe complet couvert par la référence, principe 10 intact, phrase ouverte du §6.2 fermée) ; reproductibilité entendue comme traçabilité et comparabilité (références épinglées, exigences gelées §4.3, journaux §12), régénération strictement identique exclue ; interactions D20, D19, D12/D25 câblées ; renvoi du §9.4 mis à jour ; point 10 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-029).
 - **0.13** (2026-12-19) — §4.1 complété : validité des noms de dossiers, collisions et équivalences (décision D28) — liste blanche (lettres latines accentuées, chiffres, espaces, tirets, soulignés), interdits (contrôles, barre oblique, point en toute position, bordures, vide après suppression, plus de 100 points de code, noms réservés minimaux d'OS) ; comparaison sur forme canonique NFC avec repli déterministe de la casse, octets physiques jamais réécrits ; unicité au sein du projet, composition Temporal accusée et diffrée ; jumeaux équivalents exposés à l'interface, dispositions humaines, aucun départage automatique ; validité ajoutée aux contrôles d'admission (§4.2) ; tri du §5.2 qualifié comme ordre déterministe des points de code ; point 14 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-028).
 - **0.12** (2026-12-19) — §4.2 complété : dossiers partiellement déposés dans `ready` (décision D27) — admission recalculée à chaque tick, jamais stockée ; dossier non admis non électible, tracé (« Refus et motifs », §12) et visible ; quatre voies de remède dont le retour en `backlog` par décision humaine explicite depuis l'interface — correction d'arrivée, non transition, réservé aux dossiers jamais admis (§9.3 et §11.1 intacts) ; suppression d'un jamais admis sans reconstruction (§11.2) ; incomplétude transitoire tolérée par le cadencement ; contrôle en amont pour le passage décidé, après coup pour le dépôt direct ; §5.2 qualifié (éligibles), renvoi du §10 ajouté, ligne interface complétée au §13 ; point 13 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-027).
 - **0.11** (2026-12-19) — §10 complété : intervalle de scan fixé (décision D26) — valeur initiale de 60 secondes en secondes entières, plancher de 5 secondes, aucune borne haute imposée, valeur unique globale portée par la configuration applicative, réglage statique ; modification appliquée au tick suivant sans révision ni effet de bord sur les exécutions en cours (D20) ; périmètre du cadencement clarifié : latences d'entrée et de détection, non l'avancement inter-étapes confié aux workflows Temporal (D12) ; renvois des §8.2 et §8.4 mis à jour ; point 12 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-026).
@@ -369,7 +370,13 @@ Une nouvelle version ne modifie pas rétroactivement les références déjà ét
 
 Les Subrecipes sont gérées en interne par Goose et ne constituent pas des tâches Software Factory.
 
-Le versionnement du graphe complet des Subrecipes reste à préciser.
+**Référence épinglée.** La référence est la désignation explicite attachée à chaque version publiée d'une Recipe. Software Factory la sélectionne (§6.1), la transmet à Goose et la consigne telle quelle, au niveau de la tâche d'exécution (§9.4), pour chaque lancement. L'immuabilité promise au présent article s'entend contractuellement : une référence désigne un seul état de contenu, à jamais, embarquements compris. L'hébergement et la distribution des Recipes, la résolution des références, la vérification d'empreinte et la politique de sélection fine relèvent de la conception technique et du spike G2.
+
+**Subrecipes.** Le graphe complet des Subrecipes d'une Recipe est couvert transitivement par sa référence : une référence immuable engage tout ce qu'elle embarque. Le versionnement individuel des Subrecipes reste interne à Goose (principe 10 du §2) ; Software Factory n'en trace pas les composantes. Les Subrecipes demeurent présentes dans l'arbre de processus pour la terminaison (§8.5, décision D25), tout en restant hors de la gestion des tâches Software Factory.
+
+**Reproductibilité.** La reproductibilité promise est celle de la traçabilité et de la comparabilité : les références épinglées de chaque lancement, les exigences gelées à l'entrée dans `analysis` (§4.3) et les journaux conservés indépendamment des livrables (§12) permettent d'explorer, d'auditer et de comparer toute exécution passée. La régénération strictement identique n'est pas promise : le moteur d'exécution produit des variations inhérentes. Reproduire une livraison consiste à la tracer, non à la refaire à l'identique.
+
+**Interactions.** Une mise à jour de Recipe ne modifie que les lancements ultérieurs, sans révision (décision D20, §3.5). Les retries techniques d'une erreur (§8.1, interdiction 5 du §3.6) et le rejeu d'une étape après incident (§8.4, décision D19) suivent la même règle uniforme : chaque exécution établit sa référence à son lancement ; aucune fixation particulière n'est prévue pour les reprises. La référence de chaque lancement est consignée aux journaux (§12), sans catégorie spécifique ajoutée. Le cycle de vie des processus d'exécution reste propriété des activités Temporal (§8.5, décisions D12 et D25).
 
 # 7. Validation des résultats
 
@@ -616,7 +623,7 @@ Le fichier `feature.yaml` siège à la racine du dossier de chaque fonctionnalit
 - Tout état persistant supplémentaire : la position physique est l'état métier (§9.2, décision D17).
 - Tout compteur de tentatives (§8.2).
 - Toute valeur calculée : un indicateur dérivé se recalcule, il ne se stocke pas.
-- Les références de Recipes : elles appartiennent aux tâches d'exécution (§6.2), pas à la fiche fonctionnelle ; l'épinglage des versions relève du §14.10 (ouvert).
+- Les références de Recipes : elles appartiennent aux tâches d'exécution (§6.2), pas à la fiche fonctionnelle ; l'épinglage des versions est spécifié au §6.2 (décision D29).
 - Les informations d'orchestration et la sérialisation exacte du fichier : relèvent de la conception technique (§16).
 
 **Métadonnées de suivi.** Aucune métadonnée de suivi n'est rendue obligatoire à ce stade ; un bornage éventuel (forme, volumétrie) sera fixé en conception technique, dans l'esprit des métadonnées contrôlées de la V1 (décision D9).
@@ -732,7 +739,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 7. Stratégie de synchronisation entre le scanner et Temporal.
 8. Gestion des interruptions et de la terminaison des processus Goose — *spécifié au §8.5 (décision D25)*.
 9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes — *spécifié au §3.5 (décision D20)*.
-10. Versionnement des Subrecipes et reproductibilité des exécutions.
+10. Versionnement des Subrecipes et reproductibilité des exécutions — *spécifié au §6.2 (décision D29)*.
 11. Définition précise des critères de validation par type de tâche.
 12. Valeur initiale et contraintes de l'intervalle de scan — *spécifié au §10 (décision D26)*.
 13. Gestion des dossiers partiellement déposés dans `ready` — *spécifié au §4.2 (décision D27)*.
@@ -765,6 +772,7 @@ La V2 devra notamment démontrer que :
 - Un changement de l'intervalle de scan prend effet au tick suivant sans affecter les exécutions en cours (§10).
 - Un dossier déposé directement dans `ready` sans informations complètes n'est ni élu ni perdu : il attend sa complétion, son retour en `backlog` ou une disposition humaine, de façon visible et tracée (§4.2).
 - Un dossier dont le nom est invalide ou équivalent au nom d'un autre dossier du même répertoire n'est ni élu ni perdu : il est détecté, tracé et soumis à une disposition humaine (§4.1).
+- Chaque exécution conserve la référence exacte de la Recipe utilisée ; les références, les exigences gelées et les journaux permettent de tracer et de comparer toute exécution passée (§6.2).
 - Les journaux sont conservés sans suppression automatique.
 - Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
