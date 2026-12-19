@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D18, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Amendement** : ADR-021 (décision D21) — le paragraphe « Surcouches » et l'interdiction 6 du §3.6 sont modifiés : `blocked` est un nœud du graphe doté d'un arc de sortie unique sous autorisation humaine ; la décision D18 reste entière pour le reste.
 
 ## Contexte
 

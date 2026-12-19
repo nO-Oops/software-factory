@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.6  
+**Version :** 0.7  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.7** (2026-12-19) — `blocked` promu nœud du graphe et position du workflow (§3.1, §3.6, §9.1) : remplacement de la doctrine du drapeau (D11/ADR-011 remplacé) et de l'interdiction 6 (ADR-018 amendé) ; position pré-blocage enregistrée dans `feature.yaml` avant tout mouvement (contrainte §14.5) ; sortie unique sous autorisation explicite depuis l'interface, y compris après réactivation d'une étape ; arrêt global maintenu hors `blocked` ; §3.6, §5.3, §7.3, §8.2 et §8.4 réécrits en conséquence ; point 2 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (décision D21, ADR-021).
 - **0.6** (2026-12-19) — §3.5 précisé : application automatique des modifications de configuration sans approbation humaine ; absence de gestion de révision pour le moment (position provisoire) ; prévention des courses par renvoi à D12 et §10 ; journal du §3.5 aligné sur D15 (différence avant/après ajoutée) ; point 9 du §14 annoté comme spécifié (décision D20, ADR-020).
 - **0.5** (2026-12-19) — §8.4 créé : politique de reprise par position (table position × échec fonctionnel, granularité étape entière, scanner comme canal de détection unique, absence de compteur, nuance du blocage global) ; renvoi depuis §8.2 ; point 3 du §14 annoté comme spécifié (décision D19, ADR-019).
 - **0.4** (2026-12-19) — §3.6 créé : graphe des transitions autorisées (arcs, six interdictions, acteurs, graphe effectif, boucle `test ↔ correction` laissée sans borne pour le moment) ; renvois croisés depuis §3.2, §3.3, §5.3, §7.3, §8.2 ; point 1 du §14 annoté comme spécifié (décision D18, ADR-018).
@@ -66,6 +67,8 @@ Le workflow standard comporte neuf répertoires :
 | 9 | `delivery` | Préparation et validation de la livraison |
 
 Un répertoire supplémentaire `completed` accueille les fonctionnalités dont la livraison a été approuvée.
+
+Un répertoire supplémentaire `blocked` accueille les fonctionnalités suspendues, en attente d'intervention (décision D21). Contrairement à `completed`, ce n'est pas un état terminal : c'est une position de suspension traversante (§3.6).
 
 ## 3.2. Parcours nominal
 
@@ -150,9 +153,9 @@ Comme en V1, la Software Factory ne comporte pas d'authentification et n'enregis
 
 Les transitions autorisées entre les étapes forment un graphe, conformément à la décision D13 : la configuration porte les nœuds et les arcs, et non une liste ordonnée.
 
-**Nœuds.** Les nœuds du graphe sont les neuf étapes standard du catalogue (§3.1) et l'état terminal `completed`. Le graphe effectif d'un projet est restreint aux étapes activées (§3.4) : une étape désactivée est sautée et ses voisines sont reliées directement dans le graphe effectif ; des désactivations consécutives compriment la chaîne.
+**Nœuds.** Les nœuds du graphe sont les neuf étapes standard du catalogue (§3.1), l'état terminal `completed` et la position de suspension `blocked` (décision D21). Le graphe effectif d'un projet est restreint aux étapes activées (§3.4) : une étape désactivée est sautée et ses voisines sont reliées directement dans le graphe effectif ; des désactivations consécutives compriment la chaîne. `blocked` est hors chaîne : il ne participe ni au saut ni à la compression.
 
-**Surcouches.** `blocked` n'est pas un nœud du graphe : une fonctionnalité bloquée conserve sa position physique et porte un drapeau (décision D11). Les formules « la fonctionnalité passe à `blocked` » (§5.3, §7.3, §8.2) s'interprètent en conséquence : la fonctionnalité est marquée bloquée, sa position est conservée. L'arrêt global du projet (§5.3) suspend le traitement sans modifier les positions. L'annulation d'une fonctionnalité (§14.4) reste à spécifier.
+**Position `blocked`.** `blocked` est un nœud du graphe et une position du workflow (décision D21 ; remplace la doctrine du drapeau — ADR-011 remplacé par ADR-021) : une fonctionnalité bloquée est physiquement déposée dans le répertoire `blocked` (§3.1, §9.1) et sa position pré-blocage est enregistrée dans `feature.yaml` (§14.5). Les formules « la fonctionnalité passe à `blocked` » (§5.3, §7.3, §8.2) désignent un mouvement réel de dossier, réalisé comme les autres arcs (§13). L'arrêt global du projet (§5.3) demeure un interrupteur de traitement : il suspend le travail sans transférer de dossiers vers `blocked`. La réintégration promise au §3.5 (« une étape réactivée doit être réintégrée dans les parcours concernés ») s'opère au moment de la reprise autorisée, non automatiquement (décision D21). L'annulation d'une fonctionnalité (§14.4) reste à spécifier.
 
 **Entrées.** L'arrivée dans le workflow n'est pas un arc : `backlog` s'atteint par dépôt manuel ou création depuis l'interface (§4.1) ; `ready` s'atteint par décision explicite de l'utilisateur depuis `backlog`, ou par dépôt direct soumis aux mêmes contrôles d'admission (§4.2, décision D14).
 
@@ -181,6 +184,24 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 |---|---|---|
 | `backlog → ready` | Décision explicite de l'utilisateur | Contrôles d'admission (§4.2) ; jamais automatisé (décision D14) |
 
+**Mouvements vers `blocked`.** Trois origines conduisent au mouvement vers `blocked` :
+
+| Origine | Déplacement | Condition |
+|---|---|---|
+| Échec fonctionnel hors `test` | Depuis l'étape courante (`analysis`, `specifications`, `architecture`, `development`, `correction`) | §8.1, §8.4 : aucune relance automatique |
+| Refus humain | `delivery → blocked` | §7.3 : motif enregistré, observations conservées |
+| Désactivation d'une étape | Depuis toute étape occupée | §3.4, §3.5 : le mouvement intervient après terminaison normale d'une Recipe Goose en cours |
+
+Dans les trois cas, la position pré-blocage est enregistrée dans `feature.yaml` avant le mouvement (invariant de reprise, décision D21 ; champ à spécifier au §14.5).
+
+**Mouvement depuis `blocked`.**
+
+| Arc | Acteur | Garde |
+|---|---|---|
+| `blocked → position pré-blocage` | Mouvement atomique réalisé par les activités Temporal prédéfinies (§13) | Autorisation humaine explicite depuis l'interface (§7.3, §8.2) ; détection par le scanner au tick suivant (décision D12) ; granularité d'étape entière (§8.4) ; la position cible doit figurer dans le graphe effectif du projet : si l'étape correspondante est désactivée, la reprise n'est pas admise et la fonctionnalité demeure en `blocked` (garde dérivée de §3.4, décision D21) |
+
+Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux étapes via `blocked` (interdiction 4), pas de sortie automatique, y compris lors de la réactivation d'une étape désactivée (décision D21).
+
 **Interdictions.**
 
 1. `correction → delivery` : jamais (§3.3).
@@ -188,7 +209,7 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 3. `completed` est terminal : aucun arc sortant, aucune réouverture (§4.4).
 4. Aucun contournement d'étape à l'exécution : le saut n'existe que par désactivation (§3.4).
 5. Les retries d'erreurs techniques se font dans l'étape, sans mouvement (§8.1) : ils ne sont pas des transitions.
-6. Aucun arc vers ou depuis `blocked` : la reprise revient à la position même et ne consomme aucun arc (§8.2).
+6. `blocked` ne possède qu'un arc sortant — vers la position pré-blocage enregistrée — sous autorisation humaine explicite depuis l'interface (§7.3, §8.2) : aucune sortie automatique, y compris lors de la réactivation d'une étape désactivée (décision D21).
 
 **Boucle de correction.** La boucle `test ↔ correction` est laissée volontairement sans borne pour le moment : il n'existe pas de compteur métier de tentatives (§8.2) et aucune limite n'est introduite par cette spécification. Cette position est provisoire et pourra être revue.
 
@@ -272,7 +293,7 @@ Lorsqu'une fonctionnalité passe à `blocked` :
 
 Une fois la fonctionnalité débloquée et son parcours terminé, le traitement des fonctionnalités suivantes peut reprendre.
 
-`blocked` n'est pas une position du workflow : la fonctionnalité bloquée conserve sa position physique (§3.6, décision D11).
+`blocked` est une position du workflow (décision D21) : la fonctionnalité bloquée est physiquement déposée dans le répertoire `blocked` (§3.1, §3.6) et sa position pré-blocage est enregistrée (§14.5). L'arrêt global du projet reste un interrupteur de traitement : il ne transfère aucune autre fonctionnalité vers `blocked`.
 
 # 6. Gestion des Recipes Goose
 
@@ -339,7 +360,7 @@ En cas de refus :
 
 La reprise nécessite une autorisation explicite depuis l'interface Software Factory.
 
-Le statut `blocked` est une surcouche de suspension : la fonctionnalité conserve sa position physique (§3.6, décision D11).
+Le statut `blocked` est une position du workflow (décision D21) : la fonctionnalité est déposée dans le répertoire `blocked` et sa position pré-blocage est enregistrée (§3.6, §14.5).
 
 ## 7.4. Livraison
 
@@ -386,9 +407,9 @@ Lorsqu'une intervention humaine est nécessaire, la fonctionnalité passe à `bl
 
 La reprise est uniquement autorisée depuis l'interface.
 
-Le dossier reste à sa position dans le workflow jusqu'à ce que la reprise soit autorisée.
+Le dossier séjourne dans `blocked` jusqu'à ce que la reprise soit autorisée ; il regagne alors sa position pré-blocage enregistrée (§3.6, décision D21).
 
-Le statut `blocked` et le graphe des transitions sont décrits au §3.6 (décisions D11 et D18) ; la politique de reprise par position est définie au §8.4 (décision D19).
+Le statut `blocked` et le graphe des transitions sont décrits au §3.6 (décisions D18 et D21) ; la politique de reprise par position est définie au §8.4 (décision D19).
 
 ## 8.3. Livrables
 
@@ -406,7 +427,7 @@ La stratégie de reprise dépend de la position de la fonctionnalité dans le wo
 
 - Erreurs techniques (§8.1) : elles sont gérées par Temporal et ses mécanismes de retry, dans l'étape courante, sans mouvement de dossier. Elles ne relèvent pas de la présente politique.
 - Échecs fonctionnels (§8.1) : ils suivent la table ci-dessous.
-- Interventions humaines : refus (§7.3) et blocage global (§5.3) conduisent au statut `blocked` (surcouche de suspension, §3.6, décision D11).
+- Interventions humaines : le refus (§7.3) conduit au mouvement vers `blocked` (position du workflow, §3.6, décision D21). L'arrêt global du projet (§5.3) suspend le traitement sans transfert vers `blocked` (décision D21).
 
 **Table de reprise par position.**
 
@@ -414,28 +435,28 @@ La stratégie de reprise dépend de la position de la fonctionnalité dans le wo
 |---|---|---|
 | `backlog` | Sans objet (fonctionnalité non engagée) | Rien à relancer : la fonctionnalité attend sa sélection (§5.1, §5.2) |
 | `ready` | Sans objet (en file d'attente) | Rien à relancer : la fonctionnalité redevient électible au prochain tick du scanner |
-| `analysis` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
-| `specifications` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
-| `architecture` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
-| `development` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
-| `test` | Chemin désigné : passage à `correction` (§3.3) — boucle normale, non reprise | Retour en `test` (position même) |
-| `correction` | La fonctionnalité passe à `blocked` | Rejeu de `correction`, puis retour obligatoire en `test` (§3.3) |
-| `delivery` | Refus humain : la fonctionnalité passe à `blocked` (§7.3) | La fonctionnalité reprend le circuit d'approbation de `delivery` ; une approbation entraîne son déplacement vers `completed` (§7.4, décision D17) |
+| `analysis` | La fonctionnalité passe à `blocked` | Retour en `analysis` (position pré-blocage), puis relance de l'étape |
+| `specifications` | La fonctionnalité passe à `blocked` | Retour en `specifications` (position pré-blocage), puis relance de l'étape |
+| `architecture` | La fonctionnalité passe à `blocked` | Retour en `architecture` (position pré-blocage), puis relance de l'étape |
+| `development` | La fonctionnalité passe à `blocked` | Retour en `development` (position pré-blocage), puis relance de l'étape |
+| `test` | Chemin désigné : passage à `correction` (§3.3) — boucle normale, non reprise | Retour en `test` (position pré-blocage) |
+| `correction` | La fonctionnalité passe à `blocked` | Retour en `correction` (position pré-blocage), rejeu de l'étape, puis retour obligatoire en `test` (§3.3) |
+| `delivery` | Refus humain : la fonctionnalité passe à `blocked` (§7.3) | Retour en `delivery` (position pré-blocage) ; le circuit d'approbation reprend, une approbation entraînant son déplacement vers `completed` (§7.4, décision D17) |
 | `completed` | Sans objet : état terminal, aucune reprise (§4.4, §3.6) | Sans objet : évolution via une nouvelle fonctionnalité dans `backlog` |
 
-Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked` : aucune relance automatique d'une étape en échec fonctionnel n'est prévue.
+Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked` : aucune relance automatique d'une étape en échec fonctionnel n'est prévue. Chaque entrée en `blocked` enregistre la position pré-blocage avant le mouvement (§3.6, décision D21) ; la reprise autorisée réalise le mouvement inverse, vers cette position.
 
 **Granularité.** La reprise se fait à granularité d'étape entière : l'étape courante est rejouée (Recipe rejouée), les nouveaux livrables remplacent les précédents (§8.3), les journaux d'exécution restent conservés (§12). Aucune reprise à mi-étape n'est prévue.
 
-**Canal de détection.** La reprise est autorisée uniquement depuis l'interface (§7.3, §8.2). L'autorisation humaine lève le drapeau `blocked` et retire le marqueur latéral (décision D11) ; c'est le scanner qui en détecte l'effet au tick suivant et émet l'intention de relance (décision D12) : canal de détection unique, aucune intention émise directement par l'interface. La latence de reprise est bornée par l'intervalle de scan (§10 ; valeur à définir, §14.12). Temporal (re)lance alors le workflow identifié par l'identifiant de la fonctionnalité (décision D12) ; l'idempotence du scanner empêche tout lancement multiple (§10).
+**Canal de détection.** La reprise est autorisée uniquement depuis l'interface (§7.3, §8.2). L'autorisation humaine est enregistrée comme événement (§12, sans identité d'acteur, décision D16) ; c'est le scanner qui détecte au tick suivant la fonctionnalité en `blocked` dont la reprise est autorisée et émet l'intention du mouvement de retour (décision D12) : canal de détection unique, aucune intention émise directement par l'interface. La latence de reprise est bornée par l'intervalle de scan (§10 ; valeur à définir, §14.12). Temporal (re)lance alors le workflow identifié par l'identifiant de la fonctionnalité (décision D12) ; l'idempotence du scanner empêche tout lancement multiple (§10).
 
 **Absence de compteur.** Il n'existe pas de compteur métier de tentatives (§8.2) : aucun cycle échec → bloqué → reprise n'est borné par cette spécification.
 
-**Blocage global.** Lever le drapeau ne relance pas immédiatement la file du projet : une fois la fonctionnalité débloquée et son parcours terminé, le traitement des fonctionnalités suivantes peut reprendre (§5.3). La séquentialité (§5.1) s'applique à la fonctionnalité jadis bloquée jusqu'à son arrivée dans `completed`.
+**Blocage global.** Lever le blocage ne relance pas immédiatement la file du projet : une fois la fonctionnalité débloquée et son parcours terminé, le traitement des fonctionnalités suivantes peut reprendre (§5.3). La séquentialité (§5.1) s'applique à la fonctionnalité jadis bloquée jusqu'à son arrivée dans `completed`.
 
 **Traçabilité.** Chaque reprise est journalisée (§12 : « Reprises »), avec la date et la nature, sans identité d'acteur (§3.5, décision D16).
 
-**Frontières laissées ouvertes.** Cette politique ne règle pas : l'étape désactivée pendant un blocage ou une exécution (§14.2) ; le dossier supprimé ou introuvable au moment de la reprise (§14.6) ; l'annulation d'une fonctionnalité (§14.4) ; les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12).
+**Frontières laissées ouvertes.** Cette politique ne règle pas : le dossier supprimé ou introuvable au moment de la reprise (§14.6) ; l'annulation d'une fonctionnalité (§14.4) ; les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12).
 
 # 9. Architecture filesystem
 
@@ -454,6 +475,7 @@ projects/
     ├── correction/
     ├── delivery/
     ├── completed/
+    ├── blocked/
     ├── project.yaml
     └── .orchestrator/
 ```
@@ -593,7 +615,7 @@ Les opérations Git restent exclusivement réalisées par des activités Tempora
 Les décisions fonctionnelles principales sont consolidées, mais les sujets suivants nécessitent encore une spécification détaillée avant le développement.
 
 1. Définition précise des transitions autorisées entre les neuf étapes — *spécifié au §3.6 (décision D18)*.
-2. Représentation du cas où une étape est désactivée alors que le dossier se trouve déjà dans cette étape.
+2. Représentation du cas où une étape est désactivée alors que le dossier se trouve déjà dans cette étape — *spécifié au §3.6 (décision D21)*.
 3. Politique de reprise exacte pour chaque position du workflow — *spécifié au §8.4 (décision D19)*.
 4. Gestion de l'annulation d'une fonctionnalité.
 5. Structure complète de `feature.yaml`.
@@ -617,6 +639,7 @@ La V2 devra notamment démontrer que :
 - L'ordre de sélection est alphabétique.
 - Le workflow respecte les étapes activées et leur ordre configuré.
 - Une étape désactivée est sautée.
+- Un dossier se trouvant dans une étape désactivée est conduit en `blocked`.
 - Une modification de configuration est prise en compte après la fin de la Recipe en cours.
 - Les corrections entraînent un retour obligatoire dans `test`.
 - Une fonctionnalité ne rejoint `completed` qu'après approbation humaine de la livraison.

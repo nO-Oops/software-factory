@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D11, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Remplacé par** : ADR-021 (décision D21) — `blocked` est devenu nœud du graphe et position du workflow ; la doctrine du drapeau est retirée de la spécification (révision 0.7). Corps inchangé, conformément à la convention du dépôt.
 
 ## Contexte
 
