@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.8  
+**Version :** 0.9  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.9** (2026-12-19) — Suppression accidentelle : mécanisme de reconstruction défini (§11.2, décision D24) — journal des déplacements porté critique comme mémoire indépendante (§12 : événements « Transitions » et « Déplacements de dossiers » écrits avant tout mouvement), investigation préalable selon §11.1, reconstruction automatique du squelette (identifiant, position d'avant suppression, exigences figées restaurées telles qu'au gel §4.3), livrables régénérés par le jeu normal des Recipes (§8.3), balisage en journaux uniquement (contrat §9.4 inchangé), détection au tick suivant et visibilité interface seules (D5/D16) ; frontière §8.4 refermée ; point 6 du §14 résolu ; critère compagnon ajouté au §15 (ADR-024).
 - **0.8** (2026-12-19) — §4.5 créé : annulation vers le répertoire terminal `cancelled` — décision humaine explicite depuis l'interface, admise depuis toute position sauf `completed`, y compris `blocked` ; nœud terminal du graphe doté d'une septième interdiction (§3.6) ; levée de l'arrêt global si la fonctionnalité annulée était bloquée (§5.3) ; dossier intact, aucune réouverture. §9.4 créé : contrat minimal de `feature.yaml` (liste close, fenêtres de mutation, exclusions motivées) ; §9.1 redirigé vers ce contrat. Réparations de cohérence : §9.2 qualifié pour l'état suspendu `blocked` (résidu D21) et renvoi du schéma du graphe (§3.6) ramené à la conception technique. §8.4 : frontière d'annulation refermée, ligne `cancelled` ajoutée à la table de reprise. Renvois internes au §14.5 mis à jour vers §9.4. Points 4 et 5 du §14 annotés comme spécifiés ; critères compagnons ajoutés au §15 (décisions D22 et D23, ADR-022 et ADR-023).
 - **0.7** (2026-12-19) — `blocked` promu nœud du graphe et position du workflow (§3.1, §3.6, §9.1) : remplacement de la doctrine du drapeau (D11/ADR-011 remplacé) et de l'interdiction 6 (ADR-018 amendé) ; position pré-blocage enregistrée dans `feature.yaml` avant tout mouvement (contrainte §14.5) ; sortie unique sous autorisation explicite depuis l'interface, y compris après réactivation d'une étape ; arrêt global maintenu hors `blocked` ; §3.6, §5.3, §7.3, §8.2 et §8.4 réécrits en conséquence ; point 2 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (décision D21, ADR-021).
 - **0.6** (2026-12-19) — §3.5 précisé : application automatique des modifications de configuration sans approbation humaine ; absence de gestion de révision pour le moment (position provisoire) ; prévention des courses par renvoi à D12 et §10 ; journal du §3.5 aligné sur D15 (différence avant/après ajoutée) ; point 9 du §14 annoté comme spécifié (décision D20, ADR-020).
@@ -71,7 +72,7 @@ Un répertoire supplémentaire `completed` accueille les fonctionnalités dont l
 
 Un répertoire supplémentaire `blocked` accueille les fonctionnalités suspendues, en attente d'intervention (décision D21). Contrairement à `completed`, ce n'est pas un état terminal : c'est une position de suspension traversante (§3.6).
 
-Un répertoire supplémentaire `cancelled` accueille les fonctionnalités annulées, en position terminale (décision D22). Contrairement à `blocked`, aucune sortie n'existe depuis `cancelled` : l'annulation clot définitivement la fonctionnalité (§4.5).
+Un répertoire supplémentaire `cancelled` accueille les fonctionnalités annulées, en position terminale (décision D22). Contrairement à `blocked`, aucune sortie n'existe depuis `cancelled` : l'annulation clôt définitivement la fonctionnalité (§4.5).
 
 ## 3.2. Parcours nominal
 
@@ -485,7 +486,7 @@ Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked
 
 **Traçabilité.** Chaque reprise est journalisée (§12 : « Reprises »), avec la date et la nature, sans identité d'acteur (§3.5, décision D16).
 
-**Frontières laissées ouvertes.** Cette politique ne règle pas : le dossier supprimé ou introuvable au moment de la reprise (§14.6) ; les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12). L'annulation d'une fonctionnalité, y compris bloquée, ne prolonge pas cette politique : elle clot le cycle de vie vers `cancelled` (§4.5, décision D22).
+**Frontières laissées ouvertes.** Cette politique ne règle pas : les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12). Le dossier supprimé ou introuvable au moment de la reprise suit le mécanisme de reconstruction du §11.2 (décision D24). L'annulation d'une fonctionnalité, y compris bloquée, ne prolonge pas cette politique : elle clôt le cycle de vie vers `cancelled` (§4.5, décision D22).
 
 # 9. Architecture filesystem
 
@@ -609,13 +610,19 @@ Un dossier inconnu ou dont l'identité ne peut pas être établie ne doit pas ê
 
 ## 11.2. Suppression accidentelle
 
-Lorsqu'un dossier est supprimé accidentellement, Software Factory doit tenter de le reconstruire automatiquement.
+Lorsqu'un dossier est supprimé accidentellement, Software Factory doit tenter de le reconstruire automatiquement (décision D24).
 
-Elle restaure les informations et livrables encore disponibles.
+**Mécanisme de suivi indépendant.** Le journal des déplacements de dossiers (§12) constitue la mémoire indépendante de l'état du workflow : il survit à la suppression du dossier d'une fonctionnalité et permet d'établir son identité, sa dernière position connue et ses exigences figées. Les catégories « Transitions » et « Déplacements de dossiers » sont portées critiques (§12) : l'événement de journal précède tout mouvement de dossier, aucun mouvement n'existe sans trace. Un registre de détection calculé par rejeu de ce journal peut servir de cache : il se recalcule, il ne se stocke pas comme vérité concurrente — la position physique demeure la source de vérité (§9.2).
 
-La reconstruction ne peut pas garantir la récupération des fichiers qui ne disposent d'aucune autre copie.
+**Investigation préalable.** Un dossier porté manquant est d'abord recherché : un déplacement manuel hors des arcs définis est traité selon §11.1 (identification de l'emplacement attendu, remise en place tracée). Ce n'est une suppression présumée qu'à l'échec de cette recherche. Aucune identité n'est fabriquée : un dossier dont l'identité ne peut pas être établie n'est pas reconstitué arbitrairement (principe du §11.1).
 
-Le mécanisme de suivi technique indépendant nécessaire à cette reconstruction reste à définir.
+**Reconstruction.** La reconstruction rétablit le dossier avec son nom d'origine — son identifiant (§4.1) —, sa position d'avant suppression et son `feature.yaml` conforme au contrat (§9.4) : la description et les critères d'acceptation sont restaurés tels qu'au gel de l'analyse (§4.3), jamais réécrits. Elle restaure les informations restaurables depuis le journal ainsi que les copies fortuitement disponibles ailleurs ; elle ne garantit pas la récupération des fichiers qui ne disposent d'aucune autre copie.
+
+**Régénération des livrables.** Les livrables ne sont pas recopiés : ils sont régénérés par le jeu normal des Recipes, conformément à leur caractère remplaçable (§8.3). La reconstruction rétablit un état antérieur : elle n'emprunte aucun arc du graphe des transitions (§3.6) et n'appelle aucune autorisation exceptionnelle — l'automaticité est celle déjà énoncée en tête de cette section.
+
+**Traces et visibilité.** Chaque étape — constat du manque, recherche, reconstruction, régénération — est consignée aux journaux (§12). La fonctionnalité reconstruite est signalée dans les journaux uniquement : aucun champ supplémentaire n'est ajouté à son dossier (contrat clos, §9.4). La détection intervient au tick de scan suivant (§10) et la prise de connaissance relève de l'interface ; aucun mécanisme de notification externe n'existe (décisions D5 et D16).
+
+**Coordination et limites.** Côté exécution, la disparition se manifeste comme une erreur technique (§8.1), traitée par les mécanismes de retry de Temporal ; la coordination précise entre reconstruction et exécutions en cours relève de la conception technique (§16). Les sauvegardes périodiques ne sont pas mandatées à ce stade : elles demeurent une question d'exploitation à traiter en conception technique (§16).
 
 ## 11.3. Sécurité
 
@@ -648,6 +655,8 @@ Ils comprennent notamment :
 
 La conservation des journaux doit rester indépendante du remplacement des livrables.
 
+Les catégories « Transitions » et « Déplacements de dossiers » sont portées critiques (décision D24) : l'événement de journal précède tout mouvement de dossier, et aucun mouvement n'existe sans son événement de journal. Cette exigence alimente le mécanisme de reconstruction des dossiers supprimés (§11.2).
+
 # 13. Répartition des responsabilités
 
 | Composant | Responsabilités |
@@ -669,7 +678,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 3. Politique de reprise exacte pour chaque position du workflow — *spécifié au §8.4 (décision D19)*.
 4. Gestion de l'annulation d'une fonctionnalité — *spécifié au §4.5 (décision D22)*.
 5. Structure complète de `feature.yaml` — *contrat minimal spécifié au §9.4 (décision D23) ; sérialisation différée à la conception technique*.
-6. Définition du mécanisme indépendant de reconstruction des dossiers supprimés.
+6. Définition du mécanisme indépendant de reconstruction des dossiers supprimés — *spécifié au §11.2 (décision D24)*.
 7. Stratégie de synchronisation entre le scanner et Temporal.
 8. Gestion des interruptions et de la terminaison des processus Goose.
 9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes — *spécifié au §3.5 (décision D20)*.
@@ -703,6 +712,7 @@ La V2 devra notamment démontrer que :
 - La position physique reste la référence métier.
 - Les erreurs techniques et fonctionnelles sont traitées séparément.
 - Les journaux sont conservés sans suppression automatique.
+- Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
 
 # 16. Conclusion

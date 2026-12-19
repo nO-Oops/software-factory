@@ -33,6 +33,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-021](ADR-021-blocked-noeud-du-graphe-et-position.md) | Cycle de vie | `blocked` : nœud du graphe et position du workflow ; sortie par autorisation interface | Accepté (D21) |
 | [ADR-022](ADR-022-annulation-repertoire-terminal-cancelled.md) | Cycle de vie | Annulation : répertoire terminal `cancelled`, décision humaine depuis l'interface | Accepté (D22) |
 | [ADR-023](ADR-023-contrat-minimal-feature-yaml.md) | Données | Contrat minimal de `feature.yaml` : liste close, fenêtres de mutation | Accepté (D23) |
+| [ADR-024](ADR-024-reconstruction-apres-suppression.md) | Fiabilité | Suppression accidentelle : reconstruction du squelette depuis le journal critique | Accepté (D24) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création
