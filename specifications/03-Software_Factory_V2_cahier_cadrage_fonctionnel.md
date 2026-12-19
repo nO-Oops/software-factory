@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.2  
+**Version :** 0.3  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.3** (2026-12-19) — §7.4 : suppression de l'état `done` — le déplacement vers `completed` constitue la livraison, aucun état persistant supplémentaire ; ordre inversé (déplacement puis clôture du workflow) ; §12 : entrée « Livraisons » ajoutée (décision D17, ADR-017).
 - **0.2** (2026-12-19) — §3.5 : retrait du champ « auteur » du journal des modifications ; la Software Factory V2 ne comporte pas d'authentification et n'enregistre aucune identité d'acteur (décision D16, ADR-016).
 - **0.1** (2026-12-19) — version initiale, décisions consolidées.
 
@@ -278,10 +279,11 @@ La validation finale de `delivery` est obligatoirement humaine.
 
 Après approbation :
 
-1. Le workflow est clôturé.
-2. Le dossier est déplacé vers `completed`.
-3. La fonctionnalité passe à `done`.
-4. La fonctionnalité suivante peut être sélectionnée.
+1. Le dossier est déplacé vers `completed`. Ce déplacement constitue la livraison : la position du dossier est l'état métier de la fonctionnalité (§9.2). Aucun état persistant supplémentaire n'est créé.
+2. Le workflow Temporal associé est clôturé, après que le déplacement a réussi.
+3. La fonctionnalité suivante peut être sélectionnée.
+
+L'approbation humaine, le déplacement et la clôture sont tracés dans les journaux (§12).
 
 # 8. Gestion des erreurs et des reprises
 
@@ -455,6 +457,7 @@ Ils comprennent notamment :
 - Résultats des Recipes.
 - Erreurs techniques et fonctionnelles.
 - Résultats des validations.
+- Livraisons.
 - Décisions humaines.
 - Refus et motifs.
 - Reprises.
