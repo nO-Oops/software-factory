@@ -31,12 +31,16 @@
       <button type="submit" class="bouton">{{ libelle }}</button>
     </form>
     {% endfor %}
-    <a class="bouton" href="/projets/{{ projet.id }}/modifier">Modifier</a>
+  {% if edition_possible %}
+  <a class="bouton" href="/projets/{{ projet.id }}/modifier">Modifier</a>
+  {% endif %}
   </div>
   {% else %}
   <p class="note">
     Aucune transition disponible depuis « {{ libelles_statut[projet.status] }} ».
+    {% if edition_possible %}
     <a class="bouton" href="/projets/{{ projet.id }}/modifier">Modifier la fiche</a>
+    {% endif %}
   </p>
   {% endif %}
 

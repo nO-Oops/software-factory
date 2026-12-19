@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from orchestrator.api.errors import register_error_handlers
 from orchestrator.api.routes import projects as projects_routes
-from orchestrator.config import Settings, load_settings
+from orchestrator.config import ConfigurationError, Settings, load_settings
 from orchestrator.filesystem import ProjectRepository
 from orchestrator.services import ProjectService
 from orchestrator.web import views as web_views
@@ -47,7 +47,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Couche métier partagée : une instance par application. Le repository ne
     # garde aucun état en mémoire (le filesystem fait foi) ; les verrouillages
     # protègent les écritures concurrentes.
-    repository = ProjectRepository(app.state.settings.storage.projects_root)
+    try:
+        repository = ProjectRepository(app.state.settings.storage.projects_root)
+    except OSError as exc:
+        # E8.3 : emplacement de stockage inaccessible → échec explicite,
+        # jamais de bascule silencieuse vers un autre répertoire.
+        raise ConfigurationError(
+            f"Répertoire de stockage des projets inutilisable : {exc}."
+        ) from exc
     app.state.project_service = ProjectService(repository)
 
     register_error_handlers(app)
@@ -70,11 +77,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-try:
-    app = create_app()
-except Exception:  # pragma: no cover — dépend de la présence du fichier de configuration
-    logger.warning(
-        "Configuration absente ou invalide : repli sur les réglages par défaut.",
-        exc_info=True,
-    )
-    app = create_app(Settings())
+# Échec franc au démarrage (E8.3) : une configuration absente, invalide ou
+# pointant sur un stockage inaccessible bloque le lancement avec une erreur
+# explicite. Aucun repli silencieux vers des valeurs par défaut : il serait
+# pire de basculer sur un répertoire de stockage inattendu. Les tests et
+# incorporations passent par l'injection `create_app(settings)`.
+app = create_app()

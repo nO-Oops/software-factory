@@ -37,6 +37,15 @@ class InvalidTransitionError(DomainError):
         self.target = target
 
 
+class ProjectArchivedError(DomainError):
+    """Tentative de modification d'un projet archivé : l'archivage met la
+    fiche en lecture seule en V1 (décision D1, aucune restauration)."""
+
+    def __init__(self, project_id: str) -> None:
+        super().__init__(f"Le projet {project_id!r} est archivé : lecture seule.")
+        self.project_id = project_id
+
+
 class CorruptProjectDataError(DomainError):
     """Données projet absentes, illisibles ou hors schéma (YAML invalide)."""
 

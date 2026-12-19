@@ -34,7 +34,7 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 
 pytest -q                      # tests
-ruff check src tests           # lint
+ruff check src tests scripts   # lint
 mypy src                       # typage statique
 
 uvicorn orchestrator.api.main:app --reload   # API + OpenAPI sur /docs, UI Web sur /
@@ -107,6 +107,62 @@ Enveloppe d'erreur uniforme — aucun chemin interne ni traceback n'est divulgu�
 Documentation interactive générée automatiquement : `/docs` (Swagger UI) et
 `/openapi.json`.
 
+## Comportement de journalisation (audit best effort)
+
+La traçabilité suit un principe **best effort assumé** (décision du
+propriétaire du produit, cadrage §6.2/§13 du cahier des charges V1) :
+
+- **Ordre garanti** : le manifeste `project.yaml` est écrit *avant*
+  l'événement d'audit. Un projet créé ou modifié existe toujours, même si
+  sa trace d'audit échoue.
+- **Jamais bloquant** : un incident d'écriture dans
+  `.orchestrator/history/events.jsonl` (permissions, disque, lien
+  symbolique hostile…) n'annule jamais l'opération métier en cours. La
+  création, la modification, le changement de statut et l'archivage
+  répondent normalement.
+- **Incident visible** : chaque échec émet un `WARNING` dans les logs du
+  serveur avec le message `Traçabilité indisponible pour le projet …`,
+  sans divulguer de chemin absolu ni de donnée sensible. Les erreurs de
+  programmation (bug applicatif) ne sont pas avalées : elles se propagent.
+- **Conséquence acceptée** : après un incident d'audit, l'historique peut
+  être **incomplet**. L'état courant des fiches (`GET /projects/{id}`)
+  reste exact ; seul le journal d'événements peut présenter des trous.
+
+Ce comportement est contractuellement testé dans
+`tests/test_journalisation_best_effort.py` (échecs simulés et réel,
+absence de fuite de chemins, cohérence de l'état final).
+
+## Durcissement E8 (fiabilisation)
+
+Chantier de hardening post-V1, **sans changement architecturale** : les
+décisions D1 à D10 restent valables (aucun ADR modifié ; cf.
+[`DECISIONS.md`](DECISIONS.md)).
+
+- **Confinement filesystem** : tout accès transite par des descripteurs de
+  répertoires ouverts avec `O_NOFOLLOW`, parcourus composante par composante
+  depuis la racine (`openat`/`dir_fd`). Les liens symboliques — y compris sur
+  le verrou `<id>.lock`, le manifeste et le journal d'audit — sont refusés
+  (`UnsafePathError` → HTTP 404 sobre). Non-régression :
+  `tests/test_security_paths.py`.
+- **Archivé = lecture seule** : toute modification d'un projet archivé est
+  refusée en **409** avec le code `project_archived` (matérialisation de D1,
+  aucune restauration). Tests : `tests/test_archived_readonly.py`.
+- **Configuration stricte** : fichier de configuration absent ou non reconnu
+  ⇒ échec explicite du démarrage (`ConfigurationError`) ; plus de repli
+  silencieux. Les racines relatives sont ancrées sur le dépôt, pas sur le
+  répertoire courant. Tests : `tests/test_configuration.py`.
+- **Historique cohérent** : projet inexistant → **404** ; projet existant
+  sans événement → **200** liste vide. Tests :
+  `tests/test_history_coherence.py`.
+- **Intégrité résiliente** : `integrity_check` absorbe les erreurs
+  filesystem (racine ou projet illisible, lien interne, espace d'audit
+  manquant), agrège les anomalies sans jamais planter ni supprimer quoi que
+  ce soit. Tests : `tests/test_integrity_resilience.py`.
+- **Journalisation best effort** : voir la section dédiée ci-dessus.
+- **Concurrence reproductible** : `scripts/concurrency_probe.py` (deux
+  processus réels, 15 mises à jour chacun sur le même projet) est rejoué par
+  `tests/test_concurrency.py`.
+
 ## Avancement des jalons
 
 | Jalon | Contenu | État |
@@ -119,6 +175,7 @@ Documentation interactive générée automatiquement : `/docs` (Swagger UI) et
 | E5 | Robustesse bout-en-bout (14 scénarios d'acceptation) | ✅ terminé |
 | E6 | UI HTMX (liste, détail, formulaire) | ✅ terminé |
 | E7 | Documentation finale | ✅ terminé |
+| E8 | Hardening et fiabilisation (sécurité, configuration, historique, intégrité, concurrence) | ✅ terminé |
 
 ## Hors périmètre V1 (rappel)
 

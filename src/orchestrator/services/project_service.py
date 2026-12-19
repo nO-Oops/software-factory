@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 
-from orchestrator.errors import DomainError
+from orchestrator.errors import DomainError, ProjectArchivedError
 from orchestrator.filesystem import IntegrityIssue, ProjectRepository
 from orchestrator.models import (
     Project,
@@ -60,7 +60,14 @@ class ProjectService:
         return projets
 
     def history(self, project_id: str) -> list[ProjectEvent]:
-        """Historique d'audit du projet, du plus ancien au plus récent."""
+        """Historique d'audit du projet, du plus ancien au plus récent.
+
+        Le projet doit exister (E8.4) : ``ProjectNotFoundError`` sinon, ce qui
+        distingue clairement un projet absent d'un projet existant dont
+        l'historique est vide (alors ``[]``). Un projet corrompu lève
+        ``CorruptProjectDataError``, conformément aux règles existantes.
+        """
+        self._repository.get(project_id)
         return self._repository.read_events(project_id)
 
     def integrity_report(self) -> list[IntegrityIssue]:
@@ -100,9 +107,17 @@ class ProjectService:
         ``created_at`` ne sont jamais modifiables par cette voie (hors schéma
         du modèle, décision D7). Sans changement effectif, aucune écriture ni
         événement n'est émis. Scénarios d'acceptation 5, 6 et 8 (logique).
+        Un projet ``archived`` est refusé par ``ProjectArchivedError`` (E8.2) :
+        l'archivage met la fiche en lecture seule (décision D1).
         """
         with self._repository.locked(project_id):
             projet = self._repository.get(project_id)
+
+            if projet.status is ProjectStatus.ARCHIVED:
+                # E8.2 : archivé = lecture seule en V1 (D1). Le refus intervient
+                # sous verrou, avant toute mutation : ni manifeste, ni événement.
+                raise ProjectArchivedError(project_id)
+
             champs = modifications.model_fields_set
             modifies: list[str] = []
 

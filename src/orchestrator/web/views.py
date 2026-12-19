@@ -111,6 +111,9 @@ def _contexte_carte(
     return {
         "projet": projet,
         "actions": actions,
+        # E8.2 : la règle vit ici (couche Python), pas dans le template ;
+        # un projet archivé ne propose aucune voie d'édition.
+        "edition_possible": projet.status is not ProjectStatus.ARCHIVED,
         "evenements": evenements,
         "metadonnees_affichees": json.dumps(projet.metadata, indent=2, ensure_ascii=False),
         "libelles_statut": LIBELLES_STATUT,
@@ -326,6 +329,18 @@ def formulaire_modification(request: Request, project_id: str) -> HTMLResponse:
     if page_erreur is not None:
         return page_erreur
     assert projet is not None
+    if projet.status is ProjectStatus.ARCHIVED:
+        # E8.2 : aucun formulaire d'édition n'est proposé sur un projet archivé.
+        page = _rendre(
+            request,
+            "erreur.html",
+            {
+                "message": f"Le projet « {project_id} » est archivé : lecture seule.",
+                "retour": f"/projets/{project_id}",
+            },
+        )
+        page.status_code = 409
+        return page
     return _formulaire(
         request,
         mode="modification",

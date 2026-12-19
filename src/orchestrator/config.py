@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 #: Racine du dépôt (…/software-factory), déduite de l'emplacement de ce fichier.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +21,14 @@ DEFAULT_CONFIG_PATH = REPO_ROOT / "configuration" / "application.yaml"
 #: Variable d'environnement désignant un fichier de configuration alternatif
 #: (démonstrations isolées, déploiements) — prioritaire sur le chemin par défaut.
 CONFIG_ENV_VAR = "SOFTWARE_FACTORY_CONFIG"
+
+
+class ConfigurationError(RuntimeError):
+    """Configuration ou emplacement de stockage inutilisable (jalon E8.3).
+
+    Levée au démarrage de façon explicite : l'application ne bascule jamais
+    silencieusement vers un répertoire de stockage inattendu.
+    """
 
 
 class ServerSettings(BaseModel):
@@ -51,6 +59,19 @@ class Settings(BaseModel):
     #: Chemin du fichier YAML d'où provient cette configuration (traçabilité).
     config_path: Path | None = Field(default=None, exclude=True)
 
+    @model_validator(mode="after")
+    def _ancrer_chemins_sur_le_depot(self) -> Settings:
+        """Ancle tout chemin relatif sur la racine du dépôt (jamais le CWD).
+
+        Garantit un comportement identique quel que soit le répertoire courant
+        de lancement, y compris pour des ``Settings`` construits à la main
+        (tests, incorporation) — exigence E8.3.
+        """
+        root = self.storage.projects_root
+        if not root.is_absolute():
+            self.storage.projects_root = (REPO_ROOT / root).resolve()
+        return self
+
 
 def load_settings(config_path: Path | None = None) -> Settings:
     """Charge et valide la configuration depuis un fichier YAML.
@@ -77,11 +98,8 @@ def load_settings(config_path: Path | None = None) -> Settings:
     if not isinstance(raw, dict):
         raise ValueError(f"La configuration doit être une carte YAML : {path}")
 
+    # Le validateur de Settings ancble désormais les chemins relatifs
+    # sur la racine du dépôt (E8.3) : plus de résolution dupliquée ici.
     settings = Settings.model_validate(raw)
     settings.config_path = path
-
-    # Résolution des chemins relatifs depuis la racine du dépôt.
-    root = settings.storage.projects_root
-    if not root.is_absolute():
-        settings.storage.projects_root = (REPO_ROOT / root).resolve()
     return settings

@@ -15,7 +15,7 @@ Chaque décision dispose d'un ADR détaillé (contexte, conséquences) dans
 | 2026-12-18 | **D7** — Champs YAML inconnus | REFUSÉS (`extra="forbid"`) | Rigueur maximale ; toute migration de schéma devra prévoir une étape d'assouplissement. |
 | 2026-12-18 | **D8** — `/status` vs `/archive` | DEUX endpoints, UNE règle | `/archive` est une façade appelant la même transition validée par le service. |
 | 2026-12-18 | **D9** — Métadonnées | Forme contrôlée | Carte plate `str → str \| list[str]`, ≤ 32 clés, valeurs ≤ 500 caractères, listes ≤ 32 éléments. Pas de structures imbriquées, pas de secrets. |
-| 2026-12-18 | **D10** — Emplacement du dépôt | `/Users/oops/Projects/software-factory/` | Dépôt neuf ; `software-production-platform/` (hors périmètre V1) n'est pas importé, seulement inspirant. |
+| 2026-12-18 | **D10** — Emplacement du dépôt | Répertoire `software-factory/` avec dépôt git dédié (emplacement local libre) | Dépôt neuf ; `software-production-platform/` (hors périmètre V1) n'est pas importé, seulement inspirant. |
 
 ## Notes techniques annexes
 

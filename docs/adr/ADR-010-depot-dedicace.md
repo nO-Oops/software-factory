@@ -12,8 +12,9 @@ demande de l'utilisateur). Le périmètre V1 doit rester strictement cantonné �
 
 ## Décision
 
-Travail exclusivement réalisé dans `/Users/oops/Projects/software-factory/`,
-qui possède désormais son **propre dépôt git initialisé par l'utilisateur**.
+Travail exclusivement réalisé dans le répertoire `software-factory/`
+(emplacement local libre : le chemin absolu varie d'une machine à l'autre),
+qui possède son **propre dépôt git initialisé par l'utilisateur**.
 `software-production-platform/` n'est qu'une source d'inspiration : rien n'y
 est importé ni modifié.
 

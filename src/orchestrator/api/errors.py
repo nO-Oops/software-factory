@@ -20,6 +20,7 @@ from orchestrator.errors import (
     DomainError,
     DuplicateProjectError,
     InvalidTransitionError,
+    ProjectArchivedError,
     ProjectNotFoundError,
     StorageError,
     UnsafePathError,
@@ -74,12 +75,24 @@ def register_error_handlers(app: FastAPI) -> None:
             ),
         )
 
+    @app.exception_handler(ProjectArchivedError)
+    async def _projet_archive(request: Request, exc: ProjectArchivedError) -> JSONResponse:
+        # E8.2 : un projet archivé est en lecture seule (D1) ; conflit d'état.
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content=_payload(
+                "project_archived",
+                str(exc),
+                details={"project_id": exc.project_id},
+            ),
+        )
+
     @app.exception_handler(CorruptProjectDataError)
     async def _donnees_corrompues(
         request: Request, exc: CorruptProjectDataError
     ) -> JSONResponse:
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=_payload("corrupt_data", str(exc)),
         )
 
@@ -111,7 +124,7 @@ def register_error_handlers(app: FastAPI) -> None:
             for erreur in exc.errors()
         ]
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=_payload("validation_error", "Requête invalide.", details=details_validation),
         )
 

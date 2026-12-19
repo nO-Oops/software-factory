@@ -1,10 +1,10 @@
 # Critères d'acceptation V1 — matrice de traçabilité
 
 Référence : §14 du cahier des charges
-([`specifications/software_factory_v1_gestion_projets.md`](../specifications/software_factory_v1_gestion_projets.md)).
+([`specifications/01-software_factory_v1_gestion_projets.md`](../specifications/01-software_factory_v1_gestion_projets.md)).
 Les 14 scénarios sont tous couverts automatiquement par la suite pytest
-(173 tests) et recoupés par des preuves « réelles » (serveur uvicorn, script
-curl, sonde de concurrence).
+complète et recoupés par des preuves « réelles » (serveur uvicorn, script
+curl, sonde de concurrence reproductible).
 
 Légende des colonnes : *Tests* = fonctions pytest concernées (préfixe de
 fichier omis quand évident).
@@ -31,16 +31,19 @@ fichier omis quand évident).
 | Preuve | Contenu | Résultat constaté |
 |--------|---------|-------------------|
 | `scripts/e2e_demo.sh` (E5) | 12 vérifications curl contre un vrai serveur uvicorn isolé (`SOFTWARE_FACTORY_CONFIG`) : santé, création, doublon, pagination, PATCH, transitions, archivage, restauration refusée, historique, intégrité | **12 succès, 0 échec** |
-| Sonde de concurrence (E5) | 2 processus Python distincts effectuant chacun 15 mises à jour du même projet | **30/30 événements tracés, 0 anomalie**, écritures sérialisées par verrou `flock` |
+| Sonde de concurrence (E5, rendue reproductible en E8.7) | `scripts/concurrency_probe.py` : 2 processus Python distincts effectuant chacun 15 mises à jour du même projet ; rejouée par `tests/test_concurrency.py` | **30/30 événements tracés, 0 anomalie**, écritures sérialisées par verrou `flock`, manifeste final entier, journal JSONL intact |
 | Démo UI live (E6) | Serveur réel : formulaire natif, fragment HTMX, statiques vendorisés | POST → **303**, fragment `<div id="zone-carte">` échangé, `/static/*` → 200 |
 
 ## Comment rejouer
 
 ```bash
 source .venv/bin/activate
-pytest -q                          # 173 tests
-ruff check src tests               # lint
+pytest -q                          # suite complète
+ruff check src tests scripts       # lint
 mypy src                           # typage
+
+# Sonde de concurrence reproductible (2 processus réels, 15 mises à jour chacun)
+python scripts/concurrency_probe.py
 
 # Démo API bout-en-bout (serveur isolé sur le port 8123)
 mkdir -p /tmp/sf-demo && printf 'storage:\n  projects_root: /tmp/sf-demo/projects\n' > /tmp/sf-demo/application.yaml
@@ -48,3 +51,18 @@ SOFTWARE_FACTORY_CONFIG=/tmp/sf-demo/application.yaml \
   uvicorn orchestrator.api.main:app --port 8123 &
 scripts/e2e_demo.sh                # 12 vérifications curl
 ```
+
+## Avertissements connus (tiers, migration différée)
+
+L'exécution de la suite pytest émet **un** avertissement, provenant d'une
+dépendance et non du code applicatif :
+
+> `Using httpx with starlette.testclient is deprecated; install httpx2 instead.`
+
+Starlette 1.x annonce le remplacement de `httpx` par `httpx2` pour son
+`TestClient`. Le code de ce dépôt n'utilise aucune de ces bibliothèques
+directement : la bascule relève de la chaîne de dépendances amont. La
+migration est donc **différée** (hors périmètre E8, aucun impact sur le
+comportement observé). Les seuls avertissements de dépréciation émanant du
+code applicatif ont été corrigés en E8 (`HTTP_422_UNPROCESSABLE_ENTITY` →
+`HTTP_422_UNPROCESSABLE_CONTENT`, voir `src/orchestrator/api/errors.py`).
