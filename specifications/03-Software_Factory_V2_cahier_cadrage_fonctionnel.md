@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.4  
+**Version :** 0.5  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.5** (2026-12-19) — §8.4 créé : politique de reprise par position (table position × échec fonctionnel, granularité étape entière, scanner comme canal de détection unique, absence de compteur, nuance du blocage global) ; renvoi depuis §8.2 ; point 3 du §14 annoté comme spécifié (décision D19, ADR-019).
 - **0.4** (2026-12-19) — §3.6 créé : graphe des transitions autorisées (arcs, six interdictions, acteurs, graphe effectif, boucle `test ↔ correction` laissée sans borne pour le moment) ; renvois croisés depuis §3.2, §3.3, §5.3, §7.3, §8.2 ; point 1 du §14 annoté comme spécifié (décision D18, ADR-018).
 - **0.3** (2026-12-19) — §7.4 : suppression de l'état `done` — le déplacement vers `completed` constitue la livraison, aucun état persistant supplémentaire ; ordre inversé (déplacement puis clôture du workflow) ; §12 : entrée « Livraisons » ajoutée (décision D17, ADR-017).
 - **0.2** (2026-12-19) — §3.5 : retrait du champ « auteur » du journal des modifications ; la Software Factory V2 ne comporte pas d'authentification et n'enregistre aucune identité d'acteur (décision D16, ADR-016).
@@ -379,7 +380,7 @@ La reprise est uniquement autorisée depuis l'interface.
 
 Le dossier reste à sa position dans le workflow jusqu'à ce que la reprise soit autorisée.
 
-Le statut `blocked` et le graphe des transitions sont décrits au §3.6 (décisions D11 et D18).
+Le statut `blocked` et le graphe des transitions sont décrits au §3.6 (décisions D11 et D18) ; la politique de reprise par position est définie au §8.4 (décision D19).
 
 ## 8.3. Livrables
 
@@ -388,6 +389,45 @@ Lors d'une reprise :
 - Les nouveaux livrables remplacent les précédents.
 - Les livrables précédents ne sont pas conservés comme versions actives.
 - Les journaux d'exécution restent conservés.
+
+## 8.4. Politique de reprise par position
+
+La stratégie de reprise dépend de la position de la fonctionnalité dans le workflow (§8.2). Elle est définie ici selon deux axes : la nature de l'interruption et la position.
+
+**Nature des interruptions.** Trois origines sont distinguées :
+
+- Erreurs techniques (§8.1) : elles sont gérées par Temporal et ses mécanismes de retry, dans l'étape courante, sans mouvement de dossier. Elles ne relèvent pas de la présente politique.
+- Échecs fonctionnels (§8.1) : ils suivent la table ci-dessous.
+- Interventions humaines : refus (§7.3) et blocage global (§5.3) conduisent au statut `blocked` (surcouche de suspension, §3.6, décision D11).
+
+**Table de reprise par position.**
+
+| Position | Échec fonctionnel | Effet de la reprise autorisée |
+|---|---|---|
+| `backlog` | Sans objet (fonctionnalité non engagée) | Rien à relancer : la fonctionnalité attend sa sélection (§5.1, §5.2) |
+| `ready` | Sans objet (en file d'attente) | Rien à relancer : la fonctionnalité redevient électible au prochain tick du scanner |
+| `analysis` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
+| `specifications` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
+| `architecture` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
+| `development` | La fonctionnalité passe à `blocked` | Relance de l'étape courante |
+| `test` | Chemin désigné : passage à `correction` (§3.3) — boucle normale, non reprise | Retour en `test` (position même) |
+| `correction` | La fonctionnalité passe à `blocked` | Rejeu de `correction`, puis retour obligatoire en `test` (§3.3) |
+| `delivery` | Refus humain : la fonctionnalité passe à `blocked` (§7.3) | La fonctionnalité reprend le circuit d'approbation de `delivery` ; une approbation entraîne son déplacement vers `completed` (§7.4, décision D17) |
+| `completed` | Sans objet : état terminal, aucune reprise (§4.4, §3.6) | Sans objet : évolution via une nouvelle fonctionnalité dans `backlog` |
+
+Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked` : aucune relance automatique d'une étape en échec fonctionnel n'est prévue.
+
+**Granularité.** La reprise se fait à granularité d'étape entière : l'étape courante est rejouée (Recipe rejouée), les nouveaux livrables remplacent les précédents (§8.3), les journaux d'exécution restent conservés (§12). Aucune reprise à mi-étape n'est prévue.
+
+**Canal de détection.** La reprise est autorisée uniquement depuis l'interface (§7.3, §8.2). L'autorisation humaine lève le drapeau `blocked` et retire le marqueur latéral (décision D11) ; c'est le scanner qui en détecte l'effet au tick suivant et émet l'intention de relance (décision D12) : canal de détection unique, aucune intention émise directement par l'interface. La latence de reprise est bornée par l'intervalle de scan (§10 ; valeur à définir, §14.12). Temporal (re)lance alors le workflow identifié par l'identifiant de la fonctionnalité (décision D12) ; l'idempotence du scanner empêche tout lancement multiple (§10).
+
+**Absence de compteur.** Il n'existe pas de compteur métier de tentatives (§8.2) : aucun cycle échec → bloqué → reprise n'est borné par cette spécification.
+
+**Blocage global.** Lever le drapeau ne relance pas immédiatement la file du projet : une fois la fonctionnalité débloquée et son parcours terminé, le traitement des fonctionnalités suivantes peut reprendre (§5.3). La séquentialité (§5.1) s'applique à la fonctionnalité jadis bloquée jusqu'à son arrivée dans `completed`.
+
+**Traçabilité.** Chaque reprise est journalisée (§12 : « Reprises »), avec la date et la nature, sans identité d'acteur (§3.5, décision D16).
+
+**Frontières laissées ouvertes.** Cette politique ne règle pas : l'étape désactivée pendant un blocage ou une exécution (§14.2) ; le dossier supprimé ou introuvable au moment de la reprise (§14.6) ; l'annulation d'une fonctionnalité (§14.4) ; les modifications de configuration pendant une exécution ou une reprise (§14.9, règles générales au §3.5) ; la valeur de l'intervalle de scan (§14.12).
 
 # 9. Architecture filesystem
 
@@ -546,7 +586,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 
 1. Définition précise des transitions autorisées entre les neuf étapes — *spécifié au §3.6 (décision D18)*.
 2. Représentation du cas où une étape est désactivée alors que le dossier se trouve déjà dans cette étape.
-3. Politique de reprise exacte pour chaque position du workflow.
+3. Politique de reprise exacte pour chaque position du workflow — *spécifié au §8.4 (décision D19)*.
 4. Gestion de l'annulation d'une fonctionnalité.
 5. Structure complète de `feature.yaml`.
 6. Définition du mécanisme indépendant de reconstruction des dossiers supprimés.

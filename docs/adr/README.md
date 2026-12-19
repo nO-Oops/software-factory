@@ -28,6 +28,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-016](ADR-016-aucune-identite-enregistree.md) | Sécurité | Aucune authentification ni identité enregistrée en V2 (prolonge D5) | Accepté (D16) |
 | [ADR-017](ADR-017-suppression-etat-done-livraison-par-position.md) | Cycle de vie | Livraison = position dans `completed` ; état `done` supprimé | Accepté (D17) |
 | [ADR-018](ADR-018-graphe-des-transitions-autorisees.md) | Cycle de vie | Graphe des transitions autorisées entre les étapes (§3.6) ; six interdictions | Accepté (D18) |
+| [ADR-019](ADR-019-politique-reprise-par-position.md) | Cycle de vie | Politique de reprise par position (§8.4) ; échec fonctionnel hors `test` → `blocked` | Accepté (D19) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création
