@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.14  
+**Version :** 0.15  
 **Date :** 19 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.15** (2026-12-20) — §7 précisé : critères de validation par type de tâche (décision D30) — squelette uniforme des jeux de critères ; matrice des modes par défaut (humain pour `analysis`, `specifications`, `architecture` ; automatique pour `development` et `correction` ; mixte pour `test` ; humain pour `delivery`, ancré §7.4) ; échec de contrôle automatique traité comme échec fonctionnel (§8.1), absorbé par la reprise existante (§8.2), aucun chemin neuf ; contrôles exécutés par Software Factory via Temporal, jamais par la Recipe évaluée ; critères et modes épinglés à chaque lancement comme les références de Recipes (D29), surcharge projet sans atteinte à l'ancre §7.4 ; frontière explicite avec les critères d'acceptation gelés (§4.3) ; sortie de boucle test↔correction définie par les critères de `test`, sans compteur ni borne ajoutés (§8.2, défi C1 parké) ; coquille du catalogue réparée (`specifications`) ; point 11 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-030). §14 intégralement résolu.
 - **0.14** (2026-12-20) — §6.2 complété : versionnement des Recipes et reproductibilité des exécutions (décision D29) — référence explicite consignée telle quelle à chaque lancement au niveau de la tâche d'exécution ; immuabilité entendue contractuellement (un seul état de contenu, embarquements compris) ; horizon d'épinglage par lancement, règle uniforme pour les retries techniques et les rejeux après incident ; doctrine de couverture transitive des Subrecipes (graphe complet couvert par la référence, principe 10 intact, phrase ouverte du §6.2 fermée) ; reproductibilité entendue comme traçabilité et comparabilité (références épinglées, exigences gelées §4.3, journaux §12), régénération strictement identique exclue ; interactions D20, D19, D12/D25 câblées ; renvoi du §9.4 mis à jour ; point 10 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-029).
 - **0.13** (2026-12-19) — §4.1 complété : validité des noms de dossiers, collisions et équivalences (décision D28) — liste blanche (lettres latines accentuées, chiffres, espaces, tirets, soulignés), interdits (contrôles, barre oblique, point en toute position, bordures, vide après suppression, plus de 100 points de code, noms réservés minimaux d'OS) ; comparaison sur forme canonique NFC avec repli déterministe de la casse, octets physiques jamais réécrits ; unicité au sein du projet, composition Temporal accusée et diffrée ; jumeaux équivalents exposés à l'interface, dispositions humaines, aucun départage automatique ; validité ajoutée aux contrôles d'admission (§4.2) ; tri du §5.2 qualifié comme ordre déterministe des points de code ; point 14 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-028).
 - **0.12** (2026-12-19) — §4.2 complété : dossiers partiellement déposés dans `ready` (décision D27) — admission recalculée à chaque tick, jamais stockée ; dossier non admis non électible, tracé (« Refus et motifs », §12) et visible ; quatre voies de remède dont le retour en `backlog` par décision humaine explicite depuis l'interface — correction d'arrivée, non transition, réservé aux dossiers jamais admis (§9.3 et §11.1 intacts) ; suppression d'un jamais admis sans reconstruction (§11.2) ; incomplétude transitoire tolérée par le cadencement ; contrôle en amont pour le passage décidé, après coup pour le dépôt direct ; §5.2 qualifié (éligibles), renvoi du §10 ajouté, ligne interface complétée au §13 ; point 13 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-027).
@@ -387,7 +388,7 @@ Les critères de validation sont définis par Software Factory pour chacun des t
 Le catalogue initial comporte :
 
 - `analysis`
-- `specification`
+- `specifications`
 - `architecture`
 - `development`
 - `test`
@@ -396,6 +397,16 @@ Le catalogue initial comporte :
 
 Les Recipes exécutent le travail, mais ne peuvent pas modifier les critères de validation métier.
 
+**Squelette des critères.** Tout jeu de critères précise, uniformément pour les sept types : le livrable attendu de l'étape (table du §3.1) ; les contrôles déterministes applicables, le cas échéant ; les dimensions d'appréciation, le cas échéant ; et, pour les types concernés, le rattachement aux exigences gelées à l'entrée dans `analysis` (§4.3). Le contenu exhaustif de chaque checklist relève de la configuration globale, sous réserve de surcharge projet — les critères étant un paramètre configurable (§3.4).
+
+**Exécuteur et juge.** Les contrôles automatiques sont effectués par les contrôles de Software Factory, au moyen d'activités Temporal prédéfinies (§13) ; ils ne sont jamais confiés à Goose, ni à la Recipe évaluée. La clause de souveraineté de la présente section s'étend ainsi : celui qui exécute le travail ne juge pas son résultat.
+
+**Régime et épinglage.** Critères et modes proviennent par défaut de la configuration globale, avec surcharge possible par projet (§3.4). La surcharge les adapte sans jamais supprimer la validation humaine obligatoire de `delivery` (§7.4), ni permettre à une Recipe de modifier les critères métier. Comme les références de Recipes (D29), les critères et les modes sont épinglés à chaque lancement : tout changement ne prend effet qu'aux lancements ultérieurs, sans révision (D20). Ils n'entrent jamais dans le contrat `feature.yaml` (liste close, D23).
+
+**Deux étages.** Les critères d'acceptation (par fonctionnalité, portés par `feature.yaml`, gelés à l'entrée dans `analysis`, §4.3) et les critères de validation (par type de tâche, possédés par Software Factory) sont deux étages distincts. `test` et `delivery` mesurent les résultats au regard des exigences gelées ; des critères de validation ne remplacent jamais des critères d'acceptation, et inversement.
+
+**Sortie de boucle.** La sortie de la boucle test↔correction est définie par les critères de validation de `test` : suite verte au regard des exigences gelées et aucune anomalie ouverte après interprétation humaine (mode mixte) signifient qu'aucune correction n'est nécessaire (§3.3). Aucun compteur ni aucune borne n'est introduit : il n'existe pas de compteur métier de tentatives (§8.2), et la question de la boucle infinie reste parkée.
+
 ## 7.2. Modes de validation
 
 La validation est hybride :
@@ -403,6 +414,20 @@ La validation est hybride :
 - Automatique lorsque les critères sont vérifiables par des contrôles déterministes.
 - Humaine lorsque le résultat nécessite une appréciation ou une décision.
 - Mixte lorsque les contrôles automatiques précèdent l'approbation humaine.
+
+**Modes par défaut.** Chaque type bénéficie d'un mode par défaut, déduit des principes de la présente section et ancré par le §7.4 :
+
+| Type | Mode par défaut |
+|---|---|
+| `analysis` | Humain |
+| `specifications` | Humain |
+| `architecture` | Humain |
+| `development` | Automatique |
+| `test` | Mixte |
+| `correction` | Automatique |
+| `delivery` | Humain (§7.4) |
+
+Les pauses humaines se concentrent là où siège le jugement ; l'automatisme prévaut là où des contrôles mécaniques suffisent. Un échec de contrôle automatique est un échec fonctionnel (§8.1 : « validation métier échouée »), traité selon les règles de reprise existantes (§8.2), dont le passage en `blocked` lorsqu'une intervention humaine est nécessaire ; aucun chemin neuf n'est créé. En `test`, une suite rouge signifie qu'une correction est nécessaire : la fonctionnalité passe en `correction` (§3.3), puis retourne obligatoirement en `test`.
 
 ## 7.3. Approbation humaine
 
@@ -740,7 +765,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 8. Gestion des interruptions et de la terminaison des processus Goose — *spécifié au §8.5 (décision D25)*.
 9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes — *spécifié au §3.5 (décision D20)*.
 10. Versionnement des Subrecipes et reproductibilité des exécutions — *spécifié au §6.2 (décision D29)*.
-11. Définition précise des critères de validation par type de tâche.
+11. Définition précise des critères de validation par type de tâche — *spécifié au §7 (décision D30)*.
 12. Valeur initiale et contraintes de l'intervalle de scan — *spécifié au §10 (décision D26)*.
 13. Gestion des dossiers partiellement déposés dans `ready` — *spécifié au §4.2 (décision D27)*.
 14. Traitement des collisions de noms et des noms de dossiers invalides — *spécifié au §4.1 (décision D28)*.
@@ -773,6 +798,7 @@ La V2 devra notamment démontrer que :
 - Un dossier déposé directement dans `ready` sans informations complètes n'est ni élu ni perdu : il attend sa complétion, son retour en `backlog` ou une disposition humaine, de façon visible et tracée (§4.2).
 - Un dossier dont le nom est invalide ou équivalent au nom d'un autre dossier du même répertoire n'est ni élu ni perdu : il est détecté, tracé et soumis à une disposition humaine (§4.1).
 - Chaque exécution conserve la référence exacte de la Recipe utilisée ; les références, les exigences gelées et les journaux permettent de tracer et de comparer toute exécution passée (§6.2).
+- Chaque type de tâche est validé selon ses critères et son mode ; la validation finale de `delivery` est humaine (§7).
 - Les journaux sont conservés sans suppression automatique.
 - Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
