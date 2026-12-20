@@ -5,6 +5,7 @@
 - **Référence mission** : `specifications/02-Hardening_et_fiabilisation_de_Software_Factory_V1.md`
 - **Base de départ** : commit `0c4ddc0` (« Software Factory V1 complète, jalons E0 à E7 », 173 tests verts)
 - **Livrée** : commits `83276fd` (E8) puis `5876163` (portabilité nom ADR-007), branche `main`
+- **Révision 2** : 20 décembre 2026 — régénération après livraison : intégration du commit `85c3a10` (clés YAML inconnues refusées, doctrine D7), assainissement des chemins personnels, chiffres actualisés (236 tests), nouvelle archive `software-factory-v1-e8-r2.zip` produite sans toucher l'archive source (étape 5, §7 de la mission)
 
 ---
 
@@ -22,7 +23,8 @@ Résultats :
 - **8 sujets traités** (E8.1 à E8.8), dont une faille découverte et fermée en
   cours de route (`rename(2)`/`os.replace` remplaçait un manifeste lié au lieu
   de le refuser) ;
-- **tests : 173 → 233** (+60 nouveaux, 0 échec) ;
+- **tests : 173 → 233** (+60 nouveaux, 0 échec), puis **236** en révision 2
+  (+3 cas de non-régression, commit `85c3a10`) ;
 - **outils qualité** : ruff et mypy propres sur `src`, `tests` et `scripts` ;
 - **validation réelle effectuée** : démarrage uvicorn sur serveur isolé,
   parcours fonctionnel en 10 étapes **25/25**, `e2e_demo.sh` **12/12**, sonde
@@ -30,8 +32,9 @@ Résultats :
 - **reproductibilité prouvée** : archive livrée extraite, venv frais,
   installation, puis pytest/ruff/mypy rejoués depuis la copie extraite —
   résultats identiques ;
-- **livraison propre** : nouvelle archive dans `software-factory/dist/`
-  (ignoré par git), archive source intacte, chemins machine supprimés,
+- **livraison propre** : archives dans `software-factory/dist/` (ignoré par
+  git) — source `software-factory-v1-e8.zip` intacte, régénérée
+  `software-factory-v1-e8-r2.zip` (révision 2), chemins machine assainis,
   parasites absents.
 
 ## B. Corrections réalisées
@@ -81,6 +84,12 @@ Résultats :
 - **Solution** : échec **explicite** du démarrage (arbitrage utilisateur).
 - **Tests** : `tests/test_configuration.py` (10 tests), dont preuve par
   subprocess de l'absence de repli.
+  - **Complément post-E8 (révision 2, commit `85c3a10`)** : les clés YAML
+    inconnues sont désormais refusées à tous les étages de la configuration
+    (`extra="forbid"`, doctrine D7) — une frappe comme `storages:` bloque le
+    démarrage au lieu d'être ignorée au profit des valeurs par défaut ;
+    3 cas de non-régression ajoutés (`tests/test_configuration.py` :
+    13 cas collectés).
 
 ### E8.4 — Cohérence de l'historique API
 
@@ -139,8 +148,8 @@ Résultats :
 
 ### E8.8 — Nettoyage et livraison reproductible
 
-- **Problèmes** : chemin personnel `/Users/oops/…` dans `ADR-010` et
-  `DECISIONS.md` ; parasites locaux (`.DS_Store`, `__pycache__`, egg-info) ;
+- **Problèmes** : chemin personnel machine (radical `/Users/…`) dans `ADR-010`
+  et `DECISIONS.md` ; parasites locaux (`.DS_Store`, `__pycache__`, egg-info) ;
   lien cassé vers les spécifications renommées dans la matrice d'acceptation ;
   compte de tests codé en dur (« 173 ») ; **nom de fichier accentué**
   `ADR-007-entrées-strictes.md` : `unzip` (Info-ZIP) échoue (code 50,
@@ -164,16 +173,21 @@ Résultats :
 
 ## C. Tests et validations
 
-### Suite pytest (exécutée plusieurs fois, dont juste avant chaque commit)
+### Suite pytest (exécutée plusieurs fois, dont juste avant chaque commit ;
+chiffres de révision 2 rejoués le 20/12/2026)
 
 | Environnement | Exécutés | Réussis | Échoués | Avertissements |
 |---|---:|---:|---:|---:|
-| Venv de développement (Python 3.14.9) | 233 | 233 | 0 | 1 (tiers, voir ci-dessous) |
-| Venv frais depuis l'archive livrée | 233 | 233 | 0 | 1 (idem) |
+| Venv de développement (Python 3.14.9) — état révision 2 | 236 | 236 | 0 | 1 (tiers, voir ci-dessous) |
+| Venv frais depuis l'archive régénérée (révision 2) | 236 | 236 | 0 | 1 (idem) |
+| Venv de développement — état livraison E8 (19/12) | 233 | 233 | 0 | 1 (idem) |
+| Venv frais depuis l'archive E8 (19/12) | 233 | 233 | 0 | 1 (idem) |
 
 Progression : 173 (baseline) → 197 (E8.2/3/4) → 214 (E8.1) → 223 (E8.6) →
-231 (E8.5) → 233 (E8.7). Nouveaux modules : `test_security_paths.py` (17),
-`test_archived_readonly.py` (9), `test_configuration.py` (10),
+231 (E8.5) → 233 (E8.7) → **236** (post-E8, commit `85c3a10` : clés YAML
+inconnues refusées). Nouveaux modules : `test_security_paths.py` (17),
+`test_archived_readonly.py` (9), `test_configuration.py` (10 fonctions,
+13 cas collectés — dont 3 de non-régression ajoutés par `85c3a10`),
 `test_history_coherence.py` (5), `test_integrity_resilience.py` (9),
 `test_journalisation_best_effort.py` (8), `test_concurrency.py` (2).
 
@@ -182,7 +196,9 @@ Progression : 173 (baseline) → 197 (E8.2/3/4) → 214 (E8.1) → 223 (E8.6) �
 - `ruff 0.17.8` — `ruff check src tests scripts` : **All checks passed** ;
 - `mypy 2.5.0` — `mypy src` : **Success: no issues found in 16 source files**
   (cible `python_version = 3.11`, plugin pydantic) ;
-- `pytest 9.2.0` — voir tableau.
+- `pytest 9.2.0` — voir tableau ;
+- révalidés le 20/12/2026 (révision 2), sur l'état committé et depuis
+  l'archive régénérée : mêmes résultats.
 
 ### Validations réelles (hors TestClient)
 
@@ -224,7 +240,9 @@ Progression : 173 (baseline) → 197 (E8.2/3/4) → 214 (E8.1) → 223 (E8.6) �
   seule) sans le changer ; E8.5 conserve le fail-open de l'audit conformément
   au cadrage (§6.2/§13 de la mission E8).
 - **Aucun nouvel ADR** (arbitrage utilisateur « ADR-011 - Readme + rapport ») :
-  le comportement de journalisation est documenté dans le README et ici.
+  le comportement de journalisation est documenté dans le README et ici — la
+  série ADR-011…034 créée ultérieurement relève du cadrage V2 (décisions
+  D11–D34), hors périmètre E8.
 - **Arbitrages utilisateurs appliqués** : E8.5 best effort conservé ; E8.3 échec
   explicite du démarrage ; E8.2 HTTP 409 code `project_archived` ; livraison
   dans `software-factory/dist/` (emplacements externes proposés écartés) ;
@@ -258,6 +276,8 @@ Progression : 173 (baseline) → 197 (E8.2/3/4) → 214 (E8.1) → 223 (E8.6) �
 4. **Dérive de dépendances** : bornes non plafonnées dans `pyproject.toml` ;
    une installation fraîche au 19/12/2026 donne starlette 1.11.1 (contre
    1.11.0 en venv de développement) — résultats strictement identiques constatés.
+   Relevé à nouveau en révision 2 (20/12/2026) : starlette 1.11.2 en
+   installation fraîche — 236/236 toujours vert, mêmes outils propres.
 5. **Processus résiduel** : un uvicorn antérieur à E8 écoute encore sur le port
    8123 (PID 76077 au moment de la rédaction) — sans impact sur le code livré,
    mais suggestion de le terminer pour éviter toute confusion de validation future.
@@ -268,29 +288,38 @@ Progression : 173 (baseline) → 197 (E8.2/3/4) → 214 (E8.1) → 223 (E8.6) �
 
 ## F. Livraison
 
-- **Version corrigée** : dépôt `~/Projects/software-factory`, branche `main`,
-  commit `5876163` (portabilité ADR-007), portant le corpus E8 complet initié par `83276fd` ; le présent
-  rapport est committé immédiatement après sa rédaction (voir `git log`).
-- **Archive livrée** : `software-factory/dist/software-factory-v1-e8.zip`
-  - SHA-256 : `824509cee55cee5629608c34ae396e278513c3f39584320b930e8bb8d934052a`
-  - 128 109 octets — 81 entrées (62 fichiers + répertoires), préfixe
-    `software-factory/`, construite par `git archive` depuis `5876163` ;
-  - contenu : `src/` (16 modules), `tests/` (13 modules dont 7 neufs),
-    `scripts/` (`e2e_demo.sh`, `concurrency_probe.py`),
-    `configuration/application.yaml`, `docs/` (ADR-001…010 avec ADR-007
-    renommé ASCII, matrice d'acceptation), `specifications/` (01, 02),
-    `README.md`, `DECISIONS.md`, `pyproject.toml`, `.gitignore`,
+- **Version corrigée** : dépôt `software-factory`, branche `main` — commit de
+  clôture de la révision 2 portant la présente révision (voir `git log`) ;
+  `src/`, `tests/`, `scripts/`, `configuration/` et `pyproject.toml`
+  strictement identiques à l'état validé du commit `85c3a10` (`git diff` vide
+  sur ces chemins depuis).
+- **Archive livrée (révision 2)** : `software-factory/dist/software-factory-v1-e8-r2.zip`
+  - construite par `git archive` depuis le commit de clôture de la révision 2
+    sur `main`, préfixe `software-factory/` ;
+  - empreinte SHA-256, taille et inventaire relevés après construction et
+    consignés **hors archive** (`dist/SHA256SUMS-r2.txt`) — évite
+    l'auto-référence rapport/archive ;
+  - contenu : 88 fichiers suivis — `src/` (16 modules typés mypy), `tests/`
+    (14 modules dont `conftest.py`), `scripts/` (`e2e_demo.sh`,
+    `concurrency_probe.py`), `configuration/application.yaml`, `docs/`
+    (ADR-001…034 + index, matrice d'acceptation, présent rapport),
+    `specifications/` (01, 02, 03 — dont le cadrage V2 en révision 0.19),
+    `README.md`, `DECISIONS.md` (D1–D34), `pyproject.toml`, `.gitignore`,
     `projects/` et `logs/` (`.gitkeep` seuls) ;
   - **aucun parasite** (ni `.DS_Store`, `__pycache__`, `.pyc`, egg-info,
-    `.venv`, `.git`, caches) ; extrait avec `unzip` standard : RC=0.
-  - `dist/` est ignoré par git : l'archive et la copie locale du rapport sont
-    des artefacts de livraison, pas des contenus commités.
-- **Archive source** : `/Users/oops/Projects/software-factory copie.zip` —
-  intacte (empreinte ci-dessus §E.6), placée hors de portée du chantier.
+    `.venv`, `.git`, caches, données runtime) ; extrait avec `unzip` standard :
+    RC=0 ;
+  - archive source `software-factory-v1-e8.zip` **intacte** (étape 5, §7 de la
+    mission : produire une nouvelle version, ne pas écraser) ;
+  - `dist/` est ignoré par git : archives et copie locale du rapport sont des
+    artefacts de livraison, pas des contenus commités.
+- **Archive source** : archive fournie avec la mission (chemin local personnel,
+  volontairement omité pour portabilité — cf. E8.8) — intacte (empreinte §E.6),
+  placée hors de portée du chantier.
 - **Procédure d'installation** (telle que prouvée en reproductibilité) :
 
   ```bash
-  unzip software-factory-v1-e8.zip && cd software-factory
+  unzip software-factory-v1-e8-r2.zip && cd software-factory
   python3 -m venv .venv && source .venv/bin/activate
   pip install -e ".[dev]"
   ```
@@ -298,7 +327,7 @@ Progression : 173 (baseline) → 197 (E8.2/3/4) → 214 (E8.1) → 223 (E8.6) �
 - **Commandes de test** :
 
   ```bash
-  pytest -q                          # 233 attendus, 0 échec
+  pytest -q                          # 236 attendus, 0 échec
   ruff check src tests scripts       # attendu : All checks passed
   mypy src                           # attendu : no issues (16 fichiers)
   python scripts/concurrency_probe.py   # attendu : 30/30, RC=0
@@ -320,3 +349,13 @@ Progression : 173 (baseline) → 197 (E8.2/3/4) → 214 (E8.1) → 223 (E8.6) �
   2.14.4, pytest 9.2.0, ruff 0.17.8, mypy 2.5.0, httpx 0.29.0, Jinja2 3.1.6,
   PyYAML 6.0.5, uvicorn 0.58.0) → depuis la copie extraite : **233 tests
   passés**, ruff et mypy propres. Répertoire temporaire supprimé après coup.
+- **Rejeu de reproductibilité (révision 2, 20/12/2026)** : archive provisoire
+  construite depuis `787a712` (dernier commit antérieur à la présente
+  révision) extraite dans un répertoire temporaire vierge → venv frais
+  Python 3.14.9 → `pip install -e ".[dev]"` (fastapi 0.168.3, starlette
+  1.11.2, pydantic 2.14.4, pytest 9.2.0, ruff 0.17.8, mypy 2.5.0, httpx
+  0.29.0, Jinja2 3.1.6, PyYAML 6.0.5, uvicorn 0.58.0) → depuis la copie
+  extraite : **236 tests passés**, ruff et mypy propres. L'archive provisoire
+  et l'archive finale ne diffèrent que par le présent rapport (documentation) :
+  code, tests et configuration strictement identiques entre les deux
+  constructions. Répertoire temporaire supprimé après coup.
