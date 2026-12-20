@@ -148,9 +148,13 @@ décisions D1 à D10 restent valables (aucun ADR modifié ; cf.
   refusée en **409** avec le code `project_archived` (matérialisation de D1,
   aucune restauration). Tests : `tests/test_archived_readonly.py`.
 - **Configuration stricte** : fichier de configuration absent ou non reconnu
-  ⇒ échec explicite du démarrage (`ConfigurationError`) ; plus de repli
-  silencieux. Les racines relatives sont ancrées sur le dépôt, pas sur le
-  répertoire courant. Tests : `tests/test_configuration.py`.
+  ⇒ échec explicite du démarrage (`FileNotFoundError`, `ValueError` ou
+  `ConfigurationError` selon le cas) ; plus de repli silencieux. Les clés
+  YAML inconnues sont refusées à tous les étages (doctrine D7) : une frappe
+  (`storages:` au lieu de `storage:`) bloque le démarrage au lieu d’être
+  ignorée au profit des valeurs par défaut. Les racines relatives sont
+  ancrées sur le dépôt, pas sur le répertoire courant. Tests :
+  `tests/test_configuration.py`.
 - **Historique cohérent** : projet inexistant → **404** ; projet existant
   sans événement → **200** liste vide. Tests :
   `tests/test_history_coherence.py`.

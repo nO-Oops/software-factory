@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 #: Racine du dépôt (…/software-factory), déduite de l'emplacement de ce fichier.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -32,26 +32,40 @@ class ConfigurationError(RuntimeError):
 
 
 class ServerSettings(BaseModel):
-    """Paramètres d'écoute du serveur HTTP."""
+    """Paramètres d'écoute du serveur HTTP (clés inconnues refusées, décision D7)."""
+
+    model_config = ConfigDict(extra="forbid")
 
     host: str = "127.0.0.1"
     port: int = 8000
 
 
 class StorageSettings(BaseModel):
-    """Emplacements sur le filesystem (source de vérité métier)."""
+    """Emplacements sur le filesystem (source de vérité métier).
+
+    Clés inconnues refusées (décision D7) : une frappe comme `storages:` doit bloquer
+    le démarrage, jamais rediriger le stockage vers les valeurs par défaut.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     projects_root: Path = Path("projects")
 
 
 class LoggingSettings(BaseModel):
-    """Réglages de journalisation."""
+    """Réglages de journalisation (clés inconnues refusées, décision D7)."""
+
+    model_config = ConfigDict(extra="forbid")
 
     level: str = "INFO"
 
 
 class Settings(BaseModel):
-    """Configuration complète de l'application."""
+    """Configuration complète de l'application (clés inconnues refusées,
+    décision D7 — rigueur maximale, ala charte des entrées strictes V1).
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     storage: StorageSettings = Field(default_factory=StorageSettings)
     server: ServerSettings = Field(default_factory=ServerSettings)
@@ -82,7 +96,8 @@ def load_settings(config_path: Path | None = None) -> Settings:
 
     Raises:
         FileNotFoundError: fichier de configuration absent.
-        ValueError: contenu YAML invalide (pas une carte, types inattendus…).
+        ValueError: contenu YAML invalide (pas une carte, types inattendu,
+            clés inconnues — `pydantic.ValidationError` dérive de `ValueError`).
     """
     if config_path is None:
         depuis_lenvironnement = os.environ.get(CONFIG_ENV_VAR)

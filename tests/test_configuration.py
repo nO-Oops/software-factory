@@ -119,6 +119,29 @@ def test_configuration_invalide_erreur_explicite(tmp_path: Path, contenu: str) -
         load_settings(chemin)
 
 
+@pytest.mark.parametrize(
+    "contenu",
+    [
+        "storages:\n  projects_root: foo\n",  # clé racine inconnue (frappe fréquente)
+        "server:\n  ports: 9999\n",            # clé imbriquée inconnue
+        "logging:\n  verbosity: DEBUG\n",      # clé imbriquée inconnue (variante)
+    ],
+    ids=["cle-racine-inconnue", "cle-imbriquee-server", "cle-imbriquee-logging"],
+)
+def test_cles_inconnues_rejetees_expliciment(tmp_path: Path, contenu: str) -> None:
+    """Une configuration « non reconnue » doit échouer franchement (README, E8.3).
+
+    Des clés inconnues ne doivent jamais être ignorées au profit des valeurs par
+    défaut : une frappe (`storages:`) ne doit pas rediriger le stockage vers un
+    autre répertoire sans signe avant. Doctrine D7 — entrées strictes à tous les
+    étages (`pydantic.ValidationError` dérive de `ValueError`).
+    """
+    chemin = _ecrire_config(tmp_path, contenu)
+    with pytest.raises(ValueError) as excinfo:
+        load_settings(chemin)
+    assert "Extra inputs are not permitted" in str(excinfo.value)
+
+
 def test_stockage_inaccessible_erreur_explicite(tmp_path: Path) -> None:
     """Un emplacement de stockage impossible bloque le démarrage (E8.3)."""
     occupation = tmp_path / "un-fichier-occupé"
