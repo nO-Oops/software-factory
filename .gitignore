@@ -12,9 +12,9 @@ build/
 .ruff_cache/
 
 # Données d'exécution (les projets = source de vérité métier, jamais versionnés ici)
-projects/*!
+projects/*
 !projects/.gitkeep
-logs/*!
+logs/*
 !logs/.gitkeep
 
 # Système de fichiers macOS
