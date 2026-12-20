@@ -9,6 +9,21 @@
 **Usage prévu :** Document de référence à fournir à une IA locale pour
 analyser, concevoir et implémenter la première version.
 
+> **Note de lecture post-amendements (2026-12-20).** Ce document demeure la
+> référence historique du cadrage V1, mais plusieurs de ses propositions ont
+> depuis été actées, tranchées ou amendées par le registre des décisions
+> ([`DECISIONS.md`](../DECISIONS.md)) et les ADR ([`docs/adr/`](../docs/adr/)) :
+> **D3** (frontend HTMX/Jinja2, remplaçant le React/TypeScript envisagé aux §8,
+> §11 et §15.2), **D1** (`archived` terminal, sans restauration — §4), **D2**
+> (stockage plat `projects/<id>/`, recommandation adoptée du §6.1), **D4**
+> (Temporal absent du code V1 — §9, §10), **D5** (aucune authentification —
+> §12), **D6** (identifiant fourni par le client — §5.2), **D7** (entrées
+> strictes `extra="forbid"`), **D8** (`/archive` façade de `/status`), **D9**
+> (métadonnées contrôlées et bornées — §5.2). En cas de divergence, le registre
+> et les ADR font foi. Le corps est laissé tel quel : le document est gelé en
+> l'état où il a été reçu, conformément à sa vocation de référence fournie à
+> l'implémentation.
+
 ------------------------------------------------------------------------
 
 ## 1. Objectif du document

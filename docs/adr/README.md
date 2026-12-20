@@ -5,8 +5,11 @@ Chaque décision structurante de la Software Factory (V1 puis V2) est consignée
 [`DECISIONS.md`](../../DECISIONS.md) à la racine ; les deux documents doivent
 évoluer ensemble.
 
-Convention : un ADR n'est jamais modifié après acceptation ; une évolution passe
-par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
+Convention : le corps d'un ADR n'est jamais modifié après acceptation ; une
+évolution passe par un nouvel ADR qui supersède ou amende l'ancien. Les renvois
+(« Remplacé par ADR-XXX », « Amendement », « Note de clôture », « Note de
+rectification ») s'ajoutent uniquement dans les métadonnées d'en-tête, sous la
+ligne de statut — le corps reste intact.
 
 | N° | Sujet | Décision | Statut |
 |----|-------|----------|--------|
@@ -27,7 +30,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-015](ADR-015-config-tracee-non-restaurable.md) | Configuration | Modifications de configuration : journal append-only, aucune restauration | Accepté (D15) |
 | [ADR-016](ADR-016-aucune-identite-enregistree.md) | Sécurité | Aucune authentification ni identité enregistrée en V2 (prolonge D5) | Accepté (D16) |
 | [ADR-017](ADR-017-suppression-etat-done-livraison-par-position.md) | Cycle de vie | Livraison = position dans `completed` ; état `done` supprimé | Accepté (D17) |
-| [ADR-018](ADR-018-graphe-des-transitions-autorisees.md) | Cycle de vie | Graphe des transitions autorisées entre les étapes (§3.6) ; six interdictions | Accepté (D18, amendé par ADR-021, complété par ADR-022) |
+| [ADR-018](ADR-018-graphe-des-transitions-autorisees.md) | Cycle de vie | Graphe des transitions autorisées entre les étapes (§3.6) | Accepté (D18, amendé par ADR-021, complété par ADR-022) |
 | [ADR-019](ADR-019-politique-reprise-par-position.md) | Cycle de vie | Politique de reprise par position (§8.4) ; échec fonctionnel hors `test` → `blocked` | Accepté (D19) |
 | [ADR-020](ADR-020-application-automatique-config-sans-revisions.md) | Configuration | Application automatique des configurations ; aucune gestion de révision pour le moment | Accepté (D20) |
 | [ADR-021](ADR-021-blocked-noeud-du-graphe-et-position.md) | Cycle de vie | `blocked` : nœud du graphe et position du workflow ; sortie par autorisation interface | Accepté (D21) |
@@ -41,6 +44,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-029](ADR-029-versionnement-recipes-reproductibilite.md) | Orchestration | Versionnement des Recipes : référence épinglée par lancement, immuabilité contractuelle, Subrecipes couvertes transitivement | Accepté (D29) |
 | [ADR-030](ADR-030-criteres-validation-par-type-de-tache.md) | Configuration | Critères de validation par type de tâche : squelette uniforme, matrice des modes par défaut, épinglage par lancement | Accepté (D30) |
 | [ADR-031](ADR-031-consignation-journaux-sans-repetition.md) | Fiabilité | Constats persistants consignés une fois, suivis jusqu'à résolution, sans répétition aux ticks | Accepté (D31) |
+| [ADR-032](ADR-032-corrections-cloture-cadrage-v2.md) | Gouvernance | Corrections de clôture : lexique graphe (§3.4/§3.5/§15), Git qualifié (§13), scanner aligné D12 (§10), statut du point 7 du §14 | Accepté (D32) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

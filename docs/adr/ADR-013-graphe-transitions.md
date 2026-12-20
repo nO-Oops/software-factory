@@ -2,6 +2,8 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D13, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Amendement** : ADR-021 (décision D21) — la conséquence « `blocked` n'est pas un nœud du graphe : c'est un signal posé sur la position courante (ADR-011) » est caduque : `blocked` est devenu nœud du graphe et position du workflow (répertoire `blocked/`, arc de sortie unique sous autorisation humaine explicite). La décision D13 reste entière pour le reste (graphe plutôt que liste ordonnée). Corps inchangé, conformément à la convention du dépôt.
+- **Note de lecture** (2026-12-20, décision D32) : la référence « décision D2 » du Contexte (machine à états V1, table `ALLOWED_TRANSITIONS`) se lit « décision D1 / cahier V1 §4 » ; D2 porte sur le stockage plat `projects/<project_id>/`.
 
 ## Contexte
 

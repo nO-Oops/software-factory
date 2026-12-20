@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-20
 - **Statut** : accepté (décision D30, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de rectification** (2026-12-20, décision D32) : la formule « §14 intégralement résolu — cadrage fonctionnel clos » des Conséquences est rectifiée — le point 7 du §14 (synchronisation scanner↔Temporal) laisse un solde diffré en conception technique ; voir ADR-032. Corps inchangé.
 
 ## Contexte
 

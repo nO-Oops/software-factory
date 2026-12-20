@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.16  
-**Date :** 19 décembre 2026  
+**Version :** 0.17  
+**Date :** 20 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.17** (2026-12-20) — Corrections de clôture (décision D32, ADR-032) : lexique graphe assumé au §3.4 — le paramètre « Ordre des étapes » (vestige de la liste ordonnée, en contradiction avec D13) cède la place aux « transitions autorisées entre les étapes activées (graphe : nœuds et arcs, §3.6) », avec paragraphe doctrinal ; §3.5 (« modification du graphe »), interdiction 2 et critère du §15 alignés ; verbe du scanner aligné sur D12 au §10 (« émet les intentions », sans déclencher lui-même les traitements) ; phrase Git du §13 qualifiée en conditionnel prospectif (aucune étape du cadrage courant n'assigne d'opérations Git ; la garde-fou « activités Temporal exclusivement, jamais Goose » est conservée) ; point 7 du §14 annoté partiellement spécifié (D12), solde diffré en conception technique — la formule « §14 intégralement résolu » de la révision 0.15 est rectifiée ; préambule du §14 et date de l'en-tête mis à jour. Aucune topologie, aucun arc, aucun contrat (§9.4), aucune catégorie de journaux (§12), aucune interdiction touchés.
 - **0.16** (2026-12-20) — §12 complété d'une règle d'écriture des journaux (décision D31) : un constat persistant est consigné une fois et suivi jusqu'à sa résolution, sans répétition aux ticks du scanner ; l'interface reflète l'état courant recalculé et non des événements répétés ; renvoi ajouté au §4.2 (dossier non admis) ; aucune catégorie ni criticité neuve (ADR-031).
 - **0.15** (2026-12-20) — §7 précisé : critères de validation par type de tâche (décision D30) — squelette uniforme des jeux de critères ; matrice des modes par défaut (humain pour `analysis`, `specifications`, `architecture` ; automatique pour `development` et `correction` ; mixte pour `test` ; humain pour `delivery`, ancré §7.4) ; échec de contrôle automatique traité comme échec fonctionnel (§8.1), absorbé par la reprise existante (§8.2), aucun chemin neuf ; contrôles exécutés par Software Factory via Temporal, jamais par la Recipe évaluée ; critères et modes épinglés à chaque lancement comme les références de Recipes (D29), surcharge projet sans atteinte à l'ancre §7.4 ; frontière explicite avec les critères d'acceptation gelés (§4.3) ; sortie de boucle test↔correction définie par les critères de `test`, sans compteur ni borne ajoutés (§8.2, défi C1 parké) ; coquille du catalogue réparée (`specifications`) ; point 11 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-030). §14 intégralement résolu.
 - **0.14** (2026-12-20) — §6.2 complété : versionnement des Recipes et reproductibilité des exécutions (décision D29) — référence explicite consignée telle quelle à chaque lancement au niveau de la tâche d'exécution ; immuabilité entendue contractuellement (un seul état de contenu, embarquements compris) ; horizon d'épinglage par lancement, règle uniforme pour les retries techniques et les rejeux après incident ; doctrine de couverture transitive des Subrecipes (graphe complet couvert par la référence, principe 10 intact, phrase ouverte du §6.2 fermée) ; reproductibilité entendue comme traçabilité et comparabilité (références épinglées, exigences gelées §4.3, journaux §12), régénération strictement identique exclue ; interactions D20, D19, D12/D25 câblées ; renvoi du §9.4 mis à jour ; point 10 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-029).
@@ -115,11 +116,13 @@ Aucune étape personnalisée ne peut être ajoutée par un projet.
 Les paramètres configurables sont :
 
 - Activation ou désactivation des étapes.
-- Ordre des étapes.
+- Transitions autorisées entre les étapes activées (graphe : nœuds et arcs, §3.6).
 - Recipe associée à chaque étape.
 - Critères de validation.
 - Mode de validation.
 - Règles de reprise.
+
+Conformément à la décision D13, la configuration porte un graphe de transitions et non une liste ordonnée : il n'existe pas de paramètre « ordre des étapes » indépendant — le parcours nominal (§3.2) résulte des arcs (§3.6), et une évolution de parcours se configure par les arcs, non par un rang.
 
 Une étape désactivée est automatiquement sautée.
 
@@ -137,7 +140,7 @@ Les règles sont les suivantes :
 - Les fonctionnalités déjà engagées sont concernées.
 - Une étape désactivée doit être abandonnée immédiatement.
 - Une étape réactivée doit être réintégrée dans les parcours concernés, y compris si elle avait déjà été dépassée.
-- Une modification d'ordre peut provoquer un retour vers une étape antérieure.
+- Une modification du graphe (ajout ou retrait d'arcs) peut provoquer un retour vers une étape antérieure.
 - Les livrables d'une nouvelle exécution remplacent les précédents.
 
 Une Recipe Goose déjà en cours termine néanmoins son exécution normalement avant l'application opérationnelle de la nouvelle configuration.
@@ -224,7 +227,7 @@ Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux
 **Interdictions.**
 
 1. `correction → delivery` : jamais (§3.3).
-2. Aucun retour arrière en cours de parcours : l'évolution d'un besoin passe par une nouvelle fonctionnalité dans `backlog` (§4.3, §3.5). Le « retour vers une étape antérieure » résultant d'une modification d'ordre de configuration (§3.5) est une mutation du graphe, pas une transition d'exécution.
+2. Aucun retour arrière en cours de parcours : l'évolution d'un besoin passe par une nouvelle fonctionnalité dans `backlog` (§4.3, §3.5). Le « retour vers une étape antérieure » résultant d'une modification de configuration (§3.5) est une mutation du graphe, pas une transition d'exécution.
 3. `completed` est terminal : aucun arc sortant, aucune réouverture (§4.4).
 4. Aucun contournement d'étape à l'exécution : le saut n'existe que par désactivation (§3.4).
 5. Les retries d'erreurs techniques se font dans l'étape, sans mouvement (§8.1) : ils ne sont pas des transitions.
@@ -665,7 +668,7 @@ Le scanner :
 - Détecte les changements de position.
 - Identifie les dossiers manquants ou incohérents.
 - Vérifie les conditions d'admission (§4.2).
-- Déclenche les traitements nécessaires.
+- Émet les intentions des traitements nécessaires (détecteur pur : il ne lance jamais un traitement lui-même, décision D12).
 
 Aucun filesystem watcher n'est prévu.
 
@@ -752,11 +755,11 @@ Un constat persistant — dossier non admis (§4.2), nom de dossier invalide (§
 | Filesystem | Source de vérité de la position et stockage des données métier |
 | Interface utilisateur | Gestion des fonctionnalités, approbations, autorisations de reprise, arrêts d'exécution et retours en `backlog` des dossiers non admis |
 
-Les opérations Git restent exclusivement réalisées par des activités Temporal prédéfinies. Goose ne reçoit pas la responsabilité de piloter directement les opérations Git.
+Aucune étape du cadrage courant n'assigne d'opérations Git à l'usine. Si de telles opérations étaient confiées ultérieurement, elles seraient exclusivement réalisées par des activités Temporal prédéfinies ; Goose ne recevrait pas la responsabilité de les piloter directement.
 
 # 14. Points restant à spécifier
 
-Les décisions fonctionnelles principales sont consolidées, mais les sujets suivants nécessitent encore une spécification détaillée avant le développement.
+Les décisions fonctionnelles principales sont consolidées. Les sujets suivants résument leur état de spécification : tous sont couverts, sauf un solde au point 7 (détails d'implémentation diffrés en conception technique).
 
 1. Définition précise des transitions autorisées entre les neuf étapes — *spécifié au §3.6 (décision D18)*.
 2. Représentation du cas où une étape est désactivée alors que le dossier se trouve déjà dans cette étape — *spécifié au §3.6 (décision D21)*.
@@ -764,7 +767,7 @@ Les décisions fonctionnelles principales sont consolidées, mais les sujets sui
 4. Gestion de l'annulation d'une fonctionnalité — *spécifié au §4.5 (décision D22)*.
 5. Structure complète de `feature.yaml` — *contrat minimal spécifié au §9.4 (décision D23) ; sérialisation différée à la conception technique*.
 6. Définition du mécanisme indépendant de reconstruction des dossiers supprimés — *spécifié au §11.2 (décision D24)*.
-7. Stratégie de synchronisation entre le scanner et Temporal.
+7. Stratégie de synchronisation entre le scanner et Temporal — *partiellement spécifié (décision D12 : scanner = détecteur pur émettant des intentions, Temporal = lanceur unique, sémantique exactement-fois par identifiant de workflow) ; le solde — sérialisation des ticks et validation de l'intention au lancement (§3.5) — relève de la conception technique.*
 8. Gestion des interruptions et de la terminaison des processus Goose — *spécifié au §8.5 (décision D25)*.
 9. Gestion des modifications de configuration pendant une exécution et prévention des courses concurrentes — *spécifié au §3.5 (décision D20)*.
 10. Versionnement des Subrecipes et reproductibilité des exécutions — *spécifié au §6.2 (décision D29)*.
@@ -782,7 +785,7 @@ La V2 devra notamment démontrer que :
 - Une fonctionnalité admise dans `ready` possède un `feature.yaml` conforme au contrat (§9.4).
 - Une seule fonctionnalité est exécutée simultanément par projet.
 - L'ordre de sélection est alphabétique.
-- Le workflow respecte les étapes activées et leur ordre configuré.
+- Le workflow respecte les étapes activées et les transitions autorisées (§3.6).
 - Une étape désactivée est sautée.
 - Un dossier se trouvant dans une étape désactivée est conduit en `blocked`.
 - Une modification de configuration est prise en compte après la fin de la Recipe en cours.
