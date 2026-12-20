@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D14, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de clôture** (2026-12-20) : le sort des dossiers partiellement déposés dans `ready` a été spécifié depuis au §4.2 (décision D27) ; corps inchangé, la spécification fait foi.
 
 ## Contexte
 

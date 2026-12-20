@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D19, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de clôture** (2026-12-20) : les frontières citées comme ouvertes ont été résolues depuis — §14.2 (D21), §14.4 (D22), §14.6 (D24), §14.9 (D20), §14.12 (D26, latence de reprise bornée par l'intervalle fixé au §10) ; la mention « (§14.12, ouvert) » du corps est caduque ; corps inchangé, la spécification fait foi.
 
 ## Contexte
 

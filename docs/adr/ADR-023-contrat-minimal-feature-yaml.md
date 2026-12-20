@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D23, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de clôture** (2026-12-20) : le versionnement des Subrecipes et la reproductibilité ont été spécifiés depuis au §6.2 (décision D29) ; corps inchangé, la spécification fait foi.
 
 ## Contexte
 

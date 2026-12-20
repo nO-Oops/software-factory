@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D21, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de clôture** (2026-12-20) : la latence d'intervention citée comme ouverte (§14.12) a été bornée depuis par l'intervalle fixé au §10 (décision D26) ; le sort du workflow Temporal actif dont l'arc disparaît du graphe effectif reste diffré en conception technique ; corps inchangé, la spécification fait foi.
 - **Remplace** : ADR-011 (doctrine du drapeau)
 - **Amende** : ADR-018 (paragraphe « Surcouches » et interdiction 6 du §3.6)
 

@@ -40,6 +40,7 @@ par un nouvel ADR qui supersède l'ancien (mention « Remplacé par ADR-XXX »).
 | [ADR-028](ADR-028-validite-et-collisions-des-noms-de-dossiers.md) | Données | Validité des noms de dossiers : liste blanche, forme canonique NFC, jumeaux et dispositions humaines | Accepté (D28) |
 | [ADR-029](ADR-029-versionnement-recipes-reproductibilite.md) | Orchestration | Versionnement des Recipes : référence épinglée par lancement, immuabilité contractuelle, Subrecipes couvertes transitivement | Accepté (D29) |
 | [ADR-030](ADR-030-criteres-validation-par-type-de-tache.md) | Configuration | Critères de validation par type de tâche : squelette uniforme, matrice des modes par défaut, épinglage par lancement | Accepté (D30) |
+| [ADR-031](ADR-031-consignation-journaux-sans-repetition.md) | Fiabilité | Constats persistants consignés une fois, suivis jusqu'à résolution, sans répétition aux ticks | Accepté (D31) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

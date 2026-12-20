@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D18, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de clôture** (2026-12-20) : les frontières citées comme ouvertes ont été résolues depuis — §14.2 (D21), §14.4 (D22), §14.9 (D20), §14.13 (D27), §14.14 (D28) ; le contrat `feature.yaml` est fixé au §9.4 (D23) ; le schéma de représentation du graphe dans la configuration reste diffré en conception technique ; corps inchangé, la spécification fait foi.
 - **Amendement** : ADR-021 (décision D21) — le paragraphe « Surcouches » et l'interdiction 6 du §3.6 sont modifiés : `blocked` est un nœud du graphe doté d'un arc de sortie unique sous autorisation humaine ; la décision D18 reste entière pour le reste.
 - **Complément** : ADR-022 (décision D22) — le graphe gagne le nœud terminal `cancelled` (arcs entrants sous décision humaine explicite depuis l'interface, aucun arc sortant) et une septième interdiction ; la décision D18 reste entière pour le reste.
 
