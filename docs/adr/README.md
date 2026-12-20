@@ -45,6 +45,7 @@ ligne de statut — le corps reste intact.
 | [ADR-030](ADR-030-criteres-validation-par-type-de-tache.md) | Configuration | Critères de validation par type de tâche : squelette uniforme, matrice des modes par défaut, épinglage par lancement | Accepté (D30) |
 | [ADR-031](ADR-031-consignation-journaux-sans-repetition.md) | Fiabilité | Constats persistants consignés une fois, suivis jusqu'à résolution, sans répétition aux ticks | Accepté (D31) |
 | [ADR-032](ADR-032-corrections-cloture-cadrage-v2.md) | Gouvernance | Corrections de clôture : lexique graphe (§3.4/§3.5/§15), Git qualifié (§13), scanner aligné D12 (§10), statut du point 7 du §14 | Accepté (D32) |
+| [ADR-033](ADR-033-perimetre-racine-projet-suppression-avant-gel.md) | Périmètre | Racine du projet = périmètre V2 exclusif (dossier parent jamais parcouru) ; suppression avant gel détaillée (§11.2) | Accepté (D33) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

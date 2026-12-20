@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.17  
+**Version :** 0.18  
 **Date :** 20 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.18** (2026-12-20) — Arbitrages de clôture, suite du lot D32 (décision D33, ADR-033) : périmètre opérationnel V2 fixé à la **racine du projet** — l'arbre du §9.1 est redessiné depuis cette racine, la mention du dossier parent `projects/` ôtée de l'exemple, et le dossier parent déclaré hors périmètre : jamais parcouru par le scanner, Temporal, l'interface ni aucun traitement (§9.1, §10) ; toute question de coexistence ou de migration avec des arborescences parentes est dissoute par cette règle ; §11.2 détaillé pour la **suppression avant gel** — identité et position rétablies depuis le journal des déplacements, `feature.yaml` vide conforme au contrat (§9.4), régime des dossiers non admis (§4.2), compléments par disposition humaine explicite, aucune invention de contenu ; deux critères compagnons ajoutés au §15. Aucune topologie, aucun arc, aucun contrat (§9.4), aucune catégorie de journaux (§12) touchés.
 - **0.17** (2026-12-20) — Corrections de clôture (décision D32, ADR-032) : lexique graphe assumé au §3.4 — le paramètre « Ordre des étapes » (vestige de la liste ordonnée, en contradiction avec D13) cède la place aux « transitions autorisées entre les étapes activées (graphe : nœuds et arcs, §3.6) », avec paragraphe doctrinal ; §3.5 (« modification du graphe »), interdiction 2 et critère du §15 alignés ; verbe du scanner aligné sur D12 au §10 (« émet les intentions », sans déclencher lui-même les traitements) ; phrase Git du §13 qualifiée en conditionnel prospectif (aucune étape du cadrage courant n'assigne d'opérations Git ; la garde-fou « activités Temporal exclusivement, jamais Goose » est conservée) ; point 7 du §14 annoté partiellement spécifié (D12), solde diffré en conception technique — la formule « §14 intégralement résolu » de la révision 0.15 est rectifiée ; préambule du §14 et date de l'en-tête mis à jour. Aucune topologie, aucun arc, aucun contrat (§9.4), aucune catégorie de journaux (§12), aucune interdiction touchés.
 - **0.16** (2026-12-20) — §12 complété d'une règle d'écriture des journaux (décision D31) : un constat persistant est consigné une fois et suivi jusqu'à sa résolution, sans répétition aux ticks du scanner ; l'interface reflète l'état courant recalculé et non des événements répétés ; renvoi ajouté au §4.2 (dossier non admis) ; aucune catégorie ni criticité neuve (ADR-031).
 - **0.15** (2026-12-20) — §7 précisé : critères de validation par type de tâche (décision D30) — squelette uniforme des jeux de critères ; matrice des modes par défaut (humain pour `analysis`, `specifications`, `architecture` ; automatique pour `development` et `correction` ; mixte pour `test` ; humain pour `delivery`, ancré §7.4) ; échec de contrôle automatique traité comme échec fonctionnel (§8.1), absorbé par la reprise existante (§8.2), aucun chemin neuf ; contrôles exécutés par Software Factory via Temporal, jamais par la Recipe évaluée ; critères et modes épinglés à chaque lancement comme les références de Recipes (D29), surcharge projet sans atteinte à l'ancre §7.4 ; frontière explicite avec les critères d'acceptation gelés (§4.3) ; sortie de boucle test↔correction définie par les critères de `test`, sans compteur ni borne ajoutés (§8.2, défi C1 parké) ; coquille du catalogue réparée (`specifications`) ; point 11 du §14 annoté comme spécifié ; critère compagnon ajouté au §15 (ADR-030). §14 intégralement résolu.
@@ -571,23 +572,24 @@ Un échec fonctionnel survenant hors de `test` conduit donc toujours à `blocked
 ## 9.1. Structure proposée
 
 ```text
-projects/
-└── mon-projet/
-    ├── backlog/
-    ├── ready/
-    ├── analysis/
-    ├── specifications/
-    ├── architecture/
-    ├── development/
-    ├── test/
-    ├── correction/
-    ├── delivery/
-    ├── completed/
-    ├── blocked/
-    ├── cancelled/
-    ├── project.yaml
-    └── .orchestrator/
+mon-projet/                     ← racine du projet (périmètre opérationnel exclusif)
+├── backlog/
+├── ready/
+├── analysis/
+├── specifications/
+├── architecture/
+├── development/
+├── test/
+├── correction/
+├── delivery/
+├── completed/
+├── blocked/
+├── cancelled/
+├── project.yaml
+└── .orchestrator/
 ```
+
+**Racine du projet.** L'arborescence ci-dessus se lit depuis la **racine du projet** : ce répertoire constitue le périmètre opérationnel exclusif de la Software Factory V2. Le dossier parent qui héberge les racines de projets — par exemple `projects/` à la racine d'un dépôt — est **hors périmètre** : il n'est jamais parcouru par le scanner, Temporal, l'interface ni aucun traitement de l'usine (§10) ; chaque projet est présenté à l'usine directement, en tant que racine. La fabrique ne remonte jamais au-delà de sa racine et n'inspecte aucune arborescence voisine. Cette règle dissout toute question de coexistence ou de migration avec des arborescences préexistantes : l'usine n'a pas à connaître le dossier parent.
 
 Chaque fonctionnalité est représentée par un dossier unique.
 
@@ -663,7 +665,7 @@ Software Factory dispose d'un scanner périodique.
 
 Le scanner :
 
-- Parcourt les répertoires du workflow.
+- Parcourt les répertoires du workflow, strictement confinés à la racine du projet — le dossier parent n'est jamais parcouru (§9.1).
 - Détecte les nouveaux dossiers.
 - Détecte les changements de position.
 - Identifie les dossiers manquants ou incohérents.
@@ -700,7 +702,9 @@ Lorsqu'un dossier est supprimé accidentellement, Software Factory doit tenter d
 
 **Investigation préalable.** Un dossier porté manquant est d'abord recherché : un déplacement manuel hors des arcs définis est traité selon §11.1 (identification de l'emplacement attendu, remise en place tracée). Ce n'est une suppression présumée qu'à l'échec de cette recherche. Aucune identité n'est fabriquée : un dossier dont l'identité ne peut pas être établie n'est pas reconstitué arbitrairement (principe du §11.1).
 
-**Reconstruction.** La reconstruction rétablit le dossier avec son nom d'origine — son identifiant (§4.1) —, sa position d'avant suppression et son `feature.yaml` conforme au contrat (§9.4) : la description et les critères d'acceptation sont restaurés tels qu'au gel de l'analyse (§4.3), jamais réécrits. Elle restaure les informations restaurables depuis le journal ainsi que les copies fortuitement disponibles ailleurs ; elle ne garantit pas la récupération des fichiers qui ne disposent d'aucune autre copie.
+**Reconstruction.** La reconstruction rétablit le dossier avec son nom d'origine — son identifiant (§4.1) —, sa position d'avant suppression et son `feature.yaml` conforme au contrat (§9.4) : pour un dossier ayant atteint `analysis`, la description et les critères d'acceptation sont restaurés tels qu'au gel (§4.3), jamais réécrits ; le cas de la suppression avant gel est traité au paragraphe suivant. Elle restaure les informations restaurables depuis le journal ainsi que les copies fortuitement disponibles ailleurs ; elle ne garantit pas la récupération des fichiers qui ne disposent d'aucune autre copie.
+
+**Suppression avant gel.** Si le dossier supprimé n'avait jamais atteint `analysis` — positions `backlog` ou `ready` —, sa description et ses critères d'acceptation n'ont jamais été gelés (§4.3) et ne figurent dans aucune catégorie de journal (§12). La reconstruction rétablit alors l'identité et la position depuis le journal des déplacements, recrée un `feature.yaml` vide conforme au contrat minimal (§9.4), et le dossier rejoint le régime des dossiers non admis (§4.2) : visible dans l'interface, non électible tant que ses informations ne sont pas complètes. Le complément suit la voie déjà établie du §4.2 — édition autorisée hors `analysis`, admission recalculée au tick suivant — et relève d'une disposition humaine explicite ; aucune réécriture automatique, aucune invention de contenu. Les copies fortuitement disponibles ailleurs restent mobilisables comme au cas précédent.
 
 **Régénération des livrables.** Les livrables ne sont pas recopiés : ils sont régénérés par le jeu normal des Recipes, conformément à leur caractère remplaçable (§8.3). La reconstruction rétablit un état antérieur : elle n'emprunte aucun arc du graphe des transitions (§3.6) et n'appelle aucune autorisation exceptionnelle — l'automaticité est celle déjà énoncée en tête de cette section.
 
@@ -808,6 +812,8 @@ La V2 devra notamment démontrer que :
 - Les journaux sont conservés sans suppression automatique.
 - Un dossier supprimé accidentellement est détecté au tick de scan suivant puis reconstruit automatiquement, avec traçabilité complète (§11.2).
 - Les versions exactes des Recipes sont respectées.
+- Le parcours du scanner se limite à la racine du projet ; le dossier parent n'est jamais parcouru (§9.1, §10).
+- Un dossier reconstruit après une suppression survenue avant le gel de l'analyse reste non électible jusqu'à complétion humaine de ses informations (§11.2, §4.2).
 
 # 16. Conclusion
 
