@@ -10,3 +10,26 @@ server:
 
 logging:
   level: INFO
+
+# --- Software Factory V2 (E10) — défauts conformes aux ADR-039 → ADR-044 ---
+# Section optionnelle : son absence vaut défauts complets (la V1 tourne sans).
+# Clés inconnues refusées à tous les étages (décision D7) — une frappe bloque
+# le démarrage, jamais un repli silencieux.
+factory:
+  scan_interval_s: 60             # D26 — plancher 5 s, globale, statique
+  temporal:                       # C1/D39 — serveur de dev local pour la recette
+    address: "localhost:7233"
+    namespace: default
+    task_queue: software-factory
+  execution:                      # C5/D43 — bornes provisoires, calées sur G2 (O4)
+    max_duration_s: 7200          # borne de durée par lancement (erreur technique au-delà)
+    grace_period_s: 60            # délai SIGTERM → SIGKILL (escalade §8.5)
+    max_concurrent_workflows: 4   # D44 — provisoire, avis G6 en attente
+  workflow:                       # §3.4 défauts globaux — surchargeables par projet (D44)
+    enabled_steps: [analysis, specifications, architecture, development, test, correction, delivery]
+    # transitions omises → arcs par défaut §3.2/§3.3 + décision backlog→ready (D14) ;
+    # les arcs interdits (§3.6, sept interdictions) bloquent le démarrage (D44).
+    # recipes: {analysis: "bundle@v1", ...} — sélection §6.1, agencement D42.
+    # validation: {test: {mode: mixte, criteres: [...]}} — §7.2/D30 ; l'ancre
+    #   humaine de delivery (§7.4) n'est jamais supprimable par surcharge métier.
+  projets: {}                     # registre D44 — alimenté via l'interface (E10.10)

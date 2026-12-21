@@ -8,10 +8,23 @@ répertoire courant de lancement.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
+from dataclasses import field as _dataclass_field
+from enum import StrEnum
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from orchestrator.features.graph import (
+    ARCS_PAR_DEFAUT,
+    Arc,
+    depuis_paires,
+    motifs_validation_arcs,
+)
+from orchestrator.features.positions import ETAPES_EXECUTION, Position
+from orchestrator.features.recipes import motif_libelle, motif_nom_bundle
+from orchestrator.models.project import ProjectId
 
 #: Racine du dépôt (…/software-factory), déduite de l'emplacement de ce fichier.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,6 +73,315 @@ class LoggingSettings(BaseModel):
     level: str = "INFO"
 
 
+# ---------------------------------------------------------------------------
+# Software Factory V2 (E10) — section `factory:` (décisions D39 → D44,
+# conception technique validée le 2026-12-21). Extension additive : la V1
+# continue de tourner sans cette section (valeurs par défaut complètes).
+# ---------------------------------------------------------------------------
+
+
+class ModeValidation(StrEnum):
+    """Modes de validation par type de tâche (§7.2, décision D30)."""
+
+    HUMAIN = "humain"
+    AUTOMATIQUE = "automatique"
+    MIXTE = "mixte"
+
+
+#: Matrice des modes par défaut (§7.2, ancrée par le §7.4 pour ``delivery``) :
+#: les pauses humaines se concentrent là où siège le jugement ; l'automatisme
+#: prévaut là où des contrôles mécaniques suffisent.
+MODES_PAR_DEFAUT: dict[Position, ModeValidation] = {
+    Position.ANALYSIS: ModeValidation.HUMAIN,
+    Position.SPECIFICATIONS: ModeValidation.HUMAIN,
+    Position.ARCHITECTURE: ModeValidation.HUMAIN,
+    Position.DEVELOPMENT: ModeValidation.AUTOMATIQUE,
+    Position.TEST: ModeValidation.MIXTE,
+    Position.CORRECTION: ModeValidation.AUTOMATIQUE,
+    Position.DELIVERY: ModeValidation.HUMAIN,  # ancre §7.4 — jamais supprimée (§7.1)
+}
+
+
+def _motifs_transitions(pairs: list[tuple[Position, Position]]) -> list[str]:
+    """Valide des paires d'arcs contre les interdictions du §3.6 (D44)."""
+    return motifs_validation_arcs(depuis_paires(pairs))
+
+
+class ReglesValidation(BaseModel):
+    """Règles de validation d'une étape (§7.1 squelette, D30).
+
+    ``mode`` : absent → matrice par défaut du §7.2 ; ``criteres`` : contenu
+    exhaustif = travail de configuration du propriétaire (D44 point 9), la Software
+    Factory ne le complète jamais silencieusement. Critères et modes sont épinglés
+    à chaque lancement (D30) — la configuration courante n'est qu'une source.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: ModeValidation | None = Field(default=None)
+    criteres: list[str] | None = Field(default=None, max_length=200)
+
+
+def _motif_ancre_delivery(validation: dict[Position, ReglesValidation]) -> str | None:
+    """Ancre §7.4 (D30) — la validation humaine obligatoire de ``delivery`` n'est
+    jamais supprimée par surcharge : le mode « automatique » ne peut s'y substituer.
+    Le mode mixte reste admis (contrôles automatiques puis approbation humaine —
+    la validation finale demeure humaine, §7.4)."""
+    regles = validation.get(Position.DELIVERY)
+    if (
+        regles is not None
+        and regles.mode is not None
+        and regles.mode is ModeValidation.AUTOMATIQUE
+    ):
+        return (
+            "Ancre §7.4 (D30) : la validation de delivery reste obligatoirement "
+            "humaine — mode « automatique » interdit (mixte admis : contrôles "
+            "automatiques puis approbation humaine)."
+        )
+    return None
+
+
+class WorkflowGlobal(BaseModel):
+    """Défauts globaux du workflow (§3.4) — surchargeables par projet (D44).
+
+    L'activation porte sur les sept étapes d'exécution ; ``backlog`` et ``ready``
+    sont des positions d'entrée structurelles, hors activation (D44). Les arcs
+    interdits (§3.6) bloquent le démarrage — défense en profondeur, doctrine D7.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled_steps: list[Position] = Field(default_factory=lambda: list(ETAPES_EXECUTION))
+    transitions: list[tuple[Position, Position]] | None = Field(default=None)
+    recipes: dict[Position, str] = Field(default_factory=dict)
+    validation: dict[Position, ReglesValidation] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _valider_etapes_et_arcs(self) -> WorkflowGlobal:
+        actives = set(self.enabled_steps)
+        if len(actives) != len(self.enabled_steps):
+            raise ValueError("Étapes activées en double dans la configuration.")
+        hors_execution = sorted(actives.difference(ETAPES_EXECUTION))
+        if hors_execution:
+            noms = ", ".join(str(p) for p in hors_execution)
+            raise ValueError(
+                "Étapes activées hors du périmètre d'activation (sept étapes "
+                f"d'exécution uniquement, D44) : {noms}."
+            )
+        if self.transitions is not None:
+            motifs = _motifs_transitions(self.transitions)
+            if motifs:
+                raise ValueError("Transitions interdites (§3.6) : " + " ; ".join(motifs))
+        motif = _motif_ancre_delivery(self.validation)
+        if motif is not None:
+            raise ValueError(motif)
+        return self
+
+
+class ExecutionReglages(BaseModel):
+    """Bornes d'exécution (C5, décisions D43/D44) — valeurs provisoires.
+
+    Calées sur les observations du spike G2 (règle D36 point 7) ; toute révision
+    passera par un ADR technique — jamais par une modification silencieuse ici.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Borne de durée par lancement (§8.5) — au-delà : erreur technique (D25).
+    max_duration_s: int = Field(default=7_200, ge=1)
+    #: Délai entre signal gracieux et terminaison forcée (escalade §8.5).
+    grace_period_s: int = Field(default=60, ge=0)
+    #: Parallélisme worker entre projets (D44 provisoire — avis G6 en attente).
+    max_concurrent_workflows: int = Field(default=4, ge=1)
+
+
+class TemporalReglages(BaseModel):
+    """Connexion au serveur Temporal (C1/D39) — serveur de dev local en recette."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: str = "localhost:7233"
+    namespace: str = "default"
+    task_queue: str = "software-factory"
+
+
+class SurchargesProjet(BaseModel):
+    """Surcharges par projet (§3.4, D44) — héritage dynamique du global.
+
+    ``enabled_steps`` et ``transitions`` se remplacent entièrement quand elles sont
+    surchargées ; ``recipes`` et ``validation`` fusionnent clé par clé (la propriété
+    non surchargée hérite — §3.4). Les bornes d'exécution C5 sont surchargeables
+    par projet (ADR-043). Les « règles de reprise » ne sont PAS surchargeables :
+    la table du §8.4 (D19) est un invariant code — arbitrage O2, D44 point 3.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled_steps: list[Position] | None = Field(default=None)
+    transitions: list[tuple[Position, Position]] | None = Field(default=None)
+    recipes: dict[Position, str] | None = Field(default=None)
+    validation: dict[Position, ReglesValidation] | None = Field(default=None)
+    max_duration_s: int | None = Field(default=None, ge=1)
+    grace_period_s: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _valider(self) -> SurchargesProjet:
+        if self.enabled_steps is not None:
+            actives = set(self.enabled_steps)
+            if len(actives) != len(self.enabled_steps):
+                raise ValueError("Étapes activées en double dans les surcharges projet.")
+            hors_execution = sorted(actives.difference(ETAPES_EXECUTION))
+            if hors_execution:
+                noms = ", ".join(str(p) for p in hors_execution)
+                raise ValueError(
+                    "Étapes activées hors du périmètre d'activation (D44) : " + noms
+                )
+        if self.transitions is not None:
+            motifs = _motifs_transitions(self.transitions)
+            if motifs:
+                raise ValueError("Transitions interdites (§3.6) : " + " ; ".join(motifs))
+        if self.validation is not None:
+            hors = sorted(set(self.validation).difference(ETAPES_EXECUTION))
+            if hors:
+                raise ValueError(
+                    "Validation configurée pour des positions hors étapes d'exécution : "
+                    + ", ".join(str(p) for p in hors)
+                )
+            motif = _motif_ancre_delivery(self.validation)
+            if motif is not None:
+                raise ValueError(motif)  # ancre §7.4 (D30) — jamais supprimée par surcharge
+        return self
+
+
+class ProjetInscrit(BaseModel):
+    """Entrée du registre de projets (D44) — racine + surcharges optionnelles.
+
+    L'usine connaît ses projets par registre, jamais par parcours du dossier parent
+    (D33). Aucun fichier n'est créé à la racine d'un projet géré : le registre vit
+    dans la configuration applicative.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    root: Path
+    surcharges: SurchargesProjet | None = Field(default=None)
+
+
+class FactorySettings(BaseModel):
+    """Section V2 ``factory:`` de la configuration applicative (D39 → D44).
+
+    Clés inconnues refusées à tous les étages (doctrine D7) : une frappe comme
+    ``factory:scan_intervall_s`` doit bloquer le démarrage, jamais être ignorée.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Intervalle de scan (§10, D26) : plancher 5 s, aucune borne haute imposée.
+    scan_interval_s: int = Field(default=60, ge=5)
+    temporal: TemporalReglages = Field(default_factory=TemporalReglages)
+    execution: ExecutionReglages = Field(default_factory=ExecutionReglages)
+    workflow: WorkflowGlobal = Field(default_factory=WorkflowGlobal)
+    #: Registre de projets (D44) — clés = identifiants slug du projet.
+    projets: dict[ProjectId, ProjetInscrit] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _valider_recettes_et_ancrer_racines(self) -> FactorySettings:
+        for position, reference in self.workflow.recipes.items():
+            motifs = _motifs_reference_recipe(position, reference)
+            if motifs:
+                raise ValueError(" ; ".join(motifs))
+        for slug, projet in self.projets.items():
+            if projet.surcharges is not None:
+                for position, reference in (projet.surcharges.recipes or {}).items():
+                    motifs = _motifs_reference_recipe(position, reference)
+                    if motifs:
+                        raise ValueError(f"Projet {slug!r} : " + " ; ".join(motifs))
+            if not projet.root.is_absolute():
+                # Ancrage sur la racine du dépôt — même doctrine que `storage:` en V1.
+                projet.root = (REPO_ROOT / projet.root).resolve()
+        return self
+
+
+def _motifs_reference_recipe(position: Position, reference: str) -> list[str]:
+    """Valide une référence ``bundle@libellé`` (sélection §6.1, agencement D42)."""
+    motifs: list[str] = []
+    if position not in ETAPES_EXECUTION:
+        motifs.append(
+            f"Recipe configurée pour « {position} » hors étapes d'exécution (D42)."
+        )
+    bundle, separateur, libelle = reference.partition("@")
+    if not separateur:
+        motifs.append(
+            f"Recipe « {reference} » : format attendu <bundle>@<libellé> (D42)."
+        )
+    else:
+        motif_bundle = motif_nom_bundle(bundle)
+        if motif_bundle is not None:
+            motifs.append(f"Recipe « {reference} » : bundle — {motif_bundle}.")
+        motif_version = motif_libelle(libelle)
+        if motif_version is not None:
+            motifs.append(f"Recipe « {reference} » : libellé — {motif_version}.")
+    return motifs
+
+
+@dataclass(frozen=True)
+class WorkflowResolu:
+    """Workflow effectif d'un projet — fusion globale + surcharges (§3.4, D44).
+
+    Sémantique d'héritage dynamique : ``enabled_steps`` et ``transitions`` se
+    remplacent entièrement quand la surcharge les porte ; ``recipes`` et modes de
+    validation fusionnent clé par clé (projet > global > matrice par défaut §7.2).
+    """
+
+    etapes_activees: frozenset[Position]
+    arcs: tuple[Arc, ...] = _dataclass_field(default=ARCS_PAR_DEFAUT)
+    recipes: dict[Position, str] = _dataclass_field(default_factory=dict)
+    modes: dict[Position, ModeValidation] = _dataclass_field(default_factory=dict)
+
+
+def resoudre_workflow(reglages: FactorySettings, slug_projet: str) -> WorkflowResolu:
+    """Résout le workflow effectif d'un projet inscrit au registre (D44).
+
+    Un projet absent du registre reçoit les défauts globaux sans surcharge. La
+    résolution est pure : elle ne touche ni le filesystem ni Temporal ; les jalons
+    E10.4/E10.5 la consomment à chaque tick et à chaque borne d'étape (§3.5/D20 —
+    seule la dernière configuration effective s'applique).
+    """
+    projet = reglages.projets.get(slug_projet)  # type: ignore[arg-type]
+    surcharges = projet.surcharges if projet is not None else None
+
+    etapes = (
+        frozenset(surcharges.enabled_steps)
+        if surcharges is not None and surcharges.enabled_steps is not None
+        else frozenset(reglages.workflow.enabled_steps)
+    )
+
+    pairs: list[tuple[Position, Position]] | None = None
+    if surcharges is not None and surcharges.transitions is not None:
+        pairs = surcharges.transitions  # remplacement intégral (§3.4)
+    elif reglages.workflow.transitions is not None:
+        pairs = reglages.workflow.transitions
+    arcs = depuis_paires(pairs) if pairs is not None else ARCS_PAR_DEFAUT
+
+    recipes = dict(reglages.workflow.recipes)
+    validation_globale = reglages.workflow.validation
+    if surcharges is not None:
+        recipes.update(surcharges.recipes or {})  # fusion clé par clé (§3.4)
+        validation_globale = {**validation_globale, **(surcharges.validation or {})}
+
+    modes: dict[Position, ModeValidation] = {}
+    for etape in ETAPES_EXECUTION:
+        regles = validation_globale.get(etape)
+        if regles is not None and regles.mode is not None:
+            modes[etape] = regles.mode  # surcharge projet > global (§3.4)
+        else:
+            modes[etape] = MODES_PAR_DEFAUT[etape]  # matrice §7.2 (D30)
+
+    return WorkflowResolu(
+        etapes_activees=etapes, arcs=tuple(arcs), recipes=recipes, modes=modes
+    )
+
+
 class Settings(BaseModel):
     """Configuration complète de l'application (clés inconnues refusées,
     décision D7 — rigueur maximale, ala charte des entrées strictes V1).
@@ -70,6 +392,9 @@ class Settings(BaseModel):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     server: ServerSettings = Field(default_factory=ServerSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
+    #: Section Software Factory V2 (E10, décisions D39 → D44) — optionnelle :
+    #: son absence vaut défauts complets, la V1 continue de tourner sans elle.
+    factory: FactorySettings = Field(default_factory=FactorySettings)
     #: Chemin du fichier YAML d'où provient cette configuration (traçabilité).
     config_path: Path | None = Field(default=None, exclude=True)
 
