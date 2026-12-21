@@ -47,7 +47,7 @@ Les poids sont indicatifs (S ≤ jalon court ; M = sprint-intermédiaire ; L = p
 | **P0.b Spike G2** | Contrat d'invocation Goose : lancement par référence épinglée, capture des événements début/fin, terminaison de l'arbre de processus complet avec escalade gracieuse → forcée (§8.5), visibilité des Subrecipes ; tranche aussi **C2/C3** | PoC exécutable + contrat écrit. Porte de sortie D1 |
 | **P0.c Spike G6** (parallélisable) | Faisabilité des limites de ressources entre projets | Avis écrit |
 
-> **Avancement** — P0.a livré le 21 décembre 2026 : document de conception [`docs/conception-technique-e10.md`](conception-technique-e10.md) (traçabilité de tous les soldes diffrés par la spécification 03, §14 du document) + ADR techniques **D39 → D44** (`docs/adr/ADR-039-*.md` … `ADR-044-*.md`), au statut « proposé » — **en attente de validation du propriétaire**. Les spikes P0.b (G2) et P0.c (G6) restent à ouvrir ; E10.1 pourra démarrer dès validation des ADR (Phase 1 non gatée). Points ouverts posés pour arbitrage : O2 (« règles de reprise » configurables vs table §8.4) — voir §15 du document de conception.
+> **Avancement** — P0.a livré le 21 décembre 2026 : document de conception [`docs/conception-technique-e10.md`](conception-technique-e10.md) (traçabilité de tous les soldes diffrés par la spécification 03, §14 du document) + ADR techniques **D39 → D44** (`docs/adr/ADR-039-*.md` … `ADR-044-*.md`) — **validés par le propriétaire le 21 décembre 2026** (statut « accepté » ; l'arbitrage O2 suit la lecture retenue : règles de reprise = invariant code, pas de surcharge projet). Les spikes P0.b (G2) et P0.c (G6) restent à ouvrir ; **E10.1 est ouvert** (Phase 1 non gatée).
 
 ### Phase 1 — Fondations filesystem (ni Temporal ni Goose)
 

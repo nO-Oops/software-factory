@@ -1,7 +1,7 @@
 # ADR-042 — Recipes : agencement interne du dossier `recipes/` et empreintes SHA-256
 
 - **Date** : 2026-12-21
-- **Statut** : proposé (décision D42, conception technique E10 — P0.a ; en attente de validation du propriétaire)
+- **Statut** : accepté (décision D42, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
 
 ## Contexte
 

@@ -1,7 +1,7 @@
 # ADR-043 — Cycle de vie des processus Goose : suivi, escalade et bornes chiffrées (C5 provisoires)
 
 - **Date** : 2026-12-21
-- **Statut** : proposé (décision D43, conception technique E10 — P0.a ; en attente de validation du propriétaire)
+- **Statut** : accepté (décision D43, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
 
 ## Contexte
 

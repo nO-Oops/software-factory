@@ -1,7 +1,7 @@
 # ADR-040 — Scanner : sérialisation des ticks, contrat d'intentions et validation au lancement
 
 - **Date** : 2026-12-21
-- **Statut** : proposé (décision D40, conception technique E10 — P0.a ; en attente de validation du propriétaire)
+- **Statut** : accepté (décision D40, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
 
 ## Contexte
 

@@ -1,7 +1,7 @@
 # ADR-039 — Topologie Temporal : un workflow par fonctionnalité et structure de la tâche d'exécution
 
 - **Date** : 2026-12-21
-- **Statut** : proposé (décision D39, conception technique E10 — P0.a ; en attente de validation du propriétaire)
+- **Statut** : accepté (décision D39, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
 
 ## Contexte
 

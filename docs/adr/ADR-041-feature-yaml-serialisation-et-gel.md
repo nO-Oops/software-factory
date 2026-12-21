@@ -1,7 +1,7 @@
 # ADR-041 — `feature.yaml` : sérialisation exacte, contrôle du gel et bornes des noms
 
 - **Date** : 2026-12-21
-- **Statut** : proposé (décision D41, conception technique E10 — P0.a ; en attente de validation du propriétaire)
+- **Statut** : accepté (décision D41, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
 
 ## Contexte
 
