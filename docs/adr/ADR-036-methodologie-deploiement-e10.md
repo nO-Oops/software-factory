@@ -3,6 +3,7 @@
 - **Date** : 2026-12-21
 - **Statut** : accepté (décision D36, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
 - **Note de clarification** (2026-12-21) : le point 10 est complété — les questions C2 et C3 ont été arbitrées par le propriétaire (décisions D37 et D38, ADR-037 et ADR-038) ; corps inchangé, la spécification fait foi.
+- **Note de numérotation** (2026-12-21) : la prévision « D37+ » des Conséquences est caduque — D37 et D38 ont été consommés par les arbitrages C2/C3 ; les ADR techniques issus de P0.a démarrent à **D39** (voir `docs/conception-technique-e10.md`). Corps inchangé, la spécification fait foi.
 
 ## Contexte
 

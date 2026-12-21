@@ -98,4 +98,4 @@ Première valeur démontrable dès la fin d'E10.4 : le scanner voit, diagnostiqu
 - Spécification 03 (référence fonctionnelle) — révisions et historique inchangés par ce plan ;
 - D36 / ADR-036 (méthodologie), D37 / ADR-037 (Recipes par projet), D38 / ADR-038 (Goose et CI) au registre et à l'index ;
 - ce document, mis à jour au fil des jalons (case cochée, date, commit) ;
-- ADR techniques issus de P0.a (numérotation D37+ au moment voulu).
+- ADR techniques issus de P0.a (numérotation **D39+** — D37 et D38 ayant été consommés par les arbitrages C2/C3 du 2026-12-21).
