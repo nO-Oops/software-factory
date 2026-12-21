@@ -47,6 +47,7 @@ ligne de statut — le corps reste intact.
 | [ADR-032](ADR-032-corrections-cloture-cadrage-v2.md) | Gouvernance | Corrections de clôture : lexique graphe (§3.4/§3.5/§15), Git qualifié (§13), scanner aligné D12 (§10), statut du point 7 du §14 | Accepté (D32) |
 | [ADR-033](ADR-033-perimetre-racine-projet-suppression-avant-gel.md) | Périmètre | Racine du projet = périmètre V2 exclusif (dossier parent jamais parcouru) ; suppression avant gel détaillée (§11.2) | Accepté (D33) |
 | [ADR-034](ADR-034-project-yaml-racine-du-projet.md) | Données | `project.yaml` racine : descripteur du projet à la racine (contrat manifeste V1), distinct du `feature.yaml` | Accepté (D34) |
+| [ADR-035](ADR-035-clarifications-editoriales-cadrage-v2.md) | Gouvernance | Clarifications éditoriales du cadrage V2 : légende §3.1, consignation §6.2/§12, colonne et cellule §8.4, nullités §9.4 | Accepté (D35) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.19  
-**Date :** 20 décembre 2026  
+**Version :** 0.20  
+**Date :** 21 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.20** (2026-12-21) — Clarifications éditoriales post-relecture croisée (décision D35, ADR-035) : légende du §3.1 précisant que la numérotation décrit le parcours nominal (§3.2) et non un paramètre configurable (graphe de transitions autorisées, D13) ; §6.2 recentré — la référence de Recipe est consignée telle quelle, pour chaque lancement, aux journaux d'exécution (§12, catégories existantes, sans catégorie neuve, D29), la structure propre de la tâche d'exécution côté orchestrateur relevant de la conception technique (§16), ce qui casse la boucle de renvois §6.2 ↔ §9.4 ; exclusion du §9.4 alignée (renvois §12 et §6.2) ; colonne « Échec fonctionnel » du §8.4 renommée « Échec fonctionnel ou refus humain » et cellule `delivery` complétée (échec de contrôle déterministe en `delivery`, possible par surcharge projet §7.1 : règle générale `blocked`) ; nullités de `description` et `criteres_acceptation` au §9.4 reformulées « dès l'admission dans `ready` (§4.2) », alignées sur la phrase d'ouverture du contrat et le régime des dossiers non admis (§4.2, §11.2). Aucune topologie, aucun arc, aucune interdiction, aucune catégorie de journaux neuve, aucune valeur chiffrée, aucun contrat §9.4 élargi.
 - **0.19** (2026-12-20) — Arbitrage post-E8 sur le `project.yaml` racine (décision D34, ADR-034) : le §9.1 définit le fichier siégeant à la racine du projet — descripteur du projet lui-même, reprenant le contrat du manifeste V1 (D2, D6 à D9), distinct du `feature.yaml` par fonctionnalité (§9.4) ; exemple fourni par le propriétaire (`projects/portail-co/`) ; le dossier conteneur hébergeant les racines reste hors périmètre de parcours (D33 inchangé) ; évolution éventuelle du schéma diffrée à la conception technique. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touchés.
 - **0.18** (2026-12-20) — Arbitrages de clôture, suite du lot D32 (décision D33, ADR-033) : périmètre opérationnel V2 fixé à la **racine du projet** — l'arbre du §9.1 est redessiné depuis cette racine, la mention du dossier parent `projects/` ôtée de l'exemple, et le dossier parent déclaré hors périmètre : jamais parcouru par le scanner, Temporal, l'interface ni aucun traitement (§9.1, §10) ; toute question de coexistence ou de migration avec des arborescences parentes est dissoute par cette règle ; §11.2 détaillé pour la **suppression avant gel** — identité et position rétablies depuis le journal des déplacements, `feature.yaml` vide conforme au contrat (§9.4), régime des dossiers non admis (§4.2), compléments par disposition humaine explicite, aucune invention de contenu ; deux critères compagnons ajoutés au §15. Aucune topologie, aucun arc, aucun contrat (§9.4), aucune catégorie de journaux (§12) touchés.
 - **0.17** (2026-12-20) — Corrections de clôture (décision D32, ADR-032) : lexique graphe assumé au §3.4 — le paramètre « Ordre des étapes » (vestige de la liste ordonnée, en contradiction avec D13) cède la place aux « transitions autorisées entre les étapes activées (graphe : nœuds et arcs, §3.6) », avec paragraphe doctrinal ; §3.5 (« modification du graphe »), interdiction 2 et critère du §15 alignés ; verbe du scanner aligné sur D12 au §10 (« émet les intentions », sans déclencher lui-même les traitements) ; phrase Git du §13 qualifiée en conditionnel prospectif (aucune étape du cadrage courant n'assigne d'opérations Git ; la garde-fou « activités Temporal exclusivement, jamais Goose » est conservée) ; point 7 du §14 annoté partiellement spécifié (D12), solde diffré en conception technique — la formule « §14 intégralement résolu » de la révision 0.15 est rectifiée ; préambule du §14 et date de l'en-tête mis à jour. Aucune topologie, aucun arc, aucun contrat (§9.4), aucune catégorie de journaux (§12), aucune interdiction touchés.
@@ -64,7 +65,7 @@ Les principes suivants doivent être respectés :
 
 ## 3.1. Les neuf étapes standard
 
-Le workflow standard comporte neuf répertoires :
+Le workflow standard comporte neuf répertoires. La numérotation décrit le parcours nominal (§3.2) ; ce n'est pas un paramètre configurable — le workflow est un graphe de transitions autorisées (§3.4, décision D13) :
 
 | Ordre | Répertoire | Description |
 |---:|---|---|
@@ -377,7 +378,7 @@ Une nouvelle version ne modifie pas rétroactivement les références déjà ét
 
 Les Subrecipes sont gérées en interne par Goose et ne constituent pas des tâches Software Factory.
 
-**Référence épinglée.** La référence est la désignation explicite attachée à chaque version publiée d'une Recipe. Software Factory la sélectionne (§6.1), la transmet à Goose et la consigne telle quelle, au niveau de la tâche d'exécution (§9.4), pour chaque lancement. L'immuabilité promise au présent article s'entend contractuellement : une référence désigne un seul état de contenu, à jamais, embarquements compris. L'hébergement et la distribution des Recipes, la résolution des références, la vérification d'empreinte et la politique de sélection fine relèvent de la conception technique et du spike G2.
+**Référence épinglée.** La référence est la désignation explicite attachée à chaque version publiée d'une Recipe. Software Factory la sélectionne (§6.1), la transmet à Goose et la consigne telle quelle, pour chaque lancement, aux journaux d'exécution (§12, catégories existantes, sans catégorie neuve, décision D29) ; la structure propre de la tâche d'exécution côté orchestrateur relève de la conception technique (§16). L'immuabilité promise au présent article s'entend contractuellement : une référence désigne un seul état de contenu, à jamais, embarquements compris. L'hébergement et la distribution des Recipes, la résolution des références, la vérification d'empreinte et la politique de sélection fine relèvent de la conception technique et du spike G2.
 
 **Subrecipes.** Le graphe complet des Subrecipes d'une Recipe est couvert transitivement par sa référence : une référence immuable engage tout ce qu'elle embarque. Le versionnement individuel des Subrecipes reste interne à Goose (principe 10 du §2) ; Software Factory n'en trace pas les composantes. Les Subrecipes demeurent présentes dans l'arbre de processus pour la terminaison (§8.5, décision D25), tout en restant hors de la gestion des tâches Software Factory.
 
@@ -524,7 +525,7 @@ La stratégie de reprise dépend de la position de la fonctionnalité dans le wo
 
 **Table de reprise par position.**
 
-| Position | Échec fonctionnel | Effet de la reprise autorisée |
+| Position | Échec fonctionnel ou refus humain | Effet de la reprise autorisée |
 |---|---|---|
 | `backlog` | Sans objet (fonctionnalité non engagée) | Rien à relancer : la fonctionnalité attend sa sélection (§5.1, §5.2) |
 | `ready` | Sans objet (en file d'attente) | Rien à relancer : la fonctionnalité redevient électible au prochain tick du scanner |
@@ -534,7 +535,7 @@ La stratégie de reprise dépend de la position de la fonctionnalité dans le wo
 | `development` | La fonctionnalité passe à `blocked` | Retour en `development` (position pré-blocage), puis relance de l'étape |
 | `test` | Chemin désigné : passage à `correction` (§3.3) — boucle normale, non reprise | Retour en `test` (position pré-blocage) |
 | `correction` | La fonctionnalité passe à `blocked` | Retour en `correction` (position pré-blocage), rejeu de l'étape, puis retour obligatoire en `test` (§3.3) |
-| `delivery` | Refus humain : la fonctionnalité passe à `blocked` (§7.3) | Retour en `delivery` (position pré-blocage) ; le circuit d'approbation reprend, une approbation entraînant son déplacement vers `completed` (§7.4, décision D17) |
+| `delivery` | Refus humain (§7.3) : la fonctionnalité passe à `blocked`. Un échec de contrôle déterministe en `delivery` (possible par surcharge projet, §7.1) suit la règle générale ci-dessous : `blocked` | Retour en `delivery` (position pré-blocage) ; le circuit d'approbation reprend, une approbation entraînant son déplacement vers `completed` (§7.4, décision D17) |
 | `completed` | Sans objet : état terminal, aucune reprise (§4.4, §3.6) | Sans objet : évolution via une nouvelle fonctionnalité dans `backlog` |
 | `cancelled` | Sans objet : état terminal, aucune reprise (§4.5) | Sans objet : évolution via une nouvelle fonctionnalité dans `backlog` (§4.4) |
 
@@ -641,8 +642,8 @@ Le fichier `feature.yaml` siège à la racine du dossier de chaque fonctionnalit
 
 | Champ | Type | Nullabilité | Rédacteur | Fenêtre de mutation |
 |---|---|---|---|---|
-| `description` | Texte | Non nul à partir de `ready` | Utilisateur | Modifiable jusqu'à l'entrée dans `analysis`, figée ensuite (§4.2, §4.3) |
-| `criteres_acceptation` | Liste de textes | Non vide à partir de `ready` | Utilisateur | Idem (`description`) |
+| `description` | Texte | Non nul dès l'admission dans `ready` (§4.2) | Utilisateur | Modifiable jusqu'à l'entrée dans `analysis`, figée ensuite (§4.2, §4.3) |
+| `criteres_acceptation` | Liste de textes | Non vide dès l'admission dans `ready` (§4.2) | Utilisateur | Idem (`description`) |
 | `position_pre_blocage` | Étape du catalogue ou nul | Nul hors `blocked` | Software Factory | Écrit avant tout mouvement vers `blocked` (§3.6, décision D21) ; remis à nul lors du retour autorisé |
 | `raison_blocage` | Texte ou nul | Facultatif | Acteur à l'origine du blocage : motif de refus (§7.3) ou échec fonctionnel (§8.4) | Écrit à l'entrée en `blocked` ; remis à nul lors du retour autorisé |
 
@@ -657,7 +658,7 @@ Le fichier `feature.yaml` siège à la racine du dossier de chaque fonctionnalit
 - Tout état persistant supplémentaire : la position physique est l'état métier (§9.2, décision D17).
 - Tout compteur de tentatives (§8.2).
 - Toute valeur calculée : un indicateur dérivé se recalcule, il ne se stocke pas.
-- Les références de Recipes : elles appartiennent aux tâches d'exécution (§6.2), pas à la fiche fonctionnelle ; l'épinglage des versions est spécifié au §6.2 (décision D29).
+- Les références de Recipes : elles appartiennent aux tâches d'exécution — tracées aux journaux (§12) et spécifiées au §6.2 (décision D29) —, pas à la fiche fonctionnelle.
 - Les informations d'orchestration et la sérialisation exacte du fichier : relèvent de la conception technique (§16).
 
 **Métadonnées de suivi.** Aucune métadonnée de suivi n'est rendue obligatoire à ce stade ; un bornage éventuel (forme, volumétrie) sera fixé en conception technique, dans l'esprit des métadonnées contrôlées de la V1 (décision D9).
