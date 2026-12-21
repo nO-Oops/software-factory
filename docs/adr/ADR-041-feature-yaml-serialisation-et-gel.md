@@ -1,0 +1,26 @@
+# ADR-041 — `feature.yaml` : sérialisation exacte, contrôle du gel et bornes des noms
+
+- **Date** : 2026-12-21
+- **Statut** : proposé (décision D41, conception technique E10 — P0.a ; en attente de validation du propriétaire)
+
+## Contexte
+
+La spécification 03 (révision 0.21) fixe le contrat minimal de `feature.yaml` au §9.4 (D23 : liste close, fenêtres de mutation) mais diffré à la conception technique : la sérialisation exacte du fichier (§9.4 et §14 point 5), le contrôle d'exécution du gel des exigences (§9.4, §4.3) et le bornage éventuel des métadonnées de suivi (§9.4, D23). Le §4.1 diffré par ailleurs la traduction en octets de la borne de 100 points de code. Le §11.2 (D24) exige que la reconstruction restitue description et critères « tels qu'au gel, jamais réécrits » : cette exigence suppose une source indépendante du dossier lui-même — or le contrat §9.4 exclut toute valeur calculée et tout état supplémentaire, et le dossier supprimé emporte son fichier.
+
+## Décision
+
+1. **Format de sérialisation** : YAML UTF-8, fins de ligne LF, style bloc, Unicode non échappé ; **les quatre clés du contrat sont toujours écrites**, valeurs nulles explicitement `null` (pas d'omission de clé — symétrie stricte, diff lisible) ; ordre canonique : `description`, `criteres_acceptation`, `position_pre_blocage`, `raison_blocage`.
+2. **Lecture stricte** : modèle pydantic à `extra="forbid"` (doctrine D7, contrat clos D23) avec contrôle des invariants du §9.4 (`position_pre_blocage` et `raison_blocage` nulles hors `blocked`) ; un fichier non conforme (clé inconnue, invariant violé) est un défaut d'admission en `ready` (§4.2) ou une anomalie d'intégrité ailleurs — jamais une lecture tolérante.
+3. **Écriture contrôlée** : exclusivement par la Software Factory (les éditions via l'interface passent par elle) ; écriture atomique — fichier temporaire puis `rename` sous verrou (primitives §11.3) ; les octets physiques d'un nom de dossier ne sont jamais réécrits (D28).
+4. **Gel positionnel** : la fenêtre de mutation est dérivée de la position physique — mutabilité tant que le dossier siège en `backlog` ou `ready`, figé dès l'entrée dans `analysis` (§4.2, §4.3). L'interface refuse toute édition hors fenêtre (prévention en amont).
+5. **Photographie gelée au journal** : l'événement critique de transition d'entrée dans `analysis` porte en charge utile la description et les critères figés (catégorie « Transitions » — ensemble des catégories du §12 inchangé, événements de type ouvert à l'intérieur d'une catégorie existante). Cette photographie sert à la fois de trace du gel et de **source de restauration « tels qu'au gel »** exigée par le §11.2 — elle survit à la suppression du dossier, contrairement au fichier lui-même.
+6. **Détection et restauration des violations de gel** : pour toute fonctionnalité en étape d'exécution, le scanner compare à chaque tick le fichier courant à la photographie gelée (via cache recalculable). divergence constatée → constat persistant consigné une fois (D31) et **restauration du contenu gelé** par écriture atomique tracée (catégorie « Erreurs techniques et fonctionnelles », nature « gel violé » — le §12 ne mappe pas explicitement ces événements d'intégrité ; le choix porte sur une catégorie existante, aucune catégorie neuve). L'alternative « prévention seule » (garde d'interface sans détection) a été écartée : une édition manuelle passerait inaperçue et des exigences altérées alimenteraient les Recipes en aval, contre le §4.3 (« aucune modification n'est autorisée »).
+7. **Borne des noms** : la limite de 100 s'applique en points de code de la forme canonique NFC (`len(nfc(name)) ≤ 100`) ; aucune traduction en octets n'est imposée par l'usine (les limites filesystem demeurent des limites OS, documentées). Comparaisons d'unicité : NFC + repli déterministe de casse (D28) ; ordre d'élection au point de code (§5.2).
+8. **Métadonnées de suivi** : aucun champ ajouté — la liste close du §9.4 est maintenue telle quelle (aucune métadonnée de suivi n'est obligatoire à ce stade, D23) ; tout champ futur passera par un cycle de révision du cadrage (D36 point 8), jamais par une extension silencieuse.
+
+## Conséquences
+
+- Soldes clos : sérialisation exacte de `feature.yaml` (§9.4, point 5 du §14), contrôle d'exécution du gel (§9.4/§4.3), bornage des métadonnées de suivi (constat : aucun), traduction octets de la borne §4.1.
+- Le §11.2 (D24) trouve sa source pour la restauration « tels qu'au gel » : l'événement de transition d'entrée dans `analysis` — aucune catégorie de journal neuve, aucun champ ajouté au contrat.
+- Jalons E10.1 (parseur/validateur du contrat, normalisation NFC) et E10.3 (charge utile de l'événement critique « Transitions ») s'appuient sur ce cadre ; les tests du jalon vert couvrent la liste close, les invariants et le gel.
+- La restauration automatique d'un contenu altéré après gel est une application stricte du §4.3 ; elle ne contredit aucune décision (le gel n'est pas une propriété que l'utilisateur pourrait modifier par édition).
