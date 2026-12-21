@@ -6,6 +6,7 @@
 - **Base de départ** : commit `0c4ddc0` (« Software Factory V1 complète, jalons E0 à E7 », 173 tests verts)
 - **Livrée** : commits `83276fd` (E8) puis `5876163` (portabilité nom ADR-007), branche `main`
 - **Révision 2** : 20 décembre 2026 — régénération après livraison : intégration du commit `85c3a10` (clés YAML inconnues refusées, doctrine D7), assainissement des chemins personnels, chiffres actualisés (236 tests), nouvelle archive `software-factory-v1-e8-r2.zip` produite sans toucher l'archive source (étape 5, §7 de la mission)
+- **Révision 3** : 21 décembre 2026 — régénération de l'archive (`software-factory-v1-e8-r3.zip`) après la révision 0.20 du cadrage V2 (décision D35, clarifications éditoriales) ; code, tests et configuration strictement inchangés depuis `85c3a10` ; suite toujours 236/236 — preuve de reproductibilité de la révision 2 transférable
 
 ---
 
@@ -34,7 +35,8 @@ Résultats :
   résultats identiques ;
 - **livraison propre** : archives dans `software-factory/dist/` (ignoré par
   git) — source `software-factory-v1-e8.zip` intacte, régénérée
-  `software-factory-v1-e8-r2.zip` (révision 2), chemins machine assainis,
+  successivement en `software-factory-v1-e8-r2.zip` (révision 2) puis
+  `software-factory-v1-e8-r3.zip` (révision 3), chemins machine assainis,
   parasites absents.
 
 ## B. Corrections réalisées
@@ -289,28 +291,29 @@ inconnues refusées). Nouveaux modules : `test_security_paths.py` (17),
 ## F. Livraison
 
 - **Version corrigée** : dépôt `software-factory`, branche `main` — commit de
-  clôture de la révision 2 portant la présente révision (voir `git log`) ;
+  clôture de la révision 3 portant la présente révision (voir `git log`) ;
   `src/`, `tests/`, `scripts/`, `configuration/` et `pyproject.toml`
   strictement identiques à l'état validé du commit `85c3a10` (`git diff` vide
   sur ces chemins depuis).
-- **Archive livrée (révision 2)** : `software-factory/dist/software-factory-v1-e8-r2.zip`
-  - construite par `git archive` depuis le commit de clôture de la révision 2
+- **Archive livrée (révision 3)** : `software-factory/dist/software-factory-v1-e8-r3.zip`
+  - construite par `git archive` depuis le commit de clôture de la révision 3
     sur `main`, préfixe `software-factory/` ;
   - empreinte SHA-256, taille et inventaire relevés après construction et
-    consignés **hors archive** (`dist/SHA256SUMS-r2.txt`) — évite
+    consignés **hors archive** (`dist/SHA256SUMS-r3.txt`) — évite
     l'auto-référence rapport/archive ;
-  - contenu : 88 fichiers suivis — `src/` (16 modules typés mypy), `tests/`
+  - contenu : 89 fichiers suivis — `src/` (16 modules typés mypy), `tests/`
     (14 modules dont `conftest.py`), `scripts/` (`e2e_demo.sh`,
     `concurrency_probe.py`), `configuration/application.yaml`, `docs/`
-    (ADR-001…034 + index, matrice d'acceptation, présent rapport),
-    `specifications/` (01, 02, 03 — dont le cadrage V2 en révision 0.19),
-    `README.md`, `DECISIONS.md` (D1–D34), `pyproject.toml`, `.gitignore`,
+    (ADR-001…035 + index, matrice d'acceptation, présent rapport),
+    `specifications/` (01, 02, 03 — dont le cadrage V2 en révision 0.20),
+    `README.md`, `DECISIONS.md` (D1–D35), `pyproject.toml`, `.gitignore`,
     `projects/` et `logs/` (`.gitkeep` seuls) ;
   - **aucun parasite** (ni `.DS_Store`, `__pycache__`, `.pyc`, egg-info,
     `.venv`, `.git`, caches, données runtime) ; extrait avec `unzip` standard :
     RC=0 ;
-  - archive source `software-factory-v1-e8.zip` **intacte** (étape 5, §7 de la
-    mission : produire une nouvelle version, ne pas écraser) ;
+  - archives précédentes `software-factory-v1-e8.zip` (source) et
+    `software-factory-v1-e8-r2.zip` (révision 2) **intangées** (étape 5, §7 de
+    la mission : produire une nouvelle version, ne pas écraser) ;
   - `dist/` est ignoré par git : archives et copie locale du rapport sont des
     artefacts de livraison, pas des contenus commités.
 - **Archive source** : archive fournie avec la mission (chemin local personnel,
@@ -319,7 +322,7 @@ inconnues refusées). Nouveaux modules : `test_security_paths.py` (17),
 - **Procédure d'installation** (telle que prouvée en reproductibilité) :
 
   ```bash
-  unzip software-factory-v1-e8-r2.zip && cd software-factory
+  unzip software-factory-v1-e8-r3.zip && cd software-factory
   python3 -m venv .venv && source .venv/bin/activate
   pip install -e ".[dev]"
   ```
@@ -356,6 +359,6 @@ inconnues refusées). Nouveaux modules : `test_security_paths.py` (17),
   1.11.2, pydantic 2.14.4, pytest 9.2.0, ruff 0.17.8, mypy 2.5.0, httpx
   0.29.0, Jinja2 3.1.6, PyYAML 6.0.5, uvicorn 0.58.0) → depuis la copie
   extraite : **236 tests passés**, ruff et mypy propres. L'archive provisoire
-  et l'archive finale ne diffèrent que par le présent rapport (documentation) :
-  code, tests et configuration strictement identiques entre les deux
-  constructions. Répertoire temporaire supprimé après coup.
+  et les archives suivantes (r2, r3) ne diffèrent que par de la documentation
+  (présent rapport, cadrage V2) : code, tests et configuration strictement
+  identiques entre les constructions. Répertoire temporaire supprimé après coup.
