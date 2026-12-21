@@ -49,6 +49,8 @@ ligne de statut — le corps reste intact.
 | [ADR-034](ADR-034-project-yaml-racine-du-projet.md) | Données | `project.yaml` racine : descripteur du projet à la racine (contrat manifeste V1), distinct du `feature.yaml` | Accepté (D34) |
 | [ADR-035](ADR-035-clarifications-editoriales-cadrage-v2.md) | Gouvernance | Clarifications éditoriales du cadrage V2 : légende §3.1, consignation §6.2/§12, colonne et cellule §8.4, nullités §9.4 | Accepté (D35) |
 | [ADR-036](ADR-036-methodologie-deploiement-e10.md) | Gouvernance | Méthodologie de déploiement d'E10 : 11 jalons en 8 phases, règle du jalon vert, spikes comme portes, extension additive du monolithe, intentions en fichiers JSON, recette avec matrice §15 | Accepté (D36) |
+| [ADR-037](ADR-037-recipes-par-projet.md) | Données | Recipes par projet : `recipes/` à la racine de chaque projet, non partagé, immuabilité write-once + empreintes SHA-256, interface d'administration à terme | Accepté (D37) |
+| [ADR-038](ADR-038-disponibilite-goose-et-ci.md) | Toolchain | Disponibilité de Goose : plancher 1.57.0, binaire autonome, doctrine anti-dérive, CI Tier 1 faux-exécuteur derrière le contrat G2, Tier 3 Goose réel en recette | Accepté (D38) |
 
 > Note de numérotation : lors d'E8, le numéro ADR-011 a été évoqué pour le sujet
 > « journalisation best effort », mais l'arbitrage utilisateur a écarté la création

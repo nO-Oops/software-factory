@@ -3,7 +3,7 @@
 - **Date** : 2026-12-21
 - **Nature** : document de pilotage — ni spécification normative ni engagement de délai. La base fonctionnelle de référence demeure la spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`, révision 0.20).
 - **Gouvernance méthodologique** : décision D36, ADR-036 (`docs/adr/ADR-036-methodologie-deploiement-e10.md`).
-- **Statut de validation** : plan validé par le propriétaire le 2026-12-21, **à l'exception de C2 et C3** (format physique et hébergement des Recipes ; disponibilité de Goose et présence en CI), renvoyées au spike G2 et à la conception technique (§2 ci-dessous).
+- **Statut de validation** : plan validé par le propriétaire le 2026-12-21 ; C2 et C3 arbitrés le même jour (décisions D37 et D38, ADR-037 et ADR-038) — voir le journal des décisions (§2 ci-dessous).
 
 ---
 
@@ -25,8 +25,8 @@
 | A3 | Granularité | 11 jalons E10.1 → E10.11, groupés en 8 phases |
 | B1 | Embranchement architectural | Extension **additive du monolithe existant** ; pas de service séparé ; nouveaux sous-modules (`features/`, `scanner/`, `workflows/`, `activities/`) |
 | C1 | Temporal | Serveur de dev local (docker-compose) pour la recette ; les jalons filesystem doivent être testables sans Temporal |
-| C2 | Format et hébergement des Recipes | **NON TRANCHÉ — renvoyé au spike G2 et à la conception technique** |
-| C3 | Disponibilité de Goose / CI | **NON TRANCHÉ — renvoyé au spike G2** ; si Goose n'est pas installable en CI, la recette utilise un faux-exécuteur déterministe derrière le contrat G2 |
+| C2 | Format et hébergement des Recipes | **ARBITRÉ 2026-12-21 (D37)** : `recipes/` à la racine de chaque projet géré, non partagé entre projets ; immuabilité write-once + empreintes SHA-256 calculées et revérifiées par la SF ; référence `<chemin>@<libellé>#<sha256>` consignée aux journaux (D29) ; invocation par chemin local ; agencement interne diffré en conception ; à terme via l'interface d'administration (portée E10.10) |
+| C3 | Disponibilité de Goose / CI | **ARBITRÉ 2026-12-21 (D38)** : plancher 1.57.0, binaire autonome, doctrine anti-dérive (`goose update` interdit en recette) ; CI Tier 1 = faux-exécuteur déterministe derrière le contrat G2 (fixtures in-tree), lane nocturne optionnelle Tier 2, Tier 3 = vrai Goose pour la recette E10.11 ; catalogue officiel des canaux à confirmer à l'ouverture |
 | C4 | Support des intentions du scanner | Fichiers JSON dans `.orchestrator/intents/` (cohérent « filesystem source de vérité ») |
 | C5 | Bornes chiffrées §8.5 | Proposées en conception technique, calées sur les observations du spike G2, consignées en ADR |
 | D1 | Porte G2/G6 | Surprise ou échec → arbitrage owner avant les jalons affectés ; Phases 1–2 non bloquées |
@@ -49,7 +49,7 @@ Les poids sont indicatifs (S ≤ jalon court ; M = sprint-intermédiaire ; L = p
 
 ### Phase 1 — Fondations filesystem (ni Temporal ni Goose)
 
-- **E10.1 — Modèle de domaine et configuration** *(M)* : entité fonctionnalité (positions dérivées du graphe §3.6), parseur/validateur du contrat `feature.yaml` (liste close, `extra="forbid"`, gel après `analysis`, invariant `position_pre_blocage`), normalisation NFC + validité/jumeaux des noms (§4.1, D28), lecteur du `project.yaml` racine (D34), extensions de configuration (étapes activées, surcharges par projet, modes de validation, intervalle). *§15 : création en `backlog`, admission `ready`, contrat conforme, noms invalides détectés/tracés.*
+- **E10.1 — Modèle de domaine et configuration** *(M)* : entité fonctionnalité (positions dérivées du graphe §3.6), parseur/validateur du contrat `feature.yaml` (liste close, `extra="forbid"`, gel après `analysis`, invariant `position_pre_blocage`), normalisation NFC + validité/jumeaux des noms (§4.1, D28), lecteur du `project.yaml` racine (D34), reconnaissance du dossier `recipes/` racine (D37), extensions de configuration (étapes activées, surcharges par projet, modes de validation, intervalle). *§15 : création en `backlog`, admission `ready`, contrat conforme, noms invalides détectés/tracés.*
 - **E10.2 — Moteur de déplacements contrôlés** *(L)* : primitives de mouvement détenues exclusivement par la Software Factory (§9.3), atomicité (rename + verrous flock), écriture préalable de `position_pre_blocage` (D21), gestion `blocked`/`cancelled`, dépôts directs (régime non-électible §4.2), confinement sécurité hérité d'E8.1 étendu (§11.3). Sondé par une variante de `concurrency_probe.py` adaptée aux mouvements.
 - **E10.3 — Journaux de déplacements et conservation** *(M)* : JSONL append-only par projet (§12), catégories critiques « Transitions » et « Déplacements de dossiers » (D24), événements début/fin obligatoires (D25), constats persistants loggués une seule fois (D31), doctrine best-effort assumée et testée (manifeste avant journal).
 
@@ -73,7 +73,7 @@ Les poids sont indicatifs (S ≤ jalon court ; M = sprint-intermédiaire ; L = p
 
 ### Phase 6 — Interface
 
-- **E10.10 — Interface web** *(L)* : poursuite HTMX/Jinja2 (htmx vendorisé, zéro CDN — doctrine D3) : vue des fonctionnalités par position, motifs de non-admission visibles, constats persistants, formulaires d'approbation/refus, autorisations de reprise, bouton d'arrêt avec retour d'escalade, retour manuel en `backlog` des non-admis (atomique/tracé/loggué), annulation, réglage de l'intervalle. Glisser-déposer manuel n'autorise jamais rien (§4.2). Écrans projets V1 préservés.
+- **E10.10 — Interface web** *(L)* : poursuite HTMX/Jinja2 (htmx vendorisé, zéro CDN — doctrine D3) : vue des fonctionnalités par position, motifs de non-admission visibles, constats persistants, formulaires d'approbation/refus, autorisations de reprise, bouton d'arrêt avec retour d'escalade, retour manuel en `backlog` des non-admis (atomique/tracé/loggué), annulation, réglage de l'intervalle. Glisser-déposer manuel n'autorise jamais rien (§4.2). Écrans projets V1 préservés. Portée enrichie de la vision propriétaire (D37) : assistant de création de projet avec dépôt de Recipes — validation (`goose recipe validate`, `--render-recipe`), emprientement SHA-256, écriture write-once, traçage initial au journal.
 
 ### Phase 7 — Durcissement et livraison (miroir d'E8)
 
@@ -96,6 +96,6 @@ Première valeur démontrable dès la fin d'E10.4 : le scanner voit, diagnostiqu
 ## 5. Livrables de traçabilité
 
 - Spécification 03 (référence fonctionnelle) — révisions et historique inchangés par ce plan ;
-- D36 / ADR-036 (méthodologie) au registre et à l'index ;
+- D36 / ADR-036 (méthodologie), D37 / ADR-037 (Recipes par projet), D38 / ADR-038 (Goose et CI) au registre et à l'index ;
 - ce document, mis à jour au fil des jalons (case cochée, date, commit) ;
 - ADR techniques issus de P0.a (numérotation D37+ au moment voulu).

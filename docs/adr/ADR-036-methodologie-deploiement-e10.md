@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-21
 - **Statut** : accepté (décision D36, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de clarification** (2026-12-21) : le point 10 est complété — les questions C2 et C3 ont été arbitrées par le propriétaire (décisions D37 et D38, ADR-037 et ADR-038) ; corps inchangé, la spécification fait foi.
 
 ## Contexte
 

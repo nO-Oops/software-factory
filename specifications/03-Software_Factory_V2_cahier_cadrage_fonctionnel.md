@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.20  
+**Version :** 0.21  
 **Date :** 21 décembre 2026  
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.21** (2026-12-21) — Prérequis d'E10, arbitrages du propriétaire (décisions D37 et D38, ADR-037 et ADR-038) : Recipes par projet — dossier `recipes/` siégeant à la racine de chaque projet géré (§9.1), non partagé entre projets ; immuabilité write-once avec empreintes SHA-256 calculées par la Software Factory à la publication, référence `<chemin-relatif-au-projet>@<libellé-de-version>#<sha256>` consignée telle quelle aux journaux d'exécution (§6.1, §6.2, décision D29) ; la sélection puise dans le dossier propre au projet (§6.1) ; le scanner exclut `recipes/` de la détection des fonctionnalités (§10) ; le contrôle d'intégrité le reconnaît comme élément attendu de la racine (§11) ; le confinement V1 lui est applicable (§11.3) ; agencement interne diffré à la conception technique ; à terme, intégration via l'interface d'administration à la création du projet. Disponibilité de Goose — plancher 1.57.0, installation par binaire autonome, faux-exécuteur déterministe derrière le contrat G2 pour la CI continue, Goose réel réservé à la recette, doctrine anti-dérive (`goose update` interdit en recette) (ADR-038). Aucune topologie, aucun arc, aucune interdiction, aucune catégorie de journaux neuve (§12), aucun contrat §9.4 modifié.
 - **0.20** (2026-12-21) — Clarifications éditoriales post-relecture croisée (décision D35, ADR-035) : légende du §3.1 précisant que la numérotation décrit le parcours nominal (§3.2) et non un paramètre configurable (graphe de transitions autorisées, D13) ; §6.2 recentré — la référence de Recipe est consignée telle quelle, pour chaque lancement, aux journaux d'exécution (§12, catégories existantes, sans catégorie neuve, D29), la structure propre de la tâche d'exécution côté orchestrateur relevant de la conception technique (§16), ce qui casse la boucle de renvois §6.2 ↔ §9.4 ; exclusion du §9.4 alignée (renvois §12 et §6.2) ; colonne « Échec fonctionnel » du §8.4 renommée « Échec fonctionnel ou refus humain » et cellule `delivery` complétée (échec de contrôle déterministe en `delivery`, possible par surcharge projet §7.1 : règle générale `blocked`) ; nullités de `description` et `criteres_acceptation` au §9.4 reformulées « dès l'admission dans `ready` (§4.2) », alignées sur la phrase d'ouverture du contrat et le régime des dossiers non admis (§4.2, §11.2). Aucune topologie, aucun arc, aucune interdiction, aucune catégorie de journaux neuve, aucune valeur chiffrée, aucun contrat §9.4 élargi.
 - **0.19** (2026-12-20) — Arbitrage post-E8 sur le `project.yaml` racine (décision D34, ADR-034) : le §9.1 définit le fichier siégeant à la racine du projet — descripteur du projet lui-même, reprenant le contrat du manifeste V1 (D2, D6 à D9), distinct du `feature.yaml` par fonctionnalité (§9.4) ; exemple fourni par le propriétaire (`projects/portail-co/`) ; le dossier conteneur hébergeant les racines reste hors périmètre de parcours (D33 inchangé) ; évolution éventuelle du schéma diffrée à la conception technique. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touchés.
 - **0.18** (2026-12-20) — Arbitrages de clôture, suite du lot D32 (décision D33, ADR-033) : périmètre opérationnel V2 fixé à la **racine du projet** — l'arbre du §9.1 est redessiné depuis cette racine, la mention du dossier parent `projects/` ôtée de l'exemple, et le dossier parent déclaré hors périmètre : jamais parcouru par le scanner, Temporal, l'interface ni aucun traitement (§9.1, §10) ; toute question de coexistence ou de migration avec des arborescences parentes est dissoute par cette règle ; §11.2 détaillé pour la **suppression avant gel** — identité et position rétablies depuis le journal des déplacements, `feature.yaml` vide conforme au contrat (§9.4), régime des dossiers non admis (§4.2), compléments par disposition humaine explicite, aucune invention de contenu ; deux critères compagnons ajoutés au §15. Aucune topologie, aucun arc, aucun contrat (§9.4), aucune catégorie de journaux (§12) touchés.
@@ -364,6 +365,8 @@ L'annulation d'une fonctionnalité suspendue en `blocked` met fin à son attente
 
 La Software Factory sélectionne la Recipe adaptée à l'étape et au type de travail.
 
+La sélection puise dans le dossier `recipes/` propre au projet (§9.1) : les Recipes ne sont pas partagées entre projets, chaque projet constitue sa propre bibliothèque (décision D37).
+
 Goose exécute la référence exacte fournie.
 
 La sélection des Recipes n'est pas laissée à la décision autonome de Goose.
@@ -587,6 +590,7 @@ mon-projet/                     ← racine du projet (périmètre opérationnel 
 ├── completed/
 ├── blocked/
 ├── cancelled/
+├── recipes/
 ├── project.yaml
 └── .orchestrator/
 ```
@@ -594,6 +598,8 @@ mon-projet/                     ← racine du projet (périmètre opérationnel 
 **Racine du projet.** L'arborescence ci-dessus se lit depuis la **racine du projet** : ce répertoire constitue le périmètre opérationnel exclusif de la Software Factory V2. Le dossier parent qui héberge les racines de projets — par exemple `projects/` à la racine d'un dépôt — est **hors périmètre** : il n'est jamais parcouru par le scanner, Temporal, l'interface ni aucun traitement de l'usine (§10) ; chaque projet est présenté à l'usine directement, en tant que racine. La fabrique ne remonte jamais au-delà de sa racine et n'inspecte aucune arborescence voisine. Cette règle dissout toute question de coexistence ou de migration avec des arborescences préexistantes : l'usine n'a pas à connaître le dossier parent.
 
 **`project.yaml` racine.** Le fichier `project.yaml` figurant dans l'arbre ci-dessus siège à la racine du projet et décrit le projet lui-même — il ne concerne aucune fonctionnalité individuelle, celles-ci étant décrites par leur `feature.yaml` (§9.4). Il reprend le contrat du manifeste projet de la V1 (décisions D2, D6 à D9 : identifiant slug immuable, nom, description, statut, horodatages UTC, métadonnées contrôlées et bornées). Un exemple de racine de projet est fourni par le propriétaire (`projects/portail-co/` : `project.yaml`, `README.md` documentaire, espace d'audit `.orchestrator/`) : la racine V2 prolonge ainsi l'implantation plate D2 du conteneur, laquelle accueille en outre l'arborescence de workflow (§3.1). Le dossier conteneur qui héberge les racines reste, selon la règle précédente, hors périmètre de parcours. Toute évolution du schéma de ce fichier pour la V2 relève de la conception technique.
+
+**`recipes/` racine.** Le dossier `recipes/` figurant dans l'arbre ci-dessus siège à la racine du projet et héberge les Recipes propres à celui-ci — elles ne sont pas partagées entre projets (décision D37). Chaque version publiée y est immuable : une fois écrite, elle n'est jamais réécrite ; une correction produit une nouvelle version. La Software Factory calcule une empreinte SHA-256 à la publication, la revérifie à chaque lancement et consigne la référence `<chemin-relatif-au-projet>@<libellé-de-version>#<sha256>` telle quelle aux journaux d'exécution (§6.2, décision D29). Les Subrecipes accompagnant un bundle siègent dans le même dossier : le graphe transitoire est ainsi couvert par les mêmes empreintes. L'invocation se fait par chemin local ; l'agencement interne du dossier relève de la conception technique. À terme, les Recipes seront intégrées via l'interface d'administration à la création du projet — le filesystem restant la source de vérité (principe 2). Ce dossier est exclu de la détection des fonctionnalités (§10), reconnu comme élément attendu de la racine par le contrôle d'intégrité (§11) et soumis au confinement V1 (§11.3).
 
 Chaque fonctionnalité est représentée par un dossier unique.
 
@@ -670,6 +676,7 @@ Software Factory dispose d'un scanner périodique.
 Le scanner :
 
 - Parcourt les répertoires du workflow, strictement confinés à la racine du projet — le dossier parent n'est jamais parcouru (§9.1).
+- N'interprète pas comme des fonctionnalités les éléments d'infrastructure de la racine : dossiers d'étapes du workflow, `project.yaml`, `.orchestrator/`, `recipes/` (§9.1).
 - Détecte les nouveaux dossiers.
 - Détecte les changements de position.
 - Identifie les dossiers manquants ou incohérents.
@@ -689,6 +696,8 @@ Ce cadencement borde les latences d'entrée et de détection : l'élection d'un 
 Le scanner doit être idempotent et empêcher le lancement multiple d'une même fonctionnalité.
 
 # 11. Intégrité du filesystem
+
+Le contrôle d'intégrité connaît les éléments attendus à la racine du projet (§9.1) : dossiers d'étapes du workflow, `project.yaml`, `.orchestrator/`, `recipes/`. Un élément inattendu y est signalé ; rien n'est jamais supprimé automatiquement.
 
 ## 11.1. Déplacements accidentels
 
