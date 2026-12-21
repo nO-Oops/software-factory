@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-20
 - **Statut** : accepté (décision D29, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Note de clarification** (2026-12-21) : la localisation de la consignation de la référence a été précisée depuis (décision D35, ADR-035, spécification en révision 0.20) — la référence est consignée aux journaux d'exécution (§12, catégories existantes, sans catégorie neuve), la structure propre de la tâche d'exécution côté orchestrateur relevant de la conception technique ; corps inchangé, la spécification fait foi.
 
 ## Contexte
 
