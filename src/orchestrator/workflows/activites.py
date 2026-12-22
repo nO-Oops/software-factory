@@ -27,8 +27,14 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from orchestrator.config import MODES_PAR_DEFAUT, load_settings, resoudre_workflow
-from orchestrator.executors.contrat import NATURE_TECHNIQUE, ExecuteurRecipe
+from orchestrator.executors.contrat import (
+    NATURE_TECHNIQUE,
+    ErreurExecution,
+    ExecuteurRecipe,
+    ResultatExecution,
+)
 from orchestrator.executors.factice import LIVRABLE_MARQUEUR, ExecuteurFactice
+from orchestrator.executors.goose import ExeciteurGoose
 from orchestrator.features.contract import decharger
 from orchestrator.features.graph import Arc, construire_graphe_effectif, voisins
 from orchestrator.features.mouvements import (
@@ -52,10 +58,23 @@ from orchestrator.workflows.integrite import (
 )
 from orchestrator.workflows.taches import ExecutionTask, nouvelle_tache
 
-#: Exécuteur en service — point de bascule E10.7 : l'exécuteur réel (cycle de vie
-#: complet, groupe de processus, escalade §8.5) prend sa place derrière la porte G2
-#: (D38/D43). Le factice déterministe rend les scénarios testables sans Goose (Tier 1).
+#: Emplacement factice — défaut Tier 1 CI (D38) : scénarios testables sans Goose.
+#: Conservé tel quel pour l'injection déterministe des tests (monkeypatch).
 EXECUTEUR: ExecuteurRecipe = ExecuteurFactice()
+
+#: Exécuteur réel (E10.7 — porte G2 levée le 22 décembre 2026) : cycle de vie
+#: complet, groupe de processus dédié, escalade §8.5 (D38/D43).
+EXECUTEUR_GOOSE: ExecuteurRecipe = ExeciteurGoose()
+
+
+def _executeur_en_service(reglages_factory: Any) -> ExecuteurRecipe:
+    """Moteur en service — sélection par configuration ``factory.execution.moteur``
+    (D38), relue à chaque appel (§3.5/D20). Le défaut ``factice`` conserve
+    l'emplacement ``EXECUTEUR`` (Tier 1 CI) ; ``goose`` bascule vers l'exécuteur
+    réel derrière la porte G2."""
+    if reglages_factory.execution.moteur == "goose":
+        return EXECUTEUR_GOOSE
+    return EXECUTEUR
 
 
 def _reglages_factory() -> Any:
@@ -243,7 +262,9 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
 
     def _impl() -> dict[str, Any]:
         racine = _racine(slug)
-        workflow_resolu = resoudre_workflow(_reglages_factory(), slug)  # épinglage au lancement
+        reglages = _reglages_factory()  # §3.5/D20 — relue à chaque appel
+        workflow_resolu = resoudre_workflow(reglages, slug)  # épinglage au lancement
+        executeur = _executeur_en_service(reglages)  # moteur D38 — factice par défaut
         try:
             etape_pos = Position(etape)
         except ValueError as exc:
@@ -274,7 +295,7 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
             # Critères d'acceptation gelés (§4.3) — épinglés au lancement (D30).
             criteres=list(contrat.criteres_acceptation or []),
             mode=mode,
-            executer=EXECUTEUR.nom,  # identité D38 — version Goose réelle en E10.7
+            executer=executeur.nom,  # identité D38 — version Goose consignée par le réel (§8.2)
         )
         tache.debut = horodatage_courant()
         _ecrire_run(racine, tache)
@@ -286,8 +307,27 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
             recipe_reference=reference, mode=mode.value,
         )
 
-        handle = EXECUTEUR.lancer(reference, dossier, {"reference": reference})
-        resultat = EXECUTEUR.surveiller(handle)  # borné — C5 (E10.7 : max_duration_s + escalade)
+        # Cycle de vie réel (E10.7) — bornes C5 épinglées à la source du lanceur
+        # (D43) et racine projet pour la résolution D42 ; le factice ignore ces clés
+        # supplémentaires (contrat §8.1 inchangé).
+        parametres = {
+            "reference": reference,
+            "racine_projet": str(racine),
+            "borne_execution_s": str(reglages.execution.max_duration_s),
+            "grace_period_s": str(reglages.execution.grace_period_s),
+        }
+        try:
+            handle = executeur.lancer(reference, dossier, parametres)
+        except ErreurExecution as exc:  # échec d'amorçage classé §8.1 — aucun processus
+            resultat = ResultatExecution(succes=False, nature=exc.nature, motif=exc.motif)
+        else:
+            lecteur = getattr(executeur, "metadonnees", None)  # §8.2 — suivi technique
+            if callable(lecteur):
+                meta = lecteur(handle) or {}
+                tache.pid, tache.pgid = meta.get("pid"), meta.get("pgid")
+                tache.goose_version = meta.get("goose_version")
+                _ecrire_run(racine, tache)  # pid/pgid/version épinglés — jetable (§8.2)
+            resultat = executeur.surveiller(handle)  # borné — C5 (max_duration_s + escalade)
 
         tache.fin = horodatage_courant()
         issue = TypeFinExecution.NORMALE if resultat.succes else TypeFinExecution.ANORMALE

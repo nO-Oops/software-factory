@@ -22,6 +22,7 @@ factory:
     namespace: default
     task_queue: software-factory
   execution:                      # C5/D43 — bornes provisoires, calées sur G2 (O4)
+    moteur: factice               # D38 — « factice » (Tier 1 CI, défaut) ou « goose » (réel, E10.7)
     max_duration_s: 7200          # borne de durée par lancement (erreur technique au-delà)
     grace_period_s: 60            # délai SIGTERM → SIGKILL (escalade §8.5)
     max_concurrent_workflows: 4   # D44 — provisoire, avis G6 en attente

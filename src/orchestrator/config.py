@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from dataclasses import field as _dataclass_field
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -186,6 +187,10 @@ class ExecutionReglages(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+
+    #: Moteur d'exécution (D38) — « factice » déterministe (Tier 1 CI, défaut),
+    #: « goose » réel : cycle de vie complet, porte G2 levée (E10.7).
+    moteur: Literal["factice", "goose"] = "factice"
 
     #: Borne de durée par lancement (§8.5) — au-delà : erreur technique (D25).
     max_duration_s: int = Field(default=7_200, ge=1)

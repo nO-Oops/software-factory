@@ -1,0 +1,432 @@
+"""Jalon E10.7 — exécuteur réel (Goose CLI 1.57.0, porte G2 levée) et sélection
+du moteur d'exécution (D38).
+
+Tests unitaires déterministes — **aucun processus réel, aucun signal émis** : les
+faux ``Popen``/``run``/``killpg`` couvrent la classification §8.1 des codes de
+sortie (G2) et l'escalade SIGTERM → grace bornée → SIGKILL (§8.4/§8.5). L'invocation
+réelle est couverte par le spike G2 (``docs/rapport-spike-g2.md``, six passages) ;
+le moteur réel s'active par configuration (``factory.execution.moteur``, D38).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import signal
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from orchestrator.config import (
+    ExecutionReglages,
+    FactorySettings,
+    ProjetInscrit,
+    Settings,
+    WorkflowGlobal,
+)
+from orchestrator.executors import goose as module_goose
+from orchestrator.executors.contrat import (
+    NATURE_FONCTIONNELLE,
+    NATURE_TECHNIQUE,
+    ErreurExecution,
+    ResultatExecution,
+)
+from orchestrator.features.contract import FeatureYaml, serialiser
+from orchestrator.features.positions import Position
+from orchestrator.workflows import activites
+
+# -- Résolution de référence épinglée (D42/D29) ----------------------------------
+
+
+def _projet_recettes(tmp_path: Path, contenu: str = "title: R\n") -> tuple[Path, Path]:
+    racine = tmp_path / "demo"
+    bundle = racine / "recipes" / "recette-demo" / "v1"
+    bundle.mkdir(parents=True)
+    point = bundle / "recipe.yaml"
+    point.write_text(contenu, encoding="utf-8")
+    return racine, point
+
+
+def test_resoudre_reference_valide(tmp_path: Path) -> None:
+    racine, point = _projet_recettes(tmp_path)
+
+    chemin, empreinte = module_goose.resoudre_reference("recette-demo@v1", racine)
+
+    assert chemin == point
+    assert empreinte == hashlib.sha256(point.read_bytes()).hexdigest()
+
+
+def test_resoudre_reference_empreinte_verifiee(tmp_path: Path) -> None:
+    racine, point = _projet_recettes(tmp_path)
+    empreinte = hashlib.sha256(point.read_bytes()).hexdigest()
+
+    chemin, _ = module_goose.resoudre_reference(f"recette-demo@v1#{empreinte}", racine)
+
+    assert chemin == point
+
+
+def test_resoudre_reference_empreinte_divergente(tmp_path: Path) -> None:
+    racine, _ = _projet_recettes(tmp_path)
+
+    with pytest.raises(ErreurExecution) as excinfo:
+        module_goose.resoudre_reference("recette-demo@v1#" + "0" * 64, racine)
+
+    # Déterministe — le rejeu ne répare pas une référence épinglée violée (D29).
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+    assert "épinglée" in excinfo.value.motif
+
+
+@pytest.mark.parametrize(
+    "reference", ["sans-arobase", "Espace Bundle@v1", "recette-demo@", "@v1"]
+)
+def test_resoudre_reference_invalide_d42(tmp_path: Path, reference: str) -> None:
+    racine, _ = _projet_recettes(tmp_path)
+
+    with pytest.raises(ErreurExecution) as excinfo:
+        module_goose.resoudre_reference(reference, racine)
+
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+
+
+def test_resoudre_reference_introuvable(tmp_path: Path) -> None:
+    racine, _ = _projet_recettes(tmp_path)
+
+    with pytest.raises(ErreurExecution):
+        module_goose.resoudre_reference("absente@v1", racine)
+
+
+# -- Plancher de version (D38 pt 1) ------------------------------------------------
+
+
+def test_verifier_plancher_version_inferieure() -> None:
+    with pytest.raises(ErreurExecution) as excinfo:
+        module_goose._verifier_plancher("goose 1.56.0")
+
+    # Montée de version = événement gouverné — intervention humaine, pas un rejeu.
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+
+
+@pytest.mark.parametrize("version", ["goose 1.57.0", "goose 2.0.0", None, "inconnu"])
+def test_verifier_plancher_version_acceptee(version: str | None) -> None:
+    module_goose._verifier_plancher(version)  # aucune exception levée
+
+
+# -- Environnement Goose factice — aucun processus réel, aucun signal émis ---------
+
+
+class _EtatProcessus:
+    """État d'un processus factice — détermination complète (G2 : codes observés)."""
+
+    def __init__(self, code_final: int | None = 0) -> None:
+        self.code_final = code_final  # None → ne se termine jamais seul (borne §8.3)
+        self.mort = False
+        self.rc: int | None = None
+        self.ignores_term = False  # force le chemin SIGKILL (§8.4)
+        self.inassimilable = False  # « vivant après SIGKILL » — arbitrage (§8.5)
+
+    def attendre(self, timeout: float | None = None) -> int:
+        if self.mort:
+            return self.rc if self.rc is not None else -9
+        if self.code_final is not None:
+            self.mort = True
+            self.rc = self.code_final
+            return self.code_final
+        raise subprocess.TimeoutExpired(cmd="goose", timeout=timeout)
+
+    def tuer(self, sig: int) -> None:
+        if self.inassimilable:
+            return  # inassimilable — chemin d'arbitrage propriétaire (§8.5)
+        if sig == signal.SIGTERM and self.ignores_term:
+            return  # TERM ignoré — escalade vers SIGKILL (§8.4)
+        self.mort = True
+        self.rc = -sig
+
+
+class _FauxProcessus:
+    pid = 4242
+
+    def __init__(self, etat: _EtatProcessus) -> None:
+        self._etat = etat
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self._etat.attendre(timeout)
+
+
+def _installer_environnement(
+    monkeypatch: pytest.MonkeyPatch,
+    etat: _EtatProcessus,
+    stderr: str = "",
+    version: str = "goose 1.57.0",
+) -> list[tuple[int, int]]:
+    """Faux environnement Goose — ``Popen``/``run``/``killpg``/``getpgid`` remplacés ;
+    aucun processus réel, aucun signal émis (les crans sont enregistrés)."""
+    signaux: list[tuple[int, int]] = []
+
+    def faux_popen(commande: list[str], **kwargs: Any) -> _FauxProcessus:
+        descriptor = kwargs.get("stderr")  # écrit avant la fermeture par ``lancer``
+        if stderr and isinstance(descriptor, int):
+            os.write(descriptor, stderr.encode("utf-8"))
+        return _FauxProcessus(etat)
+
+    def faux_killpg(pgid: int, sig: int) -> None:
+        signaux.append((pgid, sig))
+        etat.tuer(sig)
+
+    monkeypatch.setattr(module_goose.subprocess, "Popen", faux_popen)
+    monkeypatch.setattr(
+        module_goose.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=version),
+    )
+    monkeypatch.setattr(module_goose.os, "killpg", faux_killpg)
+    monkeypatch.setattr(module_goose.os, "getpgid", lambda pid: 4242)
+    return signaux
+
+
+def _lancer(executeur: module_goose.ExeciteurGoose, racine: Path, **sur: str) -> str:
+    parametres = {"racine_projet": str(racine), **sur}
+    return executeur.lancer("recette-demo@v1", racine / "analysis" / "f", parametres)
+
+
+# -- Classification §8.1 des issues (codes de sortie G2) ---------------------------
+
+
+def test_surveiller_succes_et_metadonnees(tmp_path: Path, monkeypatch) -> None:
+    racine, _ = _projet_recettes(tmp_path)
+    etat = _EtatProcessus(code_final=0)
+    signaux = _installer_environnement(monkeypatch, etat)
+    executeur = module_goose.ExeciteurGoose()
+
+    handle = _lancer(executeur, racine)
+    # §8.2 — métadonnées de suivi technique (pid, pgid, version Goose — D38 pt 1).
+    assert executeur.metadonnees(handle) == {
+        "pid": 4242, "pgid": 4242, "goose_version": "goose 1.57.0"}
+
+    resultat = executeur.surveiller(handle)
+
+    assert resultat == ResultatExecution(succes=True)
+    assert signaux == []  # terminaison naturelle — aucune escalade (§8.4)
+
+
+@pytest.mark.parametrize(
+    "code_final, stderr_attendu, nature",
+    [
+        # Erreur d'usage CLI (G2, quatrième passage) — déterministe : §8.4 blocked.
+        (2, "error: '--recipe' cannot be used with '--text'", NATURE_FONCTIONNELLE),
+        # Configuration de Recipe invalide (G2, premier/deuxième passage) — idem.
+        (1, "Error: Invalid recipe: parameters[0]: missing field `key`",
+         NATURE_FONCTIONNELLE),
+        # Fournisseur/réseau (transitoire) — erreur technique, rejeu dans l'étape.
+        (1, "Error: provider unreachable (connection refused)", NATURE_TECHNIQUE),
+        # Interrompu par un signal — §8.1 « interruption », rejeu dans l'étape.
+        (-15, "Error: fournisseur indisponible", NATURE_TECHNIQUE),
+    ],
+)
+def test_surveiller_classification_81(
+    tmp_path: Path, monkeypatch, code_final: int, stderr_attendu: str, nature: str
+) -> None:
+    racine, _ = _projet_recettes(tmp_path)
+    etat = _EtatProcessus(code_final=code_final)
+    _installer_environnement(monkeypatch, etat, stderr_attendu)
+    executeur = module_goose.ExeciteurGoose()
+
+    resultat = executeur.surveiller(_lancer(executeur, racine))
+
+    assert not resultat.succes
+    assert resultat.nature == nature
+
+
+def test_surveiller_borne_depassee_escalade_complete(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """§8.3/§8.4 — exécution sans terme : erreur technique + escalade complète
+    SIGTERM → grace bornée (0 s ici) → SIGKILL, crans tracés dans le motif (D16)."""
+    racine, _ = _projet_recettes(tmp_path)
+    etat = _EtatProcessus(code_final=None)  # ne se termine jamais seul
+    etat.ignores_term = True  # TERM ignoré — chemin SIGKILL forcé
+    signaux = _installer_environnement(monkeypatch, etat)
+    executeur = module_goose.ExeciteurGoose()
+
+    resultat = executeur.surveiller(
+        _lancer(executeur, racine, borne_execution_s="1", grace_period_s="0")
+    )
+
+    assert not resultat.succes and resultat.nature == NATURE_TECHNIQUE
+    assert "borne de durée dépassée" in (resultat.motif or "")
+    assert signaux == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+    assert "SIGKILL" in (resultat.motif or "")
+
+
+def test_arreter_escalade_gracieuse_puis_surveiller(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """§8.4/§8.5 — arrêt depuis l'interface : SIGTERM au groupe (gracieux, G2 mesuré
+    en 0,02 s), idempotence ; la résolution ultérieure est une interruption technique."""
+    racine, _ = _projet_recettes(tmp_path)
+    etat = _EtatProcessus(code_final=None)  # ne se termine pas seul — TERM le tue
+    signaux = _installer_environnement(monkeypatch, etat)
+    executeur = module_goose.ExeciteurGoose()
+
+    handle = _lancer(executeur, racine)
+    executeur.arreter(handle)
+    executeur.arreter(handle)  # idempotence (§8.5)
+
+    assert signaux == [(4242, signal.SIGTERM)]
+    resultat = executeur.surveiller(handle)
+    assert not resultat.succes and resultat.nature == NATURE_TECHNIQUE
+    assert "interruption par arrêt (§8.5)" in (resultat.motif or "")
+    assert "SIGTERM au groupe" in (resultat.motif or "")
+
+
+def test_escalade_vivant_apres_sigkill_arbitrage(tmp_path: Path, monkeypatch) -> None:
+    racine, _ = _projet_recettes(tmp_path)
+    etat = _EtatProcessus(code_final=None)
+    etat.inassimilable = True  # vivant après SIGKILL — arbitrage propriétaire (§8.5)
+    signaux = _installer_environnement(monkeypatch, etat)
+    executeur = module_goose.ExeciteurGoose()
+
+    handle = _lancer(executeur, racine, grace_period_s="0")
+    executeur.arreter(handle)
+
+    assert signaux == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+    resultat = executeur.surveiller(handle)
+    assert "arbitrage propriétaire requis" in (resultat.motif or "")
+
+
+def test_surveiller_handle_inconnu() -> None:
+    resultat = module_goose.ExeciteurGoose().surveiller("goose-inexistant")
+
+    assert not resultat.succes and resultat.nature == NATURE_TECHNIQUE
+
+
+def test_arreter_handle_inconnu_est_un_noop() -> None:
+    module_goose.ExeciteurGoose().arreter("goose-inexistant")  # aucune exception
+
+
+def test_lancer_sans_racine_projet() -> None:
+    executeur = module_goose.ExeciteurGoose()
+
+    with pytest.raises(ErreurExecution) as excinfo:
+        executeur.lancer("recette-demo@v1", Path("/tmp/x"), {})
+
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+
+
+def test_lancer_version_inferieure_plancher(tmp_path: Path, monkeypatch) -> None:
+    racine, _ = _projet_recettes(tmp_path)
+    etat = _EtatProcessus()
+    _installer_environnement(monkeypatch, etat, version="goose 1.50.0")
+    executeur = module_goose.ExeciteurGoose()
+
+    with pytest.raises(ErreurExecution) as excinfo:  # D38 pt 1 — plancher vérifié
+        _lancer(executeur, racine)
+
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+
+
+# -- Sélection du moteur (D38) et câblage de l'activité RunRecipe ------------------
+
+
+def test_executeur_en_service_selection_par_configuration() -> None:
+    assert activites._executeur_en_service(FactorySettings()) is activites.EXECUTEUR
+    reglages = FactorySettings(execution=ExecutionReglages(moteur="goose"))
+    assert activites._executeur_en_service(reglages) is activites.EXECUTEUR_GOOSE
+
+
+def test_moteur_config_valide() -> None:
+    assert ExecutionReglages().moteur == "factice"  # D38 — Tier 1 CI par défaut
+    with pytest.raises(ValidationError):
+        ExecutionReglages(moteur="piège")  # D7 — ensemble clos, clé inconnue refusée
+
+
+@pytest.fixture()
+def projet_goose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    racine = tmp_path / "demo"
+    for position in Position:
+        (racine / str(position)).mkdir(parents=True)
+    dossier = racine / "ready" / "f"
+    dossier.mkdir()
+    (dossier / "feature.yaml").write_text(
+        serialiser(FeatureYaml(description="d", criteres_acceptation=["c"])), encoding="utf-8"
+    )
+    reglages = Settings(
+        factory=FactorySettings(
+            workflow=WorkflowGlobal(recipes={Position.ANALYSIS: "recette-demo@v1"}),
+            execution=ExecutionReglages(moteur="goose"),
+            projets={"demo": ProjetInscrit(root=racine)},
+        )
+    )
+    monkeypatch.setattr(activites, "_reglages_factory", lambda: reglages.factory)
+    monkeypatch.setattr(activites, "_racine", lambda slug: racine)
+    return racine
+
+
+class _EspionGoose:
+    """Exécuteur espion — enregistre les paramètres et fournit des métadonnées §8.2."""
+
+    nom = "goose-espion"
+
+    def __init__(self) -> None:
+        self.parametres_recus: dict[str, str] = {}
+        self.reference_recue: str | None = None
+
+    def lancer(
+        self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+    ) -> str:
+        self.reference_recue = reference
+        self.parametres_recus = dict(parametres)
+        return "goose-espion-1"
+
+    def surveiller(self, handle: str) -> ResultatExecution:
+        return ResultatExecution(succes=True)
+
+    def metadonnees(self, handle: str) -> dict[str, Any]:
+        return {"pid": 111, "pgid": 222, "goose_version": "goose 9.9.9"}
+
+
+def test_run_recipe_selectionne_goose_et_epigne_metadonnees(
+    projet_goose: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    racine = projet_goose
+    espion = _EspionGoose()
+    monkeypatch.setattr(activites, "EXECUTEUR_GOOSE", espion)
+
+    resultat = asyncio.run(activites.run_recipe("demo", "f", Position.ANALYSIS.value))
+
+    assert resultat["succes"] is True
+    assert espion.reference_recue == "recette-demo@v1"
+    # Paramètres épinglés — racine projet (D42) + bornes C5 à la source du lanceur.
+    assert espion.parametres_recus["racine_projet"] == str(racine)
+    assert espion.parametres_recus["borne_execution_s"] == "7200"
+    assert espion.parametres_recus["grace_period_s"] == "60"
+    # runs/<run-id>.json — pid/pgid/version épinglés (§8.2/D38).
+    (seul,) = list((racine / ".orchestrator" / "runs").glob("*.json"))
+    contenu = json.loads(seul.read_text(encoding="utf-8"))
+    assert contenu["pid"] == 111 and contenu["pgid"] == 222
+    assert contenu["goose_version"] == "goose 9.9.9"
+    assert contenu["executer"] == "goose-espion"
+
+
+def test_run_recipe_erreur_amorcage_fonctionnelle(
+    projet_goose: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _EspionEnErreur(_EspionGoose):
+        def lancer(
+            self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+        ) -> str:
+            raise ErreurExecution("Recipe introuvable (D42)", NATURE_FONCTIONNELLE)
+
+    monkeypatch.setattr(activites, "EXECUTEUR_GOOSE", _EspionEnErreur())
+
+    resultat = asyncio.run(activites.run_recipe("demo", "f", Position.ANALYSIS.value))
+
+    # Échec d'amorçage déterministe — acheminement §8.4 (blocked), pas un rejeu.
+    assert resultat["succes"] is False
+    assert resultat["nature"] == NATURE_FONCTIONNELLE
+    assert "Recipe introuvable" in resultat["motif"]

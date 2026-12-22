@@ -1,0 +1,357 @@
+"""Exécuteur réel — CLI Goose 1.57.0 (D38 ; porte G2 levée le 22 décembre 2026).
+
+Contrat d'invocation validé par le spike G2 (``docs/rapport-spike-g2.md``, six
+passages) : forme headless canonique ``goose run --recipe <chemin absolu>`` — le
+prompt est porté par le champ ``prompt:`` de la Recipe (``--text`` mutuellement
+exclusif avec ``--recipe``, code clap 2) ; le moteur tourne dans le dossier de la
+fonctionnalité (``cwd``). La référence épinglée D42 ``<bundle>@<libellé>[#<sha256>]``
+est résolue et revérifiée au lancement (D29).
+
+Classification §8.1 des issues (codes de sortie G2) :
+- **0** → succès ;
+- **< 0** (signal) ou borne de durée dépassée (§8.3/C5) → erreur **technique** —
+  escalade d'arrêt §8.4/§8.5, rejeu de l'étape entière (§8.3) ;
+- **2** (erreur d'usage CLI) ou échec de configuration de Recipe (« invalid »,
+  « missing field » — déterministe, le rejeu ne le résout pas) → échec
+  **fonctionnel** — acheminement §8.4 (blocked + intervention humaine) ;
+- autre **1** (fournisseur, réseau — transitoire) → erreur **technique**.
+
+Cycle de vie (conception §8.2/§8.4) : lancement en **groupe de processus dédié**
+(``start_new_session``), terminaison par ``killpg`` (arbre complet, Subrecipes
+comprises — §6.2/D25) ; escalade SIGTERM au groupe → grace bornée
+(``grace_period_s``, C5) → SIGKILL ; chaque cran est tracé dans le motif du
+résultat (D16 — sans identité d'acteur). La réconciliation au redémarrage (§8.5)
+est un mécanisme diffré — il n'appartient pas à E10.7.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import signal
+import subprocess
+import tempfile
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from orchestrator.executors.contrat import (
+    NATURE_FONCTIONNELLE,
+    NATURE_TECHNIQUE,
+    ErreurExecution,
+    ResultatExecution,
+)
+from orchestrator.features.recipes import (
+    DOSSIER_RECIPES,
+    POINT_ENTREE,
+    motif_libelle,
+    motif_nom_bundle,
+)
+
+#: Plancher de version Goose (D38 pt 1) — consignée à chaque lancement ; une version
+#: lisible inférieure est un échec fonctionnel (montée de version = événement gouverné).
+PLANCHER_GOOSE = "1.57.0"
+
+#: Motifs stderr signalant une configuration de Recipe déterministe (G2 — erreurs
+#: explicites en une ligne) : le rejeu ne les résout pas → échec fonctionnel (§8.4).
+MOTIFS_CONFIGURATION = ("invalid", "missing field")
+
+#: Valeurs de repli des bornes C5 si les paramètres sont absents ou illisibles —
+#: identiques aux défauts de configuration (D43, valeurs provisoires).
+_BORNE_REPLI_S = 7_200
+_GRACE_REPLIE_S = 60
+
+#: Format d'une version sémantique lisible dans ``goose --version``.
+_PATTERNE_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+#: Longueur du tail stderr consigné au motif — une ligne suffit (G2).
+_LONGUEUR_MOTIF = 160
+
+#: Attente défensive après SIGKILL — l'arrêt forcé est immédiat (bornée §8.5).
+_ATTENTE_SIGKILL_S = 15
+
+
+@dataclass(frozen=True)
+class _Execution:
+    """État d'un lancement en cours — métadonnées §8.2 (pid, pgid, version Goose)."""
+
+    processus: subprocess.Popen[bytes]
+    pid: int
+    pgid: int
+    reference: str
+    goose_version: str | None
+    borne_execution_s: int
+    grace_period_s: int
+    sortie: Path  # capture temporisée — stdout stream-json (bannière filtrée, O3)
+    erreurs: Path  # capture temporisée — stderr (tail consigné au motif, D25)
+
+
+def resoudre_reference(reference: str, racine_projet: Path) -> tuple[Path, str]:
+    """D42/D29 — résout ``<bundle>@<libellé>[#<sha256>]`` en chemin absolu du point
+    d'entrée et calcule (ou revérifie) l'empreinte SHA-256.
+
+    Toute défaillance de résolution est **déterministe** : ``ErreurExecution``
+    fonctionnelle (le rejeu ne la résout pas — §8.4 blocked + intervention humaine).
+    Le motif n'expose jamais de chemin filesystem (convention E8.1)."""
+    corps, dièse, empreinte = reference.partition("#")
+    bundle, arobase, libelle = corps.partition("@")
+    if not arobase:
+        raise ErreurExecution(
+            f"référence « {reference} » sans « @ » — format D42 <bundle>@<libellé>",
+            NATURE_FONCTIONNELLE,
+        )
+    for nom, motif in ((bundle, motif_nom_bundle(bundle)), (libelle, motif_libelle(libelle))):
+        if not nom or motif is not None:
+            raise ErreurExecution(
+                f"référence « {reference} » invalide (D42) : "
+                f"{motif if motif is not None else 'nom absent'}",
+                NATURE_FONCTIONNELLE,
+            )
+    chemin = racine_projet / DOSSIER_RECIPES / bundle / libelle / POINT_ENTREE
+    if not chemin.is_file():
+        raise ErreurExecution(
+            f"Recipe introuvable : « {bundle}@{libelle} » absent du dossier "
+            f"{DOSSIER_RECIPES}/ (D42)",
+            NATURE_FONCTIONNELLE,
+        )
+    empreinte_calculee = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    if dièse and empreinte != empreinte_calculee:
+        raise ErreurExecution(
+            f"empreinte divergente pour « {bundle}@{libelle} » — référence épinglée "
+            "violée (D29)",
+            NATURE_FONCTIONNELLE,
+        )
+    return chemin, empreinte_calculee
+
+
+def _version_goose() -> str | None:
+    """``goose --version`` (D38 pt 1) — version brute consignée ; ``None`` si le
+    binaire est injoignable ou la sortie illisible (le plancher n'est alors pas
+    vérifié — on ne bloque jamais sur une lecture impossible)."""
+    try:
+        resultat = subprocess.run(  # noqa: S603 — plancher de version (D38 pt 1)
+            ["goose", "--version"], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if resultat.returncode != 0:
+        return None
+    return (resultat.stdout or "").strip() or None
+
+
+def _verifier_plancher(version: str | None) -> None:
+    """D38 pt 1 — une version lisible inférieure au plancher est un échec
+    fonctionnel : la montée de version est un événement gouverné, pas un rejeu."""
+    if version is None:
+        return
+    trouvee = _PATTERNE_VERSION.search(version)
+    plancher = _PATTERNE_VERSION.search(PLANCHER_GOOSE)
+    if trouvee is None or plancher is None:
+        return  # illisible — consignée telle quelle, sans blocage sur lecture
+    if tuple(int(x) for x in trouvee.groups()) < tuple(int(x) for x in plancher.groups()):
+        raise ErreurExecution(
+            f"version Goose « {trouvee.group()} » inférieure au plancher D38 "
+            f"« {PLANCHER_GOOSE} » — montée de version gouvernée",
+            NATURE_FONCTIONNELLE,
+        )
+
+
+def _entier(brut: str | None, repli: int) -> int:
+    """Paramètre entier (``parametres`` est un ``dict[str, str]``) — repli C5 sur
+    valeur absente ou illisible (jamais enterrée dans le code : D43)."""
+    try:
+        return int(brut) if brut else repli  # type: ignore[arg-type]
+    except ValueError:
+        return repli
+
+
+def _tail_stderr(chemin: Path) -> str:
+    """Dernière ligne non vide de stderr, tronquée — motif consigné (G2 : erreurs
+    explicites en une ligne). Les classes d'erreur restantes de Goose ne portent
+    pas de chemin filesystem (convention E8.1 respectée)."""
+    try:
+        texte = chemin.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    lignes = [ligne for ligne in texte.splitlines() if ligne.strip()]
+    return (lignes[-1] if lignes else "")[:_LONGUEUR_MOTIF]
+
+
+class ExeciteurGoose:
+    """Implémentation réelle du contrat §8.1 (D43) — cycle de vie processus complet :
+    groupe dédié, escalade bornée §8.5, métadonnées de suivi §8.2."""
+
+    nom = "goose"
+
+    def __init__(self) -> None:
+        self._en_cours: dict[str, _Execution] = {}
+        self._arretes: dict[str, str] = {}  # handle → crans de l'escalade (§8.4)
+
+    def lancer(
+        self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+    ) -> str:
+        brut_racine = parametres.get("racine_projet")
+        if not brut_racine:
+            raise ErreurExecution(
+                "paramètre « racine_projet » absent — résolution D42 impossible",
+                NATURE_FONCTIONNELLE,
+            )
+        chemin, _empreinte = resoudre_reference(reference, Path(brut_racine))
+
+        version = _version_goose()
+        _verifier_plancher(version)  # D38 pt 1 — plancher consigné et vérifié
+
+        borne = _entier(parametres.get("borne_execution_s"), _BORNE_REPLI_S)
+        grace = _entier(parametres.get("grace_period_s"), _GRACE_REPLIE_S)
+
+        descriptor_sortie, nom_sortie = tempfile.mkstemp(prefix="goose-", suffix=".sortie.log")
+        descriptor_erreurs, nom_erreurs = tempfile.mkstemp(prefix="goose-", suffix=".erreurs.log")
+        try:
+            processus = subprocess.Popen(  # noqa: S603 — invocation canonique G2
+                ["goose", "run", "--recipe", str(chemin)],
+                stdout=descriptor_sortie,
+                stderr=descriptor_erreurs,
+                cwd=str(dossier_fonctionnalite),  # contrat : dossier de la fonctionnalité
+                start_new_session=True,  # §8.2 — groupe dédié (pgid == pid de l'enfant)
+            )
+        except OSError as exc:  # binaire disparu entre la version et le lancement
+            raise ErreurExecution(
+                f"lancement du processus Goose impossible ({type(exc).__name__})",
+                NATURE_TECHNIQUE,
+            ) from exc
+        finally:
+            os.close(descriptor_sortie)  # l'enfant a dupliqué ses descripteurs (§8.2)
+            os.close(descriptor_erreurs)
+
+        handle = f"goose-{uuid.uuid4()}"
+        self._en_cours[handle] = _Execution(
+            processus=processus,
+            pid=processus.pid,
+            pgid=os.getpgid(processus.pid),  # garde §8.2 — anti-réutilisation de PID
+            reference=reference,
+            goose_version=version,
+            borne_execution_s=borne,
+            grace_period_s=grace,
+            sortie=Path(nom_sortie),
+            erreurs=Path(nom_erreurs),
+        )
+        return handle
+
+    def surveiller(self, handle: str) -> ResultatExecution:
+        execution = self._en_cours.pop(handle, None)
+        if execution is None:
+            return ResultatExecution(
+                succes=False, nature=NATURE_TECHNIQUE, motif="handle inconnu ou déjà résolu"
+            )
+        crans_arret = self._arretes.pop(handle, None)
+        if crans_arret is not None:  # arrêt demandé avant résolution (§8.5)
+            return ResultatExecution(
+                succes=False,
+                nature=NATURE_TECHNIQUE,
+                motif=f"interruption par arrêt (§8.5) — {crans_arret}",
+            )
+        try:
+            code = execution.processus.wait(timeout=execution.borne_execution_s)
+        except subprocess.TimeoutExpired:
+            # §8.3 — exécution sans terme : erreur technique + escalade d'arrêt (§8.4).
+            crans = self._escalader(execution)
+            self._nettoyer(execution)
+            return ResultatExecution(
+                succes=False,
+                nature=NATURE_TECHNIQUE,
+                motif=(
+                    f"borne de durée dépassée ({execution.borne_execution_s} s) — {crans}"
+                ),
+            )
+        motif_stderr = _tail_stderr(execution.erreurs)  # avant nettoyage des captures
+        self._nettoyer(execution)
+
+        if code == 0:
+            return ResultatExecution(succes=True)
+        if code < 0:  # interrompu par un signal — §8.1 « interruption »
+            return ResultatExecution(
+                succes=False,
+                nature=NATURE_TECHNIQUE,
+                motif=f"processus interrompu par le signal {-code} (§8.1)",
+            )
+        if code == 2:  # erreur d'usage CLI — déterministe (G2, quatrième passage)
+            return ResultatExecution(
+                succes=False,
+                nature=NATURE_FONCTIONNELLE,
+                motif=f"erreur d'usage CLI (code 2) : {motif_stderr}",
+            )
+        basse = motif_stderr.lower()
+        if any(motif in basse for motif in MOTIFS_CONFIGURATION):
+            # Configuration de Recipe invalide — déterministe : le rejeu ne la résout
+            # pas, l'intervention humaine corrige la référence épinglée (§8.4).
+            return ResultatExecution(
+                succes=False,
+                nature=NATURE_FONCTIONNELLE,
+                motif=f"configuration de Recipe invalide : {motif_stderr}",
+            )
+        return ResultatExecution(  # fournisseur, réseau — transitoire (§8.1)
+            succes=False,
+            nature=NATURE_TECHNIQUE,
+            motif=f"échec d'exécution (code {code}) : {motif_stderr}",
+        )
+
+    def arreter(self, handle: str) -> None:
+        """§8.4/§8.5 — terminaison assurée : escalade gracieuse → forcée sur le
+        groupe. Chaque cran est tracé dans le motif du résultat (D16 — sans identité
+        d'acteur). Idempotent ; un handle inconnu est un no-op."""
+        if handle in self._arretes:
+            return  # déjà escaladé — idempotence (§8.5)
+        execution = self._en_cours.get(handle)
+        if execution is None:
+            return  # rien à arrêter (déjà résolu ou jamais lancé) — no-op
+        self._arretes[handle] = self._escalader(execution)
+
+    def metadonnees(self, handle: str) -> dict[str, Any]:
+        """§8.2 — métadonnées de suivi technique (pid, pgid, version Goose) pour
+        ``runs/<run-id>.json`` ; dictionnaire vide si le handle est inconnu."""
+        execution = self._en_cours.get(handle)
+        if execution is None:
+            return {}
+        return {
+            "pid": execution.pid,
+            "pgid": execution.pgid,
+            "goose_version": execution.goose_version,
+        }
+
+    def _escalader(self, execution: _Execution) -> str:
+        """§8.4 — SIGTERM au groupe → grace bornée (C5) → SIGKILL ; crans tracés
+        dans le motif retourné (D16). G2 : terminaison gracieuse mesurée en 0,02 s —
+        la grace provisoire de 60 s est une borne confortable (C5 validée)."""
+        try:
+            os.killpg(execution.pgid, signal.SIGTERM)
+        except ProcessLookupError:  # déjà terminé — cran tracé quand même (D16)
+            return "SIGTERM au groupe : processus déjà terminé"
+        debut = time.monotonic()
+        try:
+            execution.processus.wait(timeout=execution.grace_period_s)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(execution.pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                return "SIGTERM sans effet — processus terminé entre les deux crans"
+            try:
+                execution.processus.wait(timeout=_ATTENTE_SIGKILL_S)  # borné (§8.5)
+            except subprocess.TimeoutExpired:
+                return (
+                    f"SIGTERM sans effet dans la grace ({execution.grace_period_s} s) — "
+                    "vivant après SIGKILL : arbitrage propriétaire requis"
+                )
+            return (
+                f"SIGTERM sans effet dans la grace ({execution.grace_period_s} s) — "
+                f"SIGKILL au groupe, terminaison en {time.monotonic() - debut:.2f} s"
+            )
+        return f"SIGTERM au groupe — terminaison en {time.monotonic() - debut:.2f} s"
+
+    def _nettoyer(self, execution: _Execution) -> None:
+        """Captures temporisées supprimées — jetables (§8.2 : la mémoire indépendante
+        demeure le journal, D25)."""
+        execution.sortie.unlink(missing_ok=True)
+        execution.erreurs.unlink(missing_ok=True)

@@ -42,6 +42,19 @@ class ResultatExecution:
             raise ValueError("un échec est classé technique ou fonctionnel (§8.1)")
 
 
+class ErreurExecution(Exception):
+    """Échec **au lancement**, classé §8.1 dès l'amorçage — avant tout processus
+    (résolution de référence D42, environnement Goose). ``nature`` guide l'acheminement
+    aval : technique → rejeu Temporal dans l'étape ; fonctionnel → §8.4 (blocked +
+    intervention humaine). Levée par l'exécuteur réel ; le factice n'en a pas besoin
+    (ses échecs sont résolus par ``surveiller``)."""
+
+    def __init__(self, motif: str, nature: str) -> None:
+        super().__init__(motif)
+        self.motif = motif
+        self.nature = nature
+
+
 @runtime_checkable
 class ExecuteurRecipe(Protocol):
     """Contrat minimal d'exécuteur (conception §8.1) — implémentations : E10.5 factice,

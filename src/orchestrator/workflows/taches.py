@@ -22,8 +22,9 @@ class ExecutionTask(BaseModel):
     Critères et mode sont **épinglés au lancement** (D30) : les critères d'acceptation
     gelés de la fonctionnalité (§4.3 — le squelette §7.1 par type arrive en E10.8) ; la
     référence de Recipe vient de la configuration validée (D37/D42). ``executer`` porte
-    l'identité de l'exécuteur (D38) ; ``goose_version`` n'est renseignée que par
-    l'exécuteur réel (E10.7, après le spike G2).
+    l'identité de l'exécuteur (D38) ; les métadonnées de processus (``goose_version``,
+    ``pid``, ``pgid`` — §8.2) ne sont renseignées que par l'exécuteur réel (E10.7,
+    porte G2 levée).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -37,6 +38,8 @@ class ExecutionTask(BaseModel):
     mode: ModeValidation  # épinglé au lancement (D30) — matrice §7.2
     executer: str  # identité de l'exécuteur (D38) — « factice » en E10.5
     goose_version: str | None = None  # D38 — consignée à chaque lancement (exécuteur réel)
+    pid: int | None = None  # §8.2 — exécuteur réel uniquement (garde anti-réutilisation)
+    pgid: int | None = None  # §8.2 — groupe de processus (termination arbre, D25)
     debut: str | None = None  # UTC ISO-8601 Z — posé au démarrage (D25)
     fin: str | None = None  # UTC ISO-8601 Z — posé à la terminaison (D25)
     type_terminaison: str | None = None  # normale/anormale/forcée (§8.5/D25)
