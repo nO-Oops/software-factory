@@ -10,5 +10,6 @@ Aucun import Temporal ni Goose ici : les Phases 1–2 restent testables sans eux
 - :mod:`~orchestrator.features.graph` — graphe des transitions (§3.6, D13/D44) ;
 - :mod:`~orchestrator.features.feature` — entité fonctionnalité (§9.2) ;
 - :mod:`~orchestrator.features.projet` — lecteur ``project.yaml`` racine (D34) ;
-- :mod:`~orchestrator.features.recipes` — reconnaissance du dossier ``recipes/`` (D37/D42).
+- :mod:`~orchestrator.features.recipes` — reconnaissance du dossier ``recipes/`` (D37/D42) ;
+- :mod:`~orchestrator.features.mouvements` — moteur de déplacements contrôlés (§9.3/§11, E10.2).
 """
