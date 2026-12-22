@@ -345,6 +345,7 @@ async def _dispatch(
         if await lanceur.signaler(
             slug, nom, "reprise", {"intent_id": intention.intent_id}
         ):
+            _consigner_reprise(racine, intention)  # §8.4 — traçabilité de la reprise
             return ResultatConsommation("consomme")  # attente durable réveillée (§8.4/D21)
         # Redémarrage défensif : aucun workflow ouvert — nouvelle ouverture depuis la
         # position consignée (§8.4 ; D21 validé par la primitive à l'exécution).
@@ -361,6 +362,7 @@ async def _dispatch(
             return ResultatConsommation(
                 "rejete", "workflow déjà ouvert — exactement-fois natif (D12/D39)"
             )
+        _consigner_reprise(racine, intention)  # §8.4 — traçabilité de la reprise
         return ResultatConsommation("consomme", workflow_id=workflow_id)
 
     if intention.kind is NatureIntention.DESACTIVATION_ETAPE:
@@ -440,6 +442,24 @@ def _tracer_rejet(racine: Path, intention: Intention, motif: str) -> None:
         )
     except (OSError, StorageError):  # la trace ne bloque jamais le rejet — fichier en rejected/
         logger.exception("traçage du rejet de l'intention « %s » impossible", intention.intent_id)
+
+
+def _consigner_reprise(racine: Path, intention: Intention) -> None:
+    """§8.4 — traçabilité : chaque reprise est journalisée (« Reprises »), avec la date
+    et la nature, sans identité d'acteur (D16). Aucune clé ``autorisation`` : cet
+    événement **constate** la reprise consommée, il ne l'autorise pas — l'autorisation
+    vient de l'interface (passe 6 du scanner) et n'est pas redétectée ici (§10)."""
+    try:
+        EcrivainJournal(racine).consigner(
+            CategorieJournal.REPRISES,
+            intention.feature,
+            nature="deblocage",
+            intent_id=intention.intent_id,
+        )
+    except (OSError, StorageError):  # trace non bloquante — le mouvement reste journalisé
+        logger.exception(  # (D24 dans MoveFolder) — la reprise ne doit pas boucler
+            "traçage de la reprise « %s » impossible", intention.intent_id
+        )
 
 
 async def consommer_intention(

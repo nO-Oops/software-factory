@@ -95,3 +95,64 @@ def test_move_folder_sans_gel_hors_analysis(projet: tuple[Path, Settings]) -> No
     assert resultat == {"source": "specifications", "cible": "architecture"}
     gels = [e for e in _journal(racine) if "fige" in e.get("donnees", {})]
     assert gels == []  # aucun gel hors analysis (D41)
+
+
+# -- ValidateStep — table du §8.4 cellule par cellule : routage de l'échec (§7.2) -----
+#
+# §7.2 — « un échec de contrôle automatique est un échec fonctionnel » : le routage
+# précède les portes humaines (le workflow ne demande d'approbation que sur résultat
+# valide). En test, la suite rouge suit le chemin désigné correction (§3.3) ; hors
+# test (§8.4), None ⇒ le workflow bloque (aucune relance automatique). Les cellules
+# comportementales complètes sont exercées sur le serveur réel (test_reprises_integration).
+
+
+@pytest.mark.parametrize(
+    ("etape", "attendue"),
+    [
+        (Position.ANALYSIS, None),  # §8.4 — échec hors test → blocked (workflow)
+        (Position.SPECIFICATIONS, None),  # idem — cellule par cellule de la table
+        (Position.ARCHITECTURE, None),  # idem
+        (Position.DEVELOPMENT, None),  # idem
+        (Position.TEST, Position.CORRECTION.value),  # §3.3 — chemin désigné (suite rouge)
+        (Position.CORRECTION, None),  # §8.4 — échec en correction → blocked (pas de boucle)
+        (Position.DELIVERY, None),  # D17 — ancre humaine ; le workflow gère completed
+    ],
+)
+def test_validate_step_echec_fonctionnel_route_par_position(
+    projet: tuple[Path, Settings], etape: Position, attendue: str | None
+) -> None:
+    racine, _ = projet
+    (racine / "ready" / "f").rename(racine / etape.value / "f")  # la fonctionnalité à l'étape
+
+    resultat = asyncio.run(activites.validate_step("demo", "f", etape.value, False))
+
+    assert resultat["deterministe_valide"] is False  # §7.2 — échec = fonctionnel
+    assert resultat["prochaine_etape"] == attendue
+
+
+@pytest.mark.parametrize(
+    ("etape", "attendue"),
+    [
+        (Position.ANALYSIS, Position.SPECIFICATIONS.value),  # chaîne §3.2
+        (Position.SPECIFICATIONS, Position.ARCHITECTURE.value),  # idem
+        (Position.ARCHITECTURE, Position.DEVELOPMENT.value),  # idem
+        (Position.DEVELOPMENT, Position.TEST.value),  # idem
+        (Position.TEST, Position.DELIVERY.value),  # §3.3 — suite verte
+        (Position.CORRECTION, Position.TEST.value),  # §3.3 — retour OBLIGATOIRE en test
+        (Position.DELIVERY, None),  # D17/§7.4 — l'approbation mène à completed (workflow)
+    ],
+)
+def test_validate_step_succes_route_par_position(
+    projet: tuple[Path, Settings], etape: Position, attendue: str | None
+) -> None:
+    # Succès déterministe = Recipe conclue + livrable marqueur présent (plancher §7 —
+    # le squelette par type de tâche est le livrable d'E10.8).
+    racine, _ = projet
+    (racine / "ready" / "f").rename(racine / etape.value / "f")
+    dossier = racine / etape.value / "f"  # rebound après le déplacement
+    (dossier / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
+
+    resultat = asyncio.run(activites.validate_step("demo", "f", etape.value, True))
+
+    assert resultat["deterministe_valide"] is True
+    assert resultat["prochaine_etape"] == attendue

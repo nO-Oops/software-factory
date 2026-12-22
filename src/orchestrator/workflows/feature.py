@@ -11,7 +11,10 @@ Déroulé nominal (§7.2) : ``MoveFolder(étape) → RunRecipe(recipe épinglée
 ValidateStep(modes §7.2)`` ; validation OK → arc suivant (graphe effectif rechargé à
 chaque borne, §3.5/D20) ; ``test`` non concluant → correction puis retour obligatoire en
 ``test`` (§3.3, boucle sans borne) ; échec fonctionnel ou refus humain → ``blocked`` +
-attente durable ; erreur technique → rejeu Temporal dans l'étape (interdiction 5).
+attente durable — §7.2 : un échec de contrôle automatique est un échec fonctionnel, le
+routage (§3.3/§8.4) précède les portes humaines qui ne s'ouvrent que sur résultat
+valide (« mixte : contrôles automatiques **précèdent** l'approbation humaine ») ;
+erreur technique → rejeu Temporal dans l'étape (interdiction 5).
 ``delivery`` approvisionné → signal d'approbation humaine → ``MoveFolder(completed)``
 **précède la clôture** (D17/§7.4). Annulation (§4.5/D22) : terminaison normale d'une
 Recipe en cours, puis ``MoveFolder(cancelled)`` et clôture — l'arrêt global est levé si
@@ -133,12 +136,8 @@ class FeatureWorkflow:
 
             if self._desactivation:  # §3.5/D21 — étape désactivée : blocage après la Recipe
                 self._desactivation = None
-                await self._deplacer(
-                    slug, nom, Position.BLOCKED, raison="étape désactivée (§3.5/D21)"
-                )
-                if (
-                    await self._attendre_deblocage_ou_annulation(slug, nom, position)
-                    == "cancelled"
+                if await self._bloquer_et_attendre(
+                    slug, nom, position, "étape désactivée (§3.5/D21)"
                 ):
                     return "cancelled"
                 continue  # rejeu complet de l'étape rejouée (§8.3)
@@ -152,8 +151,27 @@ class FeatureWorkflow:
                 ),
             )
 
+            # §7.2 — « un échec de contrôle automatique est un échec fonctionnel » : le
+            # routage précède les portes humaines (« mixte : contrôles automatiques
+            # **précèdent** l'approbation humaine »). En test, une suite rouge passe en
+            # correction sans porte (§3.3) ; hors test (§8.4), blocked + attente
+            # durable — aucun chemin neuf n'est créé, aucune reprise automatique.
+            if not validation["deterministe_valide"]:
+                prochaine = validation.get("prochaine_etape")
+                if prochaine:  # test non concluant → correction (§3.3, retour obligatoire)
+                    await self._deplacer(slug, nom, Position(prochaine))
+                    position = Position(prochaine)
+                    continue
+                # Échec fonctionnel hors test (§8.4) → blocked + attente durable.
+                if await self._bloquer_et_attendre(
+                    slug, nom, position, f"échec fonctionnel en « {position.value} » (§8.4)"
+                ):
+                    return "cancelled"
+                continue
+
             # Portes humaines (matrice §7.2 — l'ancre de delivery est humaine, D30) :
-            # attente durable sur signaux ; l'annulation interrompt aussi la porte.
+            # sur résultat valide uniquement (§7.2/§7.3 — l'appréciation porte sur le
+            # résultat global) ; attente durable sur signaux, l'annulation interrompt.
             if validation["mode"] in ("humain", "mixte"):
                 await workflow.wait_condition(
                     lambda: self._approbation or self._refus or self._annulation
@@ -162,40 +180,14 @@ class FeatureWorkflow:
                     await self._deplacer(slug, nom, Position.CANCELLED)
                     return "cancelled"
 
-            if self._refus:  # §7.4 — refus humain → blocked (ORIGINES_BLOCAGE, D21)
+            if self._refus:  # §7.3/§7.4 — refus humain → blocked (ORIGINES_BLOCAGE, D21)
                 self._refus = False
                 self._approbation = False
-                await self._deplacer(
-                    slug, nom, Position.BLOCKED, raison="refus humain (§7.4)"
-                )
-                if (
-                    await self._attendre_deblocage_ou_annulation(slug, nom, position)
-                    == "cancelled"
-                ):
+                if await self._bloquer_et_attendre(slug, nom, position, "refus humain (§7.4)"):
                     return "cancelled"
                 continue
 
             self._approbation = False  # porte consommée — la suivante repart proprement
-
-            if not validation["deterministe_valide"]:
-                prochaine = validation.get("prochaine_etape")
-                if prochaine:  # test non concluant → correction (§3.3, retour obligatoire)
-                    await self._deplacer(slug, nom, Position(prochaine))
-                    position = Position(prochaine)
-                    continue
-                # Échec fonctionnel hors test (§8.4) → blocked + attente durable.
-                await self._deplacer(
-                    slug,
-                    nom,
-                    Position.BLOCKED,
-                    raison=f"échec fonctionnel en « {position.value} » (§8.4)",
-                )
-                if (
-                    await self._attendre_deblocage_ou_annulation(slug, nom, position)
-                    == "cancelled"
-                ):
-                    return "cancelled"
-                continue
 
             if position is Position.DELIVERY:  # D17/§7.4 — le mouvement précède la clôture
                 await self._deplacer(slug, nom, Position.COMPLETED)  # ancre humaine (D30)
@@ -224,16 +216,23 @@ class FeatureWorkflow:
             retry_policy=_REESSAI_TECHNIQUE,  # dossier absent sous exécution : rejeu (§10.2)
         )
 
-    async def _attendre_deblocage_ou_annulation(
-        self, slug: str, nom: str, position_avant: Position
-    ) -> str:
-        """Attente durable en ``blocked`` — sortie unique sous autorisation humaine
-        explicite (§3.6/D21). Retourne ``"cancelled"`` ou ``"repris"``."""
-        self._reprise = None  # tout signal antérieur au blocage est périmé (D21)
+    async def _bloquer_et_attendre(
+        self, slug: str, nom: str, position_avant: Position, raison: str
+    ) -> bool:
+        """§8.4/D21 — mouvement vers ``blocked`` puis attente durable sous autorisation
+        humaine explicite (§3.6). Retourne ``True`` si l'annulation a interrompu (§4.5).
+
+        La péremption des signaux de reprise **précède le mouvement** : tout signal
+        antérieur au blocage est périmé (D21), tandis qu'un signal postérieur — seul
+        possible une fois le dossier en ``blocked`` (l'autorisation de reprise n'est
+        émise que depuis cette position, §8.4) — ne peut plus être avalé par la
+        fenêtre d'entrée dans l'attente durable."""
+        self._reprise = None  # signaux antérieurs au blocage périmés (D21)
+        await self._deplacer(slug, nom, Position.BLOCKED, raison=raison)
         await workflow.wait_condition(lambda: self._reprise is not None or self._annulation)
         if self._annulation:  # §4.5 — annulation depuis blocked : l'arrêt global est levé
             await self._deplacer(slug, nom, Position.CANCELLED)
-            return "cancelled"
+            return True
         self._reprise = None  # signal consommé — une nouvelle autorisation sera requise
         await self._deplacer(slug, nom, position_avant)  # sortie vers la position consignée (D21)
-        return "repris"
+        return False

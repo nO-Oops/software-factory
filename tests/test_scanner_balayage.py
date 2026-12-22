@@ -469,6 +469,24 @@ def test_reprise_refusee_si_pas_physiquement_en_blocked(tmp_path: Path) -> None:
     assert NatureIntention.REPRISE_BLOQUEE not in _especes(rapport)
 
 
+@pytest.mark.parametrize(
+    "position", [Position.BACKLOG, Position.READY, Position.COMPLETED, Position.CANCELLED]
+)
+def test_reprise_sans_objet_cellules_na_de_la_table_84(
+    tmp_path: Path, position: Position
+) -> None:
+    # E10.6 — §8.4 table, cellules « sans objet » : backlog/ready (non engagées),
+    # completed/cancelled (terminaux). Une autorisation non soldée hors blocked ne
+    # déclenche jamais de reprise — l'autorité filesystem reste blocked (D40/TOCTOU).
+    # En ready, la cellule « redevient électible au prochain tick » relève de la
+    # passe 7 (élection), jamais d'une intention REPRISE_BLOQUEE.
+    racine = _projet(tmp_path)
+    _deposer(racine, "f", position, description="d", criteres=["c"])
+    _autorisation_deblocage(racine, "f")  # autorisation non soldée…
+    rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
+    assert NatureIntention.REPRISE_BLOQUEE not in _especes(rapport)
+
+
 # ---------------------------------------------------------------------------
 # Constats persistants (§12/D31) — une fois jusqu'à résolution, sans répétition
 # ---------------------------------------------------------------------------

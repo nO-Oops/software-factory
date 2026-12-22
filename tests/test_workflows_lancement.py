@@ -405,6 +405,41 @@ def test_reprise_sans_position_consignee_refusee(tmp_path: Path) -> None:
     assert resultat.statut == "rejete"  # (b) invariant — puis jamais de signal
 
 
+def test_reprise_consignee_aux_journaux_voie_signal(tmp_path: Path) -> None:
+    # E10.6 — §8.4 traçabilité : chaque reprise est journalisée (« Reprises »), avec
+    # la date et la nature, sans identité d'acteur (D16). Aucune clé ``autorisation`` :
+    # l'événement **constate** la reprise consommée, il ne l'autorise pas — la passe 6
+    # du scanner (détection de l'autorisation de l'interface) ne le redétectera pas.
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    lanceur = FauxLanceur(workflow_ouvert=True)
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "consomme"
+    (reprise,) = [e for e in _journal(racine) if e["categorie"] == "Reprises"]
+    assert reprise["fonctionnalite"] == "f"  # traçabilité par fonctionnalité (§12)
+    assert reprise["donnees"]["nature"] == "deblocage"  # la nature de l'interruption (§8.4)
+    assert reprise["donnees"]["intent_id"]  # traçabilité jusqu'à l'intention consommée
+    assert "autorisation" not in reprise["donnees"]  # constate, n'autorise pas
+
+
+def test_reprise_consignee_voie_redemarrage(tmp_path: Path) -> None:
+    # Voie du redémarrage défensif (historique perdu — §8.4) : même traçabilité,
+    # consignée après l'ouverture réussie du workflow (jamais sur un rejet).
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    lanceur = FauxLanceur(workflow_ouvert=False)
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "consomme" and len(lanceur.demarrages) == 1
+    reprises = [e for e in _journal(racine) if e["categorie"] == "Reprises"]
+    assert len(reprises) == 1 and reprises[0]["donnees"]["nature"] == "deblocage"
+
+
 # -- Désactivation d'étape (§3.5/D21) ------------------------------------------------------
 
 
