@@ -1,0 +1,103 @@
+"""Structure de la tâche d'exécution (D39 pt 5 / conception §7.4 — solde §6.2/D35)
+et contrat d'entrée du ``FeatureWorkflow`` (D7 — listes closes à tous les étages).
+
+La tâche ne touche pas au contrat ``feature.yaml`` (liste close, D23) ni aux catégories
+du §12 : elle est sérialisée dans les événements critiques « Démarrage et fin des
+exécutions » (§12/D25) et dans ``runs/<run-id>.json`` (suivi technique jetable, §8.2/D43).
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from orchestrator.config import ModeValidation
+from orchestrator.features.positions import Position
+
+
+class ExecutionTask(BaseModel):
+    """Un lancement porté par l'orchestrateur — §7.4/D39 pt 5.
+
+    Critères et mode sont **épinglés au lancement** (D30) : les critères d'acceptation
+    gelés de la fonctionnalité (§4.3 — le squelette §7.1 par type arrive en E10.8) ; la
+    référence de Recipe vient de la configuration validée (D37/D42). ``executer`` porte
+    l'identité de l'exécuteur (D38) ; ``goose_version`` n'est renseignée que par
+    l'exécuteur réel (E10.7, après le spike G2).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str  # uuid4 — unique par lancement
+    projet: str  # slug du registre (D33/D44) — jamais de parcours du dossier parent
+    fonctionnalite: str  # nom de dossier NFC (§4.1 — identifiant unique)
+    etape: Position
+    recipe_reference: str  # épinglée <bundle>@<libellé> (D37/D42) — config validée
+    criteres: list[str]  # critères d'acceptation gelés (§4.3) — épinglés au lancement (D30)
+    mode: ModeValidation  # épinglé au lancement (D30) — matrice §7.2
+    executer: str  # identité de l'exécuteur (D38) — « factice » en E10.5
+    goose_version: str | None = None  # D38 — consignée à chaque lancement (exécuteur réel)
+    debut: str | None = None  # UTC ISO-8601 Z — posé au démarrage (D25)
+    fin: str | None = None  # UTC ISO-8601 Z — posé à la terminaison (D25)
+    type_terminaison: str | None = None  # normale/anormale/forcée (§8.5/D25)
+
+    def vers_runs_json(self) -> str:
+        """JSON canonique pour ``runs/<run-id>.json`` — écriture atomique (§11.3)."""
+        return self.model_dump_json(indent=2)
+
+
+def nouvelle_tache(
+    *,
+    projet: str,
+    fonctionnalite: str,
+    etape: Position,
+    recipe_reference: str,
+    criteres: list[str],
+    mode: ModeValidation,
+    executer: str,
+) -> ExecutionTask:
+    """Fabrique une tâche — ``run_id`` uuid4, horodatages posés au démarrage/fin (D25)."""
+    return ExecutionTask(
+        run_id=str(uuid.uuid4()),
+        projet=projet,
+        fonctionnalite=fonctionnalite,
+        etape=etape,
+        recipe_reference=recipe_reference,
+        criteres=criteres,
+        mode=mode,
+        executer=executer,
+    )
+
+
+class DonneesLancement(BaseModel):
+    """Entrée du ``FeatureWorkflow`` — contrat clos (D7).
+
+    Deux ouvertures légitimes : l'**élection** (``position_initiale == ready``,
+    ``prochaine_etape`` = successeur de ``ready`` dans le graphe effectif au moment de la
+    consommation — décision prise à la consommation, §6.3) et le **redémarrage après
+    autorisation humaine** (``position_initiale == blocked``, ``pre_blocage`` = position
+    consignée au journal, D21/§8.4). ``borne_execution_s`` est épinglée au lancement
+    depuis la configuration (C5 — valeurs provisoires, jamais enterrées dans le code).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    slug: str
+    fonctionnalite: str  # nom de dossier NFC (§4.1)
+    position_initiale: Position
+    pre_blocage: Position | None = None  # requise si ouverture depuis blocked (D21)
+    prochaine_etape: Position | None = None  # requise si ouverture par élection (§6.3)
+    tick_id: str | None = None  # traçabilité — intention d'origine (§6.3)
+    borne_execution_s: int = Field(default=7_200, ge=1)  # C5 provisoire épinglée (D43)
+
+    @model_validator(mode="after")
+    def _coherence_ouverture(self) -> DonneesLancement:
+        if self.position_initiale is Position.BLOCKED and self.pre_blocage is None:
+            raise ValueError(
+                "redémarrage depuis blocked : position pré-blocage requise (D21/§8.4)"
+            )
+        if self.position_initiale is Position.READY and self.prochaine_etape is None:
+            raise ValueError(
+                "élection : prochaine étape requise — graphe effectif à la consommation (§6.3)"
+            )
+        return self

@@ -1,0 +1,433 @@
+"""Activités prédéfinies (D39 pt 4 / conception §7.3 — catalogue clos du §13).
+
+Aucune activité Git : aucune étape du cadrage courant n'en assigne (§13, conditionnel
+prospectif de D32). Chaque activité **relit la configuration à chaque appel** (§3.5/D20 —
+seule la dernière configuration effective s'applique ; les bornes d'étape rechargent le
+graphe effectif et épinglent critères/Recipes).
+
+Classification des erreurs (§8.1) : les défaillances techniques transitoires deviennent
+des ``ApplicationError`` **avec rejeu** (Temporal rejoue dans l'étape — interdiction 5 :
+un retry technique n'est pas une transition, §8.3 aucun état partiel sauvé) ; les refus
+légitimes (mouvement interdit, configuration incomplète) sont **non rejouables** — le
+workflow échoue visiblement, l'intervention humaine relève du §8.4 (E10.6+). Les messages
+n'exposent jamais de chemins filesystem (convention V1 E8.1).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import ValidationError
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+from orchestrator.config import MODES_PAR_DEFAUT, load_settings, resoudre_workflow
+from orchestrator.executors.contrat import NATURE_TECHNIQUE, ExecuteurRecipe
+from orchestrator.executors.factice import LIVRABLE_MARQUEUR, ExecuteurFactice
+from orchestrator.features.contract import decharger
+from orchestrator.features.graph import Arc, construire_graphe_effectif, voisins
+from orchestrator.features.mouvements import (
+    FonctionnaliteIntrouvableError,
+    MouvementRefuseError,
+    VerrouIndisponibleError,
+    deplacer_vers,
+    localiser,
+)
+from orchestrator.features.positions import Position
+from orchestrator.journal.ecrivain import EcrivainJournal
+from orchestrator.journal.evenements import (
+    CategorieJournal,
+    TypeFinExecution,
+    horodatage_courant,
+)
+from orchestrator.workflows.integrite import (
+    reconstruire,
+    remise_en_place,
+    traces_positions,
+)
+from orchestrator.workflows.taches import ExecutionTask, nouvelle_tache
+
+#: Exécuteur en service — point de bascule E10.7 : l'exécuteur réel (cycle de vie
+#: complet, groupe de processus, escalade §8.5) prend sa place derrière la porte G2
+#: (D38/D43). Le factice déterministe rend les scénarios testables sans Goose (Tier 1).
+EXECUTEUR: ExecuteurRecipe = ExecuteurFactice()
+
+
+def _reglages_factory() -> Any:
+    """Configuration relue à chaque appel (§3.5/D20) — jamais mise en cache."""
+    return load_settings().factory
+
+
+def _racine(slug: str) -> Path:
+    projet = _reglages_factory().projets.get(slug)  # type: ignore[arg-type]
+    if projet is None or not Path(projet.root).is_dir():
+        raise ApplicationError(
+            f"projet « {slug} » absent du registre ou racine manquante (D44)",
+            non_retryable=True,
+        )
+    return Path(projet.root)
+
+
+def _contrat(racine: Path, position: Position, nom: str) -> Any:
+    """Lit et valide ``feature.yaml`` à la position observée.
+
+    Absent ou non conforme : **erreur technique** — la disparition d'un dossier sous
+    exécution se manifeste ainsi (§10.2, retry Temporal dans l'étape) ; un contrat corrompu
+    est signalé par le scanner (constat D31) et réparé par l'humain, les rejeux restent
+    visibles en attendant.
+    """
+    chemin = racine / str(position) / nom / "feature.yaml"
+    try:
+        texte = chemin.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ApplicationError(
+            "feature.yaml illisible — erreur technique (§10.2, rejeu dans l'étape)"
+        ) from exc
+    try:
+        return decharger(texte)
+    except (ValidationError, yaml.YAMLError) as exc:
+        raise ApplicationError(
+            "feature.yaml non conforme au contrat clos (§9.4) — erreur technique"
+        ) from exc
+
+
+def _ecrire_run(racine: Path, tache: ExecutionTask) -> None:
+    """``runs/<run-id>.json`` — suivi technique jetable (§8.2/D43) ; écriture atomique
+    (temporaire + fsync + ``os.replace``, protections §11.3). La mémoire indépendante
+    demeure le journal (événements critiques D25) ; ``runs/`` n'est qu'un suivi."""
+    dossier = racine / ".orchestrator" / "runs"
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = dossier / f"{tache.run_id}.json"
+    descriptor, temporaire = tempfile.mkstemp(dir=str(dossier), prefix=".run-", suffix=".json")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
+            flux.write(tache.vers_runs_json())
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, chemin)
+    except BaseException:
+        Path(temporaire).unlink(missing_ok=True)
+        raise
+
+
+# -- JournalWrite ---------------------------------------------------------------
+
+
+@activity.defn
+async def journal_write(
+    slug: str, categorie: str, fonctionnalite: str | None, donnees: dict[str, Any]
+) -> None:
+    """Écriture JSONL générique (§12) — catégories critiques synchrones + fsync (D24/D25).
+    Ensemble clos : aucune catégorie neuve (D31 pt 5)."""
+
+    def _impl() -> None:
+        racine = _racine(slug)
+        try:
+            categorie_journal = CategorieJournal(categorie)
+        except ValueError as exc:
+            raise ApplicationError(
+                f"catégorie « {categorie} » inconnue (§12 — ensemble clos, D31)",
+                non_retryable=True,
+            ) from exc
+        EcrivainJournal(racine).consigner(categorie_journal, fonctionnalite, **donnees)
+
+    await asyncio.to_thread(_impl)
+
+
+# -- MoveFolder ------------------------------------------------------------------
+
+
+def deplacer_fonctionnalite(
+    racine: Path,
+    fonctionnalite: str,
+    cible: Position,
+    arcs: frozenset[Arc],
+    *,
+    raison: str | None = None,
+) -> dict[str, Any]:
+    """Primitive de mouvement **journal d'abord** (D24) avec gel D41 — partagée par
+    l'activité MoveFolder et le lanceur (correctif §5.1 : mouvement synchrone avant
+    l'ouverture du workflow, la garde TOCTOU (e) devient infaillible dans le même cycle).
+
+    Les erreurs du domaine sont levées telles quelles : l'activité MoveFolder les
+    classe (§8.1), le lanceur trace le rejet (§6.3). **Idempotente** : dossier déjà à
+    la position cible → no-op sans trace (D40 — le rejeu d'activité et le mouvement
+    synchrone du lanceur ne doivent jamais entrer en conflit ; ``deplacer_vers`` refuse
+    le mouvement vers la position courante, ce refus reste verrouillé par test)."""
+    source, _ = localiser(racine, fonctionnalite)  # garde-fous §11.3 — autorité à l'exécution
+    if source is cible:
+        return {"source": source.value, "cible": cible.value}  # idempotence — aucun mouvement
+    ecrivain = EcrivainJournal(racine)
+    # Journal d'abord (D24) — charge utile source/cible (convention de rejeu E10.4).
+    ecrivain.consigner(
+        CategorieJournal.DEPLACEMENTS_DOSSIERS,
+        fonctionnalite,
+        source=source.value,
+        cible=cible.value,
+    )
+    # D41/§4.3 — gel : photographie des exigences consignée sous « Transitions »
+    # à l'entrée dans analysis (source de la reconstruction §10.2).
+    if cible is Position.ANALYSIS:
+        contrat = _contrat(racine, source, fonctionnalite)
+        ecrivain.consigner(
+            CategorieJournal.TRANSITIONS,
+            fonctionnalite,
+            source=source.value,
+            cible=cible.value,
+            fige={
+                "description": contrat.description,
+                "criteres_acceptation": list(contrat.criteres_acceptation or []),
+            },
+        )
+    nouvelle = deplacer_vers(racine, fonctionnalite, cible, arcs, raison_blocage=raison)
+    return {"source": source.value, "cible": nouvelle.value}
+
+
+@activity.defn
+async def move_folder(
+    slug: str, fonctionnalite: str, cible: str, raison: str | None = None
+) -> dict[str, Any]:
+    """Primitive de mouvement détenue exclusivement par la SF (§9.3/D21) — **journal
+    d'abord** (D24 : aucun mouvement sans trace), puis ``rename`` atomique sous verrou
+    projet. L'entrée dans ``analysis`` consigne la photographie gelée (D41/§4.3).
+    Idempotente : dossier déjà à la position cible → no-op (rejeu d'activité, ou
+    mouvement synchrone déjà effectué par le lanceur — correctif §5.1)."""
+
+    def _impl() -> dict[str, Any]:
+        racine = _racine(slug)
+        workflow_resolu = resoudre_workflow(_reglages_factory(), slug)  # borne d'étape (§3.5/D20)
+        arcs = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
+        try:
+            position_cible = Position(cible)
+        except ValueError as exc:
+            raise ApplicationError(
+                f"position cible « {cible} » inconnue (§3.1)", non_retryable=True
+            ) from exc
+        try:
+            return deplacer_fonctionnalite(
+                racine, fonctionnalite, position_cible, arcs, raison=raison
+            )
+        except FonctionnaliteIntrouvableError as exc:  # disparition sous exécution — technique
+            raise ApplicationError(
+                "dossier absent — erreur technique (§10.2, rejeu dans l'étape)"
+            ) from exc
+        except VerrouIndisponibleError as exc:  # contention transitoire — technique, rejeu
+            raise ApplicationError(
+                "verrou projet indisponible — erreur technique (§8.1)"
+            ) from exc
+        except MouvementRefuseError as exc:  # refus légitime — non rejouable (§8.4, E10.6+)
+            raise ApplicationError(f"mouvement refusé : {exc}", non_retryable=True) from exc
+
+    return await asyncio.to_thread(_impl)
+
+
+# -- RunRecipe -------------------------------------------------------------------
+
+
+@activity.defn
+async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, Any]:
+    """Cycle de vie complet d'un lancement via le contrat d'exécuteur (§8.1/D43) —
+    référence épinglée et critères/mode épinglés au lancement (D29/D30/§7.4), événements
+    critiques de démarrage et fin (D25 — aucune exécution sans eux), suivi technique
+    ``runs/<run-id>.json`` (§8.2).
+
+    Échec **technique** : ``ApplicationError`` avec rejeu — l'étape entière est rejouée
+    (§8.3), aucun état partiel sauvé, interdiction 5 (un retry n'est pas une transition).
+    Échec **fonctionnel** : résultat retourné au workflow pour acheminement §8.4
+    (correction si l'étape est ``test``, sinon ``blocked``)."""
+
+    def _impl() -> dict[str, Any]:
+        racine = _racine(slug)
+        workflow_resolu = resoudre_workflow(_reglages_factory(), slug)  # épinglage au lancement
+        try:
+            etape_pos = Position(etape)
+        except ValueError as exc:
+            raise ApplicationError(
+                f"étape « {etape} » inconnue (§3.1)", non_retryable=True
+            ) from exc
+        reference = workflow_resolu.recipes.get(etape_pos)
+        if not reference:
+            raise ApplicationError(
+                f"référence de Recipe absente pour l'étape « {etape} » (§6.2) — "
+                "configuration incomplète",
+                non_retryable=True,
+            )
+        mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
+        try:
+            position, dossier = localiser(racine, fonctionnalite)  # garde-fous §11.3
+        except FonctionnaliteIntrouvableError as exc:  # disparition sous exécution — §10.2
+            raise ApplicationError(
+                "dossier absent — erreur technique (§10.2, rejeu dans l'étape)"
+            ) from exc
+        contrat = _contrat(racine, position, fonctionnalite)
+
+        tache = nouvelle_tache(
+            projet=slug,
+            fonctionnalite=fonctionnalite,
+            etape=etape_pos,
+            recipe_reference=reference,
+            # Critères d'acceptation gelés (§4.3) — épinglés au lancement (D30).
+            criteres=list(contrat.criteres_acceptation or []),
+            mode=mode,
+            executer=EXECUTEUR.nom,  # identité D38 — version Goose réelle en E10.7
+        )
+        tache.debut = horodatage_courant()
+        _ecrire_run(racine, tache)
+
+        ecrivain = EcrivainJournal(racine)
+        # Démarrage critique (D25 — aucune exécution sans lui), tâche sérialisée (§7.4).
+        ecrivain.consigner_demarrage_execution(
+            tache.run_id, fonctionnalite=fonctionnalite, etape=etape,
+            recipe_reference=reference, mode=mode.value,
+        )
+
+        handle = EXECUTEUR.lancer(reference, dossier, {"reference": reference})
+        resultat = EXECUTEUR.surveiller(handle)  # borné — C5 (E10.7 : max_duration_s + escalade)
+
+        tache.fin = horodatage_courant()
+        issue = TypeFinExecution.NORMALE if resultat.succes else TypeFinExecution.ANORMALE
+        tache.type_terminaison = issue.value
+        _ecrire_run(racine, tache)  # suivi technique mis à jour — jetable (§8.2)
+        ecrivain.consigner_fin_execution(tache.run_id, issue, fonctionnalite=fonctionnalite)
+        ecrivain.consigner(
+            CategorieJournal.RESULTATS_RECETTES,
+            fonctionnalite,
+            run_id=tache.run_id,
+            etape=etape,
+            succes=resultat.succes,
+            motif=resultat.motif,
+        )
+
+        if not resultat.succes and resultat.nature == NATURE_TECHNIQUE:
+            # Erreur technique (§8.1) — rejeu de l'étape entière (§8.3), aucun état
+            # partiel sauvé ; la borne n'est pas un comptateur de tentatives (§8.2).
+            raise ApplicationError(f"échec technique de la Recipe : {resultat.motif}")
+        return {
+            "run_id": tache.run_id,
+            "succes": resultat.succes,
+            "nature": resultat.nature,
+            "motif": resultat.motif,
+        }
+
+    return await asyncio.to_thread(_impl)
+
+
+# -- ValidateStep ------------------------------------------------------------------
+
+
+@activity.defn
+async def validate_step(
+    slug: str, fonctionnalite: str, etape: str, succes_recipe: bool
+) -> dict[str, Any]:
+    """Squelette déterministe du §7.1 (D30) — contrôles **jamais délégués à Goose**
+    (« celui qui exécute ne juge pas son résultat », §7). Le squelette complet par type
+    de tâche est le livrable d'E10.8 ; ici : Recipe conclue + livrable marqueur présent,
+    et prochaine étape issue du **graphe effectif rechargé à la borne** (§3.5/D20).
+
+    Retourne le mode épinglé (le workflow attend les signaux humains pour ``humain`` et
+    ``mixte``, matrice §7.2 — l'ancre humaine de ``delivery`` est non supprimable, D30)."""
+
+    def _impl() -> dict[str, Any]:
+        racine = _racine(slug)
+        workflow_resolu = resoudre_workflow(_reglages_factory(), slug)  # borne d'étape (§3.5/D20)
+        try:
+            etape_pos = Position(etape)
+        except ValueError as exc:
+            raise ApplicationError(
+                f"étape « {etape} » inconnue (§3.1)", non_retryable=True
+            ) from exc
+        mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
+
+        # Contrôle déterministe — livrable marqueur (plancher §7 ; squelette par type = E10.8).
+        livrable = racine / etape_pos.value / fonctionnalite / LIVRABLE_MARQUEUR
+        deterministe = bool(succes_recipe) and livrable.is_file()
+
+        graphe = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
+        cibles = voisins(graphe, etape_pos) - {Position.BLOCKED, Position.CANCELLED}
+        prochaine: Position | None = None
+        if deterministe:
+            if etape_pos is Position.DELIVERY:
+                prochaine = None  # D17 — verrou humain ; le workflow gère completed (§7.4)
+            elif etape_pos is Position.TEST:
+                prochaine = Position.DELIVERY if Position.DELIVERY in cibles else None
+            elif len(cibles) == 1:
+                prochaine = next(iter(cibles))
+            # Sinon : successeur ambigu ou chaîne épuisée — None → le workflow échoue
+            # visiblement (configuration à arbitrer, §3.5).
+        elif etape_pos is Position.TEST and Position.CORRECTION in cibles:
+            prochaine = Position.CORRECTION  # §3.3 — retour obligatoire en test (boucle sans borne)
+
+        EcrivainJournal(racine).consigner(
+            CategorieJournal.RESULTATS_VALIDATIONS,
+            fonctionnalite,
+            etape=etape,
+            mode=mode.value,
+            deterministe_valide=deterministe,
+        )
+        return {
+            "mode": mode.value,
+            "deterministe_valide": deterministe,
+            "prochaine_etape": prochaine.value if prochaine is not None else None,
+        }
+
+    return await asyncio.to_thread(_impl)
+
+
+# -- RestoreMisplacedFolder / ReconstructFeature (catalogue D39 pt 4 — complétude) ----
+
+
+@activity.defn
+async def restore_misplaced_folder(slug: str, fonctionnalite: str, cible: str) -> dict[str, Any]:
+    """§10.1/§11.1 — remise en place tracée (identité établie par la trace du journal,
+    scanner) ;Abstention sinon — jamais de mouvement arbitraire. Enveloppes du chemin
+    d'intégrité exécuté par le lanceur sous verrou (primitives §9.3)."""
+
+    def _impl() -> dict[str, Any]:
+        racine = _racine(slug)
+        try:
+            cible_pos = Position(cible)
+        except ValueError as exc:
+            raise ApplicationError(
+                f"position cible « {cible} » inconnue (§3.1)", non_retryable=True
+            ) from exc
+        try:
+            remise_en_place(racine, fonctionnalite, cible_pos)
+        except (MouvementRefuseError, FonctionnaliteIntrouvableError) as exc:
+            raise ApplicationError(f"remise en place refusée : {exc}", non_retryable=True) from exc
+        return {"cible": cible}
+
+    return await asyncio.to_thread(_impl)
+
+
+@activity.defn
+async def reconstruct_feature(
+    slug: str, fonctionnalite: str, cible: str | None = None
+) -> dict[str, Any]:
+    """§10.2/§11.2 (D24) — reconstruction du squelette depuis le journal, sans invention
+    de contenu ; régime non-électible jusqu'à complétion humaine (§4.2)."""
+
+    def _impl() -> dict[str, Any]:
+        racine = _racine(slug)
+        cible_pos: Position | None = None
+        if cible is not None:
+            try:
+                cible_pos = Position(cible)
+            except ValueError as exc:
+                raise ApplicationError(
+                    f"position cible « {cible} » inconnue (§3.1)", non_retryable=True
+                ) from exc
+        else:  # sans cible fournie — la dernière trace du journal fait foi (D24)
+            cible_pos = traces_positions(EcrivainJournal(racine).lire_evenements()).get(
+                fonctionnalite
+            )
+        ok, motif = reconstruire(racine, fonctionnalite, cible_pos)
+        if not ok:
+            raise ApplicationError(f"reconstruction impossible : {motif}", non_retryable=True)
+        return {"motif": motif}
+
+    return await asyncio.to_thread(_impl)

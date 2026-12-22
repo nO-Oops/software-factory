@@ -214,6 +214,7 @@ def deplacer_vers(
     *,
     raison_blocage: str | None = None,
     attente_verrou_s: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
+    correction_integrite: bool = False,
 ) -> Position:
     """Déplace le dossier de fonctionnalité vers ``cible`` sous contrôle total.
 
@@ -226,7 +227,10 @@ def deplacer_vers(
       champs remis à ``null`` après le mouvement (invariant §9.4) ;
     - ``delivery → completed`` — verrou humain (D17), hors graphe configurable ;
     - ``backlog → ready`` — arc de décision structurel (D14), hors graphe ;
-    - tout autre mouvement — l'arc doit exister dans le graphe effectif fourni.
+    - tout autre mouvement — l'arc doit exister dans le graphe effectif fourni ;
+    - ``correction_integrite`` (E10.5) — remise en place d'intégrité §10.1/§11.1 :
+      identité établie par la trace du journal (scanner), aucun arc exigé, tous les
+      autres garde-fous maintenus (verrou, liens symboliques §11.3, destination occupée).
 
     Retourne la nouvelle position physique — seule référence métier (§9.2).
     """
@@ -291,7 +295,7 @@ def deplacer_vers(
                 )
         elif cible is Position.READY and source is Position.BACKLOG:
             pass  # arc de décision structurel (D14) — hors graphe configurable
-        elif Arc(source, cible) not in arcs:
+        elif Arc(source, cible) not in arcs and not correction_integrite:
             raise MouvementRefuseError(
                 f"arc « {source} → {cible} » absent du graphe effectif (§3.6) — mouvement refusé"
             )
