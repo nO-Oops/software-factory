@@ -506,6 +506,15 @@ structurelle (§5.1, jamais contournée par le parallélisme) ; aucune limite OS
 introduite à ce stade. Si G6 montre un risque de famine ou d'épuisement entre projets, les limites
 OS seront ajoutées par ADR technique — arbitrage propriétaire si surprise (porte D1).
 
+**Avis G6 (22 décembre 2026 — `docs/rapport-spike-g6.md`)** : aucune surprise (D1 levée).
+Point d'application retenu **côté lanceur** : comptage filesystem dérivé des workflows ouverts
+(sept étapes d'exécution + `blocked/`), élections reportées silencieusement à saturation
+(doctrine §5.1 — aucune lecture d'état Temporal) ; valeur 4 conservée (calibrage sous charge
+Goose réelle à la recette Tier 3/E10.11). **Câblé en jalon correctif (23 décembre 2026)** :
+plafond appliqué par `boucle_lancement` (comptage incrémenté à chaque élection consommée),
+surcharges projet C5 résolues par `resoudre_bornes` (§3.4/ADR-043 — écart de même classe,
+auparavant définies mais non consommées).
+
 ## 13. Stratégie de tests et qualité
 
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — dont les 236 tests

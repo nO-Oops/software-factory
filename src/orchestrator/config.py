@@ -196,7 +196,10 @@ class ExecutionReglages(BaseModel):
     max_duration_s: int = Field(default=7_200, ge=1)
     #: Délai entre signal gracieux et terminaison forcée (escalade §8.5).
     grace_period_s: int = Field(default=60, ge=0)
-    #: Parallélisme worker entre projets (D44 provisoire — avis G6 en attente).
+    #: Plafond global de parallélisme (§12/D44 pt 7) — appliqué **côté lanceur** (avis
+    #: G6, `docs/rapport-spike-g6.md`) : comptage filesystem dérivé des workflows
+    #: ouverts, élections reportées silencieusement à saturation. Valeur provisoire —
+    #: calibrage sous charge Goose réelle à la recette Tier 3 (E10.11).
     max_concurrent_workflows: int = Field(default=4, ge=1)
 
 
@@ -384,6 +387,25 @@ def resoudre_workflow(reglages: FactorySettings, slug_projet: str) -> WorkflowRe
 
     return WorkflowResolu(
         etapes_activees=etapes, arcs=tuple(arcs), recipes=recipes, modes=modes
+    )
+
+
+def resoudre_bornes(reglages: FactorySettings, slug_projet: str) -> tuple[int, int]:
+    """Bornes d'exécution C5 (§8.3/ADR-043) — résolution par héritage dynamique :
+    la surcharge projet remplace la valeur globale clé par clé (§3.4), même motif que
+    ``resoudre_workflow`` (câblage avis G6 — auparavant définies mais non consommées).
+
+    Retourne ``(max_duration_s, grace_period_s)`` effectifs pour le projet ; un projet
+    absent du registre reçoit les défauts globaux. Pure : ni filesystem, ni Temporal."""
+    projet = reglages.projets.get(slug_projet)  # type: ignore[arg-type]
+    surcharges = projet.surcharges if projet is not None else None
+    return (
+        reglages.execution.max_duration_s
+        if surcharges is None or surcharges.max_duration_s is None
+        else surcharges.max_duration_s,
+        reglages.execution.grace_period_s
+        if surcharges is None or surcharges.grace_period_s is None
+        else surcharges.grace_period_s,
     )
 
 

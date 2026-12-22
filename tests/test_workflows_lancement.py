@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from orchestrator.config import (
+    ExecutionReglages,
     FactorySettings,
     ProjetInscrit,
     Settings,
     SurchargesProjet,
+    resoudre_bornes,
 )
 from orchestrator.features.contract import FeatureYaml, decharger, serialiser
 from orchestrator.features.mouvements import localiser
@@ -25,6 +28,7 @@ from orchestrator.journal.evenements import CategorieJournal
 from orchestrator.scanner.intentions import NatureIntention, nouvelle_intention
 from orchestrator.workflows.lancement import (
     ResultatConsommation,
+    _workflows_ouverts,
     boucle_lancement,
     consommer_intention,
 )
@@ -688,3 +692,192 @@ def test_boucle_consomme_au_moins_un_cycle(tmp_path: Path) -> None:
 
     assert appels["n"] == 1 and len(lanceur.demarrages) == 1
     assert (chemin.parent.parent / "consumed" / chemin.name).is_file()
+
+
+# -- §12/D44 pt 7 — plafond global (avis G6) + surcharges projet C5 ------------------
+
+
+def _projet_multi(tmp_path: Path, *, cap: int = 4) -> tuple[dict[str, Path], Settings]:
+    """Trois projets inscrits (D44) — le plafond global porte sur tout le registre."""
+    racines: dict[str, Path] = {}
+    inscrits: dict[str, ProjetInscrit] = {}
+    for slug in ("alpha", "bravo", "charlie"):
+        racine = tmp_path / slug
+        for position in Position:
+            (racine / str(position)).mkdir(parents=True)
+        (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
+        racines[slug] = racine
+        inscrits[slug] = ProjetInscrit(root=racine)
+    reglages = Settings(
+        factory=FactorySettings(
+            execution=ExecutionReglages(max_concurrent_workflows=cap), projets=inscrits
+        )
+    )
+    return racines, reglages
+
+
+def _intention_multi(
+    racine: Path,
+    slug: str,
+    nom: str,
+    kind: NatureIntention,
+    *,
+    source: Position | None = None,
+    cible: Position | None = None,
+) -> Path:
+    intention = nouvelle_intention(
+        slug,
+        nom,
+        kind,
+        position_source=source.value if source is not None else None,
+        position_cible=cible.value if cible is not None else None,
+        tick_id="tick-test",
+    )
+    chemin = racine / ".orchestrator" / "intents" / "pending" / f"{intention.intent_id}.json"
+    chemin.write_text(intention.vers_json(), encoding="utf-8")
+    return chemin
+
+
+def _un_cycle(reglages: Settings, lanceur: FauxLanceur) -> None:
+    """Un cycle de la boucle du lanceur — arrêt déterministe (première lecture)."""
+    arreter = asyncio.Event()
+
+    def obtenir_reglages() -> Settings:
+        arreter.set()  # un seul cycle — arrêt gracieux §8.5 (motif E10.5)
+        return reglages
+
+    asyncio.run(boucle_lancement(obtenir_reglages, arreter, lanceur))
+
+
+def test_plafond_atteint_election_reportee_silencieusement(tmp_path: Path) -> None:
+    """§12/D44 pt 7 (avis G6) — à saturation, les élections attendent pending
+    silencieusement : ni rejet, ni trace ; le dossier occupé (bravo) compte au total."""
+    racines, reglages = _projet_multi(tmp_path, cap=1)
+    _deposer(racines["bravo"], "occupee", Position.TEST)  # workflow ouvert — comptage FS
+    _deposer(racines["alpha"], "f-alpha", Position.READY)
+    chemin = _intention_multi(
+        racines["alpha"], "alpha", "f-alpha", NatureIntention.ELECTION, source=Position.READY
+    )
+    lanceur = FauxLanceur()
+
+    _un_cycle(reglages, lanceur)
+
+    assert lanceur.demarrages == []  # plafond atteint — aucune ouverture
+    assert chemin.exists()  # pending conservé — ni rejet, ni trace (§5.1/§12)
+    assert (racines["alpha"] / "ready" / "f-alpha").is_dir()  # intact
+
+
+def test_plafond_libere_une_election(tmp_path: Path) -> None:
+    """Une place libre (cap=2, ouverts=1) : l'élection est consommée — mouvement
+    synchrone §5.1/§5.2 ; le comptage du plafond tient compte de l'occupation
+    immédiatement (§12/G6)."""
+    racines, reglages = _projet_multi(tmp_path, cap=2)
+    _deposer(racines["bravo"], "occupee", Position.TEST)  # ouverts=1 < cap
+    _deposer(racines["alpha"], "f-alpha", Position.READY)
+    chemin = _intention_multi(
+        racines["alpha"], "alpha", "f-alpha", NatureIntention.ELECTION, source=Position.READY
+    )
+    lanceur = FauxLanceur()
+
+    _un_cycle(reglages, lanceur)
+
+    (entree,) = lanceur.demarrages
+    assert entree.slug == "alpha" and entree.fonctionnalite == "f-alpha"
+    assert not chemin.exists()  # consommée → renamed (D40)
+    assert (racines["alpha"] / "analysis" / "f-alpha").is_dir()  # mouvement synchrone
+
+
+def test_plafond_ne_garde_que_les_elections(tmp_path: Path) -> None:
+    """§12 — seules les élections sont gardées : la reprise (travail déjà compté,
+    ``blocked/`` entre dans le compte) est consommée même à saturation (avis G6 —
+    voie signal)."""
+    racines, reglages = _projet_multi(tmp_path, cap=1)
+    _deposer(racines["charlie"], "bloque", Position.BLOCKED, pre_blocage=Position.TEST)
+    chemin = _intention_multi(
+        racines["charlie"], "charlie", "bloque", NatureIntention.REPRISE_BLOQUEE,
+        source=Position.BLOCKED, cible=Position.TEST,
+    )
+    lanceur = FauxLanceur(workflow_ouvert=True)  # voie signal — workflow ouvert
+
+    _un_cycle(reglages, lanceur)
+
+    assert not chemin.exists()  # consommée — le plafond ne garde pas les reprises
+    (slug, nom, signal_name, payload) = lanceur.signaux[0]
+    assert (slug, nom, signal_name) == ("charlie", "bloque", "reprise")
+    assert payload["intent_id"]
+
+
+def test_comptage_workflows_ouverts(tmp_path: Path) -> None:
+    """§12 — comptage filesystem dérivé (avis G6) : sept étapes d'exécution +
+    ``blocked/`` ; positions structurelles et terminales exclues ; liens symboliques
+    jamais suivis (§11.3)."""
+    racines, reglages = _projet_multi(tmp_path)
+    assert _workflows_ouverts(reglages) == 0
+    _deposer(racines["alpha"], "a", Position.ANALYSIS)  # +1
+    _deposer(racines["alpha"], "b", Position.DELIVERY)  # +1
+    _deposer(racines["bravo"], "c", Position.BLOCKED)  # +1 — attente durable §8.4
+    assert _workflows_ouverts(reglages) == 3
+    for nom, position in (
+        ("d", Position.READY),
+        ("e", Position.COMPLETED),
+        ("f", Position.BACKLOG),
+        ("g", Position.CANCELLED),
+    ):
+        _deposer(racines["charlie"], nom, position)  # non comptés — structurels/terminaux
+    assert _workflows_ouverts(reglages) == 3
+    os.symlink(racines["alpha"], racines["bravo"] / "analysis" / "lien")  # §11.3
+    assert _workflows_ouverts(reglages) == 3
+
+
+def test_resoudre_bornes_heritage_dynamique() -> None:
+    """§3.4/ADR-043 — surcharges C5 (avis G6 — câblage) : remplacement clé par clé,
+    sinon héritage ; un projet absent du registre reçoit les défauts globaux."""
+    assert resoudre_bornes(FactorySettings(), "inconnu") == (7_200, 60)
+    reglages = FactorySettings(
+        projets={
+            "avec": ProjetInscrit(
+                root=Path("/x"), surcharges=SurchargesProjet(max_duration_s=3_600)
+            ),
+            "sans": ProjetInscrit(root=Path("/x")),
+        }
+    )
+    assert resoudre_bornes(reglages, "avec") == (3_600, 60)  # surcharge clé par clé (§3.4)
+    assert resoudre_bornes(reglages, "sans") == (7_200, 60)  # héritage
+
+
+def test_dispatch_epingle_bornes_surchargees_projet(tmp_path: Path) -> None:
+    """C5 épinglée au lancement (D43) — la surcharge projet se résout dans
+    ``DonneesLancement`` (câblage avis G6)."""
+    racine, _ = _projet(tmp_path)
+    reglages = Settings(
+        factory=FactorySettings(
+            projets={
+                "demo": ProjetInscrit(
+                    root=racine, surcharges=SurchargesProjet(max_duration_s=3_600)
+                )
+            }
+        )
+    )
+    _deposer(racine, "f", Position.READY)
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+    lanceur = FauxLanceur()
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "consomme"
+    (entree,) = lanceur.demarrages
+    assert entree.borne_execution_s == 3_600 + 60
+
+
+def test_dispatch_epingle_bornes_globales_par_defaut(tmp_path: Path) -> None:
+    """Sans surcharge — défauts globaux (D43 : 7200 + 60, provisoires jusqu'à Tier 3)."""
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.READY)
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+    lanceur = FauxLanceur()
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "consomme"
+    (entree,) = lanceur.demarrages
+    assert entree.borne_execution_s == 7_200 + 60

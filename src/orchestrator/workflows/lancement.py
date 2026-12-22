@@ -43,7 +43,7 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from orchestrator.config import Settings, resoudre_workflow
+from orchestrator.config import Settings, resoudre_bornes, resoudre_workflow
 from orchestrator.errors import StorageError
 from orchestrator.features.admission import evaluer_dossier_ready
 from orchestrator.features.contract import decharger, verifier_invariants
@@ -166,6 +166,28 @@ def _arret_global_ou_sequentialite(racine: Path) -> str | None:
                     f"séquentialité §5.1 — étape « {etape.value} » occupée par « {entree.name} »"
                 )
     return None
+
+
+def _workflows_ouverts(reglages: Settings) -> int:
+    """§12/D44 pt 7 — comptage filesystem dérivé des workflows ouverts (avis G6) :
+    dossiers occupés dans les sept étapes d'exécution + ``blocked/`` (attente durable
+    §8.4 — workflow ouvert). Aucune lecture d'état Temporal (doctrine des gardes
+    §5.1 — le filesystem demeure la source de vérité, §9.2). Le surcomptage (dossier
+    orphelin attendant sa reprise) est du côté sûr : il report des élections, jamais
+    de surcharge."""
+    total = 0
+    for inscrit in reglages.factory.projets.values():
+        racine = Path(inscrit.root)
+        for position in (*ETAPES_EXECUTION, Position.BLOCKED):
+            dossier = racine / str(position)
+            if not dossier.is_dir() or dossier.is_symlink():
+                continue
+            total += sum(
+                1
+                for entree in dossier.iterdir()
+                if entree.is_dir() and not entree.is_symlink()  # §11.3 — jamais suivi
+            )
+    return total
 
 
 def _valider_toctou(
@@ -308,11 +330,11 @@ async def _dispatch(
     """Exécute l'intention validée — les opérations revérifient internement (D40)."""
     slug = intention.project
     nom = intention.feature
-    # C5 épinglée au lancement (D43 — valeurs provisoires, jamais enterrées dans le code)
-    borne = (
-        reglages.factory.execution.max_duration_s
-        + reglages.factory.execution.grace_period_s
-    )
+    # C5 épinglée au lancement (D43 — valeurs provisoires, jamais enterrées dans le
+    # code) — surcharges projet résolues par héritage dynamique (§3.4/ADR-043 ;
+    # câblage avis G6 — auparavant définies mais non consommées).
+    max_duree, grace = resoudre_bornes(reglages.factory, slug)
+    borne = max_duree + grace
 
     if intention.kind is NatureIntention.ELECTION:
         # §5.1 — mouvement synchrone ready → première étape **avant** l'ouverture du
@@ -568,9 +590,18 @@ async def boucle_lancement(
     Élections (§5.1/§5.3) : au plus une par projet et par cycle, dans l'ordre
     alphabétique des noms de fonctionnalité (§5.2) ; tant que le projet occupe une
     étape ou est à l'arrêt global, elles attendent **silencieusement** pending — aucun
-    bruit de rejet (§6.3 ne trace que les périmées véritables)."""
+    bruit de rejet (§6.3 ne trace que les périmées véritables).
+
+    Plafond global (§12/D44 pt 7 — avis G6) : comptage filesystem dérivé des workflows
+    ouverts sur l'ensemble du registre ; à saturation, les élections attendent pending
+    (même doctrine silencieuse). Seules les élections sont gardées : les autres
+    intentions reprennent un travail déjà compté (``blocked/`` entre dans le compte)."""
     while not arreter.is_set():
         reglages = obtenir_reglages()  # relue à chaque cycle — registre et workflows effectifs
+        # §12/D44 pt 7 — plafond global (avis G6) : comptage dérivé du filesystem ;
+        # incrémenté à chaque élection consommée (mouvement synchrone avant ouverture).
+        plafond = reglages.factory.execution.max_concurrent_workflows
+        ouverts = _workflows_ouverts(reglages)
         for slug, inscrit in sorted(
             reglages.factory.projets.items(), key=lambda item: str(item[0])
         ):
@@ -585,14 +616,16 @@ async def boucle_lancement(
             election_consommee = False  # au plus une élection par projet et par cycle (§5.2)
             for chemin, _nom, nature in _candidats_consommables(pending):
                 election = nature == NatureIntention.ELECTION.value
-                if election and (projet_occupe or election_consommee):
-                    continue  # §5.1/§5.3 — attend pending ; ni rejet, ni trace
+                if election and (projet_occupe or election_consommee or ouverts >= plafond):
+                    continue  # §5.1/§5.3/§12 — attend pending ; ni rejet, ni trace
                 try:
                     resultat = await consommer_intention(chemin, reglages, lanceur)
                     if election and resultat.statut == "consomme":
                         # le dossier occupe désormais une étape — les élections
-                        # suivantes du projet attendent (§5.1)
+                        # suivantes du projet attendent (§5.1) ; le plafond global
+                        # tient compte de l'occupation immédiatement (§12/G6)
                         election_consommee = True
+                        ouverts += 1
                     if resultat.statut == "rejete":
                         logger.info(
                             "intention « %s » (%s) rejetée : %s",
