@@ -522,6 +522,7 @@ def balayer_projet(
             cle,
             fonctionnalite=detection.fonctionnalite,
             categorie=_categorie_constat(cle),
+            message=detection.message,  # visibilité interface (E10.10) — replay D31 inchangé
         ):
             constats_nouveaux.append(detection)
     constats_resolus: list[str] = []

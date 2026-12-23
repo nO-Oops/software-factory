@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block titre %}Journal — {{ slug }}{% endblock %}
+{% block contenu %}
+<h1>Journal du projet — <a href="/usine">{{ slug }}</a></h1>
+<p class="note">§12/D24 — mémoire indépendante ; cent dernières lignes, les plus récentes
+d'abord.</p>
+{% if lignes %}
+<table class="journal-usine">
+  <thead>
+    <tr><th>Horodatage</th><th>Catégorie</th><th>Fonctionnalité</th><th>Données</th></tr>
+  </thead>
+  <tbody>
+    {% for ligne in lignes %}
+    <tr>
+      <td>{{ ligne.horodatage }}</td>
+      <td>{{ ligne.categorie }}</td>
+      <td>{{ ligne.fonctionnalite or "—" }}</td>
+      <td><code>{{ ligne.donnees }}</code></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Aucun événement consigné.</p>
+{% endif %}
+{% endblock %}

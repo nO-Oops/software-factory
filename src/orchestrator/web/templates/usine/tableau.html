@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block titre %}Usine — Software Factory{% endblock %}
+{% block contenu %}
+<h1>Usine — fonctionnalités par position</h1>
+<p class="note">§9.1 — le filesystem fait autorité ; motifs de non-admission recalculés
+(§4.2/D27) ; constats persistants (D31). Le glisser-déposer manuel n'autorise jamais
+rien — seuls des formulaires explicites existent (§4.2), chacun tracé sans identité
+d'acteur (D16).</p>
+
+{% for projet in projets %}
+<section class="carte-usine">
+  <h2>
+    {%- if projet.racine %}<a href="/usine/{{ projet.slug }}/journal">{{ projet.slug }}</a>{% else %}{{ projet.slug }}{% endif -%}
+  </h2>
+  {% if projet.erreur %}
+  <p class="flash erreur">{{ projet.erreur }}</p>
+  {% else %}
+  <table class="positions-usine">
+    <tbody>
+      {% for groupe in projet.positions %}
+      <tr>
+        <th>{{ groupe.position }}</th>
+        <td>
+          {% for f in groupe.membres %}
+          <span class="fonctionnalite">
+            {{ f.nom }}
+            {% if f.motifs %}
+            <ul class="motifs">{% for m in f.motifs %}<li>{{ m }}</li>{% endfor %}</ul>
+            {% endif %}
+          </span>
+          {%- if f.en_etape or f.bloquee or f.retournable or f.annulable %}
+          <details class="actions-usine">
+            <summary>Actions</summary>
+            {% if f.en_etape %}
+            <form method="post" action="/usine/{{ projet.slug }}/{{ f.nom }}/approbation">
+              <button type="submit">Approuver (§7.3)</button>
+            </form>
+            <form method="post" action="/usine/{{ projet.slug }}/{{ f.nom }}/refus">
+              <input type="text" name="motif" placeholder="Motif du refus (§7.3)" required>
+              <textarea name="observations" placeholder="Observations (conservées)"></textarea>
+              <button type="submit">Refuser (§7.3)</button>
+            </form>
+            <form method="post" action="/usine/{{ projet.slug }}/{{ f.nom }}/arret">
+              <button type="submit">Arrêt (§8.5)</button>
+            </form>
+            {% endif %}
+            {% if f.bloquee %}
+            <form method="post" action="/usine/{{ projet.slug }}/{{ f.nom }}/reprise">
+              <button type="submit">Autoriser la reprise (§8.4)</button>
+            </form>
+            {% endif %}
+            {% if f.retournable %}
+            <form method="post" action="/usine/{{ projet.slug }}/{{ f.nom }}/retour-backlog">
+              <button type="submit">Retour en backlog (§4.2)</button>
+            </form>
+            {% endif %}
+            {% if f.annulable %}
+            <form method="post" action="/usine/{{ projet.slug }}/{{ f.nom }}/annulation">
+              <button type="submit">Annuler (§4.5)</button>
+            </form>
+            {% endif %}
+          </details>
+          {%- endif %}
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if projet.constats %}
+  <h3>Constats persistants (D31)</h3>
+  <ul class="constats-usine">
+    {% for c in projet.constats %}
+    <li><code>{{ c.cle }}</code>{% if c.fonctionnalite %} — {{ c.fonctionnalite }}{% endif %} :
+      {{ c.message }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="carte-usine">
+  <h2>Réglage de l'intervalle (§10/D26)</h2>
+  <form method="post" action="/usine/reglage-intervalle">
+    <input type="number" name="intervalle_s" min="5" value="60"> secondes (plancher 5 s)
+    <button type="submit">Régler</button>
+  </form>
+</section>
+{% endblock %}

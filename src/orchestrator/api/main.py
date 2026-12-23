@@ -18,6 +18,7 @@ from orchestrator.api.routes import projects as projects_routes
 from orchestrator.config import ConfigurationError, Settings, load_settings
 from orchestrator.filesystem import ProjectRepository
 from orchestrator.services import ProjectService
+from orchestrator.web import usine as web_usine
 from orchestrator.web import views as web_views
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # l'API pour que seuls les chemins exacts déclarés répondent en HTML.
     app.mount("/static", StaticFiles(directory=str(web_views.STATICS_DIR)), name="static")
     app.include_router(web_views.router)
+
+    # Interface usine (E10.10) : écrans HTML de la fabrique — montés à côté des écrans
+    # projets V1 (préservés tels quels). Les vues ne touchent jamais Temporal : seule une
+    # action humaine (§7.3/§8.5) construit un lanceur, paresseusement.
+    app.include_router(web_usine.router)
 
     @app.get(
         "/health",

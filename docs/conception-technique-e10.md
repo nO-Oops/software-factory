@@ -73,6 +73,19 @@ sans eux (contrainte C1 du plan).
 | Worker Temporal | exécute `FeatureWorkflow` et les activités prédéfinies ; **lanceur unique** (D12) | processus worker (`temporalio`), serveur de dev local en recette (C1) |
 | Exécuteur Recipes | cycle de vie des processus Goose (ou faux-exécuteur en CI, D38) | sous-processus par lancement |
 
+**Livrable E10.10 — cœur (23 décembre 2026)** : interface usine (`web/usine.py`, routeur
+`/usine`) — fonctionnalités par position, motifs de non-admission recalculés (§4.2/D27),
+constats persistants (D31) ; décisions humaines par **formulaires explicites uniquement**
+(§4.2 — le glisser-déposer manuel n'autorise jamais rien ; D16 — aucune identité d'acteur) :
+approbation/refus (§7.3), autorisation de reprise par événement journal « deblocage » détecté
+au tick suivant (§8.4 — aucune intention émise directement par l'interface), arrêt (§8.5),
+annulation (signal ou mouvement direct tracé, §4.5/D22), retour backlog des non-admis
+(§4.2/D14 — intention consommée sous TOCTOU), réglage de l'intervalle (§10/D26). Les vues ne
+touchent jamais Temporal (lanceur construit paresseusement par les actions humaines — injection
+pour les tests) ; écrans projets V1 préservés. **Périmètre restant (enrichissement D37)** :
+assistant de création de projet avec dépôt de Recipes (§9.2 — write-once, empreinte SHA-256,
+`goose recipe validate`/`--render-recipe`, traçage initial au journal).
+
 Nouvelle dépendance : `temporalio` (client/worker). Le serveur Temporal de recette est un
 docker-compose dédié (§7.5) ; aucune jalon filesystem ne l'exige (C1).
 
