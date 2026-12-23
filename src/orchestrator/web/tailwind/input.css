@@ -1,0 +1,37 @@
+/* Point d'entrée Tailwind de l'interface usine.
+   Sortie compilée : ../static/tailwind.css (vendorisée, minifiée — doctrine D3 :
+   zéro CDN ; l'usine doit fonctionner hors-ligne sur machine dédiée, Tier 3/E10.11).
+
+   Reconstruction (node ≥ 20 requis uniquement au build, jamais à l'exécution) :
+       cd src/orchestrator/web/tailwind && npm ci && npm run build
+
+   Détection automatique des sources désactivée (source(none)) : le balayage est
+   borné aux gabarits Jinja ci-dessous, pour un build reproductible (E10.11). */
+
+@import "tailwindcss" source(none);
+
+/* Sources de classes — les gabarits uniquement. Les fragments conditionnels
+   (états sémantiques des lignes, chips) sont écrits en littéraux dans les
+   gabarits : le scanner les voit sans interpréter Jinja. */
+@source "../templates/**/*.html";
+
+/* Palette métier — mêmes valeurs que les variables CSS de app.css (V1 : jalon E6,
+   vues usine : E10.10). Chaque jeton génère ses utilitaires (bg-*, text-*,
+   border-*, ring-*…), avec dérivations d'opacité (bg-accent/85, …). */
+@theme {
+  --color-encre: #1c2333; /* texte principal */
+  --color-fond: #f6f7fb; /* fond de page et fonds alternés */
+  --color-carte: #ffffff; /* surfaces : cartes, bandeau, champs */
+  --color-ligne: #dfe3ee; /* bordures et séparateurs */
+  --color-accent: #2f5fd0; /* action primaire, liens */
+  --color-vert: #1e7e45; /* états terminés */
+  --color-orange: #b25e09; /* bloqué, constats (§8.4/D31) */
+  --color-gris: #5a6478; /* texte secondaire, libellés */
+  --color-rouge: #b3261e; /* non-admis, erreurs (§4.2) */
+
+  /* Teintes douces des états (fonds de badges et de chips) */
+  --color-vert-doux: #dcf3e4;
+  --color-orange-doux: #fbeedd;
+  --color-rouge-doux: #fdecea;
+  --color-accent-doux: #e2ecfd;
+}

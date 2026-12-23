@@ -1,4 +1,4 @@
 {# Bandeaux de retour utilisateur : réutilisé par les pages complètes et le
    fragment HTMX, afin qu'un échange de fragment affiche lui aussi les messages. #}
-{% if info %}<p class="flash info">{{ info }}</p>{% endif %}
-{% if erreur %}<p class="flash erreur">{{ erreur }}</p>{% endif %}
+{% if info %}<p class="mb-4 rounded-lg border border-accent/25 bg-accent-doux px-4 py-3 text-sm font-medium text-[#1d4ed8]">{{ info }}</p>{% endif %}
+{% if erreur %}<p class="mb-4 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-3 text-sm font-medium text-rouge">{{ erreur }}</p>{% endif %}

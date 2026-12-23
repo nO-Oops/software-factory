@@ -3,22 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block titre %}Software Factory V1{% endblock %}</title>
+  <title>{% block titre %}Software Factory V2 — usine{% endblock %}</title>
+  {# Tailwind compilé localement puis vendorisé (D3 — zéro CDN) ; app.css ne conserve
+     que les crochets sémantiques verrouillés par les tests (classe « motifs »). #}
+  <link rel="stylesheet" href="/static/tailwind.css">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js"></script>
 </head>
-<body>
-  <header class="bandeau">
-    <a class="marque" href="/">Software&nbsp;Factory <span>V2 · usine</span></a>
-    <nav>
-      <a href="/usine">Usine</a> ·
-      <a href="/docs">API</a>
-    </nav>
+<body class="min-h-screen bg-fond font-sans text-encre antialiased">
+  <header class="sticky top-0 z-20 border-b border-ligne bg-carte/95 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-baseline justify-between gap-4 px-4 py-3">
+      <a class="text-lg font-bold text-encre no-underline" href="/">Software&nbsp;Factory
+        <span class="ml-2 align-middle text-sm font-normal text-gris">V2 · usine</span></a>
+      <nav class="flex items-center gap-3 text-sm">
+        <a href="/usine" class="font-medium text-accent hover:underline">Usine</a>
+        <span aria-hidden="true" class="text-ligne select-none">|</span>
+        <a href="/docs" class="font-medium text-accent hover:underline">API</a>
+      </nav>
+    </div>
   </header>
-  <main>
+  <main class="mx-auto max-w-6xl px-4 py-8">
     {% include "_messages.html" %}
     {% block contenu %}{% endblock %}
   </main>
-  <footer>Software Factory V1 — le filesystem est la source de vérité métier.</footer>
+  <footer class="mx-auto max-w-6xl px-4 pb-8 text-xs text-gris">
+    Software Factory V2 — le filesystem est la source de vérité métier.
+  </footer>
 </body>
 </html>

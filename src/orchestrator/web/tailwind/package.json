@@ -1,0 +1,13 @@
+{
+  "name": "usine-tailwind",
+  "private": true,
+  "description": "Compilation Tailwind CSS de l'interface usine — sortie vendorisée dans ../static/tailwind.css (doctrine D3 : zéro CDN, tout est servi localement).",
+  "scripts": {
+    "build": "tailwindcss -i input.css -o ../static/tailwind.css --minify",
+    "build:dev": "tailwindcss -i input.css -o ../static/tailwind.css"
+  },
+  "dependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

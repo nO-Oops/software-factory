@@ -159,7 +159,8 @@ def usine_tableau(request: Request) -> HTMLResponse:
     reglages = _reglages_factory()
     projets: list[dict[str, Any]] = []
     for slug in sorted(reglages.projets):  # ordre déterministe (D27)
-        entree: dict[str, Any] = {"slug": str(slug), "positions": [], "constats": []}
+        entree: dict[str, Any] = {
+            "slug": str(slug), "positions": [], "constats": [], "total": 0, "nb_bloquees": 0}
         racine = _racine_projet(reglages, str(slug))
         if racine is None:
             entree["erreur"] = f"projet « {slug} » absent du registre ou racine manquante (D44)"
@@ -197,6 +198,10 @@ def usine_tableau(request: Request) -> HTMLResponse:
                     }
                 )
             entree["positions"].append({"position": position.value, "membres": membres})
+        entree["total"] = sum(len(groupe["membres"]) for groupe in entree["positions"])
+        entree["nb_bloquees"] = next(
+            (len(groupe["membres"]) for groupe in entree["positions"]
+             if groupe["position"] == Position.BLOCKED.value), 0)
         entree["constats"] = _constats_ouverts(racine)
         projets.append(entree)
     return templates.TemplateResponse(

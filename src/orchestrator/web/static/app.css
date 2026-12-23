@@ -1,134 +1,41 @@
-/* Software Factory V1 — feuille de style minimale de l'UI HTMX (jalon E6). */
+/* Software Factory — crochets sémantiques de l'UI (V1 : jalon E6 ; vues usine :
+   E10.10 ; refonte Tailwind : 23 décembre 2026).
+
+   Depuis l'intégration de Tailwind CSS, la mise en forme vit dans tailwind.css —
+   compilé localement depuis src/orchestrator/web/tailwind/input.css puis vendorisé
+   (doctrine D3 : zéro CDN, tout est servi depuis /static). Ce fichier ne conserve
+   que deux choses :
+
+     1. la palette en variables CSS — référence lisible des jetons @theme de
+        Tailwind (mêmes valeurs, un seul endroit où les lire) ;
+     2. le crochet « motifs » — liste des motifs de non-admission (§4.2/D27),
+        ancre verrouillée par les tests (tests/test_web_usine.py : l'attribut
+        class est exactement « motifs »), stylée ici car intouchable côté gabarit.
+
+   Ne pas y ajouter de règles de mise en forme : elles appartiennent aux
+   utilitaires Tailwind (recompiler après modification des gabarits). */
 
 :root {
-  --encre: #1c2333;
-  --fond: #f6f7fb;
-  --carte: #ffffff;
-  --ligne: #dfe3ee;
-  --accent: #2f5fd0;
-  --vert: #1e7e45;
-  --orange: #b25e09;
-  --gris: #5a6478;
-  --rouge: #b3261e;
+  --encre: #1c2333;   /* texte principal — jeton Tailwind : encre */
+  --fond: #f6f7fb;    /* fond de page — jeton : fond */
+  --carte: #ffffff;   /* surfaces — jeton : carte */
+  --ligne: #dfe3ee;   /* bordures — jeton : ligne */
+  --accent: #2f5fd0;  /* action primaire — jeton : accent */
+  --vert: #1e7e45;    /* états terminés — jeton : vert */
+  --orange: #b25e09;  /* bloqué, constats — jeton : orange */
+  --gris: #5a6478;    /* texte secondaire — jeton : gris */
+  --rouge: #b3261e;   /* non-admis, erreurs — jeton : rouge */
 }
 
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  color: var(--encre);
-  background: var(--fond);
-  line-height: 1.5;
+/* Motifs de non-admission d'une fonctionnalité (§4.2/D27) — classe verrouillée
+   par les tests ; le reset Tailwind (preflight) retire les puces des listes,
+   d'où la restauration explicite de list-style. */
+.motifs {
+  margin: 0.35rem 0 0;
+  padding-left: 1.2rem;
+  list-style: disc outside;
+  color: var(--rouge);
+  font-size: 0.82rem;
 }
 
-.bandeau {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 0.9rem 1.5rem;
-  background: var(--carte);
-  border-bottom: 1px solid var(--ligne);
-}
-
-.marque { font-weight: 700; font-size: 1.05rem; color: var(--encre); text-decoration: none; }
-.marque span { font-weight: 400; color: var(--gris); font-size: 0.85rem; margin-left: 0.5rem; }
-.bandeau nav a { color: var(--accent); text-decoration: none; font-size: 0.9rem; }
-
-main { max-width: 960px; margin: 1.5rem auto 3rem; padding: 0 1rem; }
-
-footer {
-  max-width: 960px;
-  margin: 0 auto 2rem;
-  padding: 0 1rem;
-  color: var(--gris);
-  font-size: 0.8rem;
-}
-
-h1 { font-size: 1.4rem; margin: 0.4rem 0 1rem; }
-h2 { font-size: 1.05rem; margin-top: 1.6rem; }
-
-.carte {
-  background: var(--carte);
-  border: 1px solid var(--ligne);
-  border-radius: 10px;
-  padding: 1.2rem 1.4rem;
-}
-
-table { width: 100%; border-collapse: collapse; background: var(--carte); }
-
-th, td {
-  text-align: left;
-  padding: 0.55rem 0.7rem;
-  border-bottom: 1px solid var(--ligne);
-  font-size: 0.92rem;
-}
-
-th { color: var(--gris); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.03em; }
-
-tbody tr:hover { background: #f0f3fa; }
-
-.badge {
-  display: inline-block;
-  padding: 0.1rem 0.55rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.badge-draft { background: #e8eaf1; color: var(--gris); }
-.badge-active { background: #dcf3e4; color: var(--vert); }
-.badge-blocked { background: #fbeedd; color: var(--orange); }
-.badge-archived { background: #e3e0ea; color: #4a4458; }
-
-.flash { padding: 0.6rem 0.9rem; border-radius: 8px; margin: 0 0 1rem; font-size: 0.92rem; }
-.flash.info { background: #e2ecfd; color: #1d4ed8; }
-.flash.erreur { background: #fdecea; color: var(--rouge); }
-
-.note { color: var(--gris); font-style: italic; }
-
-.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 1rem 0; }
-
-.bouton {
-  display: inline-block;
-  padding: 0.42rem 0.9rem;
-  border: 1px solid var(--ligne);
-  border-radius: 8px;
-  background: var(--carte);
-  color: var(--encre);
-  font-size: 0.9rem;
-  cursor: pointer;
-  text-decoration: none;
-}
-
-.bouton:hover { border-color: var(--accent); color: var(--accent); }
-
-.bouton-principal { background: var(--accent); border-color: var(--accent); color: #fff; }
-.bouton-principal:hover { background: #244ca8; color: #fff; }
-
-.formulaire { background: var(--carte); border: 1px solid var(--ligne); border-radius: 10px; padding: 1.2rem 1.4rem; }
-.formulaire label { display: block; margin-bottom: 0.9rem; font-weight: 600; font-size: 0.9rem; }
-.formulaire input, .formulaire textarea {
-  display: block;
-  width: 100%;
-  margin-top: 0.25rem;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid var(--ligne);
-  border-radius: 8px;
-  font: inherit;
-  font-weight: 400;
-}
-.formulaire input:focus, .formulaire textarea:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
-
-.aide { color: var(--gris); font-size: 0.8rem; margin: -0.5rem 0 0.9rem; }
-
-dl { display: grid; grid-template-columns: 9rem 1fr; gap: 0.35rem 1rem; margin: 0.8rem 0; }
-dt { color: var(--gris); font-size: 0.85rem; }
-dd { margin: 0; font-size: 0.95rem; }
-dd pre { margin: 0; background: var(--fond); padding: 0.5rem; border-radius: 6px; font-size: 0.82rem; overflow-x: auto; }
-
-.entete-liste { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
-
-.actions form { margin: 0; }
-h1 .badge { margin-left: 0.4rem; vertical-align: middle; }
+.motifs li + li { margin-top: 0.15rem; }

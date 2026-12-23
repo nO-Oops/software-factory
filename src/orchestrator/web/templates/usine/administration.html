@@ -1,43 +1,65 @@
 {% extends "base.html" %}
 {% block titre %}Administration — Usine{% endblock %}
 {% block contenu %}
-<h1>Administration de l'usine</h1>
-<p class="note">Assistant E10.10/D37 — création d'un projet géré (§3.1, arbre §9.1 clos) et
-dépôt de Recipes (publication write-once §9.2, emprientement SHA-256 du manifeste canonique,
-oracles <code>goose recipe validate</code>/<code>--render-recipe</code>, traçage au journal du
-projet).</p>
+<h1 class="text-2xl font-bold tracking-tight">Administration de l'usine</h1>
+<p class="mt-2 max-w-3xl text-sm italic text-gris">Assistant E10.10/D37 — création d'un projet géré
+(§3.1, arbre §9.1 clos) et dépôt de Recipes (publication write-once §9.2, empreinte SHA-256 du
+manifeste canonique, oracles <code class="rounded bg-fond px-1 py-0.5 font-mono text-xs">goose recipe validate</code>/<code class="rounded bg-fond px-1 py-0.5 font-mono text-xs">--render-recipe</code>,
+traçage au journal du projet).</p>
 
-<section class="carte-usine">
-  <h2>Créer un projet géré (§3.1/D33)</h2>
-  <form method="post" action="/usine/projet-gere">
-    <label>Identifiant (slug — contrat V1)
-      <input type="text" name="identifiant" required></label>
-    <label>Nom <input type="text" name="nom" required></label>
-    <label>Description <textarea name="description"></textarea></label>
-    <label>Dossier — chemin absolu (le parent n'est jamais parcouru, D33)
-      <input type="text" name="dossier" placeholder="/chemin/absolu/vers/projet" required></label>
-    <button type="submit">Créer et enregistrer (§5.1)</button>
-  </form>
-</section>
+<div class="mt-6 grid items-start gap-5 lg:grid-cols-2">
+  <section class="rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+    <h2 class="text-lg font-bold">Créer un projet géré (§3.1/D33)</h2>
+    <p class="mt-1 text-xs text-gris">Le parent n'est jamais parcouru (D33) ; l'arbre §9.1 clos est
+      créé puis le projet enregistré dans le registre fabrique (§5.1).</p>
+    <form method="post" action="/usine/projet-gere" class="mt-4 space-y-3">
+      <label class="block text-sm font-semibold">Identifiant (slug — contrat V1)
+        <input type="text" name="identifiant" required
+               class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"></label>
+      <label class="block text-sm font-semibold">Nom
+        <input type="text" name="nom" required
+               class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"></label>
+      <label class="block text-sm font-semibold">Description
+        <textarea name="description" rows="2"
+                  class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"></textarea></label>
+      <label class="block text-sm font-semibold">Dossier — chemin absolu (le parent n'est jamais parcouru, D33)
+        <input type="text" name="dossier" placeholder="/chemin/absolu/vers/projet" required
+               class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 font-mono text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"></label>
+      <button type="submit" class="w-full rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Créer et enregistrer (§5.1)</button>
+    </form>
+  </section>
 
-<section class="carte-usine">
-  <h2>Déposer une Recipe (§9.2 — write-once)</h2>
-  <form method="post" action="/usine/publication">
-    <label>Projet enregistré
-      <select name="projet" required>
-        {% for slug in projets %}<option value="{{ slug }}">{{ slug }}</option>{% endfor %}
-      </select></label>
-    <label>Bundle (nom de dossier — D42) <input type="text" name="bundle" required></label>
-    <label>Libellé (version) <input type="text" name="libelle" required></label>
-    <label>Contenu de recipe.yaml (YAML)
-      <textarea name="contenu" rows="16" required>version: "1.0"
+  <section class="rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+    <h2 class="text-lg font-bold">Déposer une Recipe (§9.2 — write-once)</h2>
+    <p class="mt-1 text-xs text-gris">Validation par oracles Goose avant toute écriture (D38 pt 4) ;
+      un dépôt refusé ne laisse aucun déchet.</p>
+    <form method="post" action="/usine/publication" class="mt-4 space-y-3">
+      <label class="block text-sm font-semibold">Projet enregistré
+        <select name="projet" required
+                class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30">
+          {% for slug in projets %}<option value="{{ slug }}">{{ slug }}</option>{% endfor %}
+        </select></label>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="block text-sm font-semibold">Bundle (nom de dossier — D42)
+          <input type="text" name="bundle" required
+                 class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 font-mono text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"></label>
+        <label class="block text-sm font-semibold">Libellé (version)
+          <input type="text" name="libelle" required
+                 class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"></label>
+      </div>
+      <label class="block text-sm font-semibold">Contenu de recipe.yaml (YAML)
+        <textarea name="contenu" rows="16" required
+                  class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 font-mono text-xs leading-relaxed focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30">version: "1.0"
 title: Ma recipe
 description: Décrit le travail de l'étape.
 prompt: |
   Consigne du tour utilisateur.</textarea></label>
-    <button type="submit">Publier (write-once)</button>
-  </form>
-</section>
+      <button type="submit" class="w-full rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Publier (write-once)</button>
+    </form>
+  </section>
+</div>
 
-<p><a href="/usine">← Retour à l'usine</a></p>
+<p class="mt-6">
+  <a href="/usine" class="text-sm font-medium text-accent hover:underline">← Retour à l'usine</a>
+</p>
 {% endblock %}

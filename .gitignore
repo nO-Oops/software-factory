@@ -11,6 +11,10 @@ build/
 .mypy_cache/
 .ruff_cache/
 
+# Outillage Node de compilation Tailwind (jamais à l'exécution — D3 : la sortie
+# compilée static/tailwind.css est vendorisée ; package-lock.json versionné)
+node_modules/
+
 # Données d'exécution (les projets = source de vérité métier, jamais versionnés ici)
 projects/*
 !projects/.gitkeep
