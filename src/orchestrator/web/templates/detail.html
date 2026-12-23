@@ -1,8 +1,0 @@
-{% extends "base.html" %}
-{% block titre %}{{ projet.name }} — Software Factory V1{% endblock %}
-{% block contenu %}
-{# La carte porte elle-même l'ancre #zone-carte : les mutations HTMX la
-   remplacent entièrement (outerHTML) sans recharger la page. #}
-{% include "_carte_projet.html" %}
-<p><a class="bouton" href="/">← Retour à la liste</a></p>
-{% endblock %}

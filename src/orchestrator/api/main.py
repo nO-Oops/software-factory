@@ -1,15 +1,20 @@
-"""Application FastAPI — point d'entrée ASGI de la Software Factory V1.
+"""Application FastAPI — point d'entrée ASGI de la Software Factory.
 
 Jalons E0+E4+E6 : point de contrôle ``/health``, routes métier ``/api/v1/projects``,
 traduction centralisée des erreurs métier en réponses HTTP sobres et interface Web
-HTMX/Jinja2 (écrans HTML, statiques vendorisés).
+HTMX/Jinja2 (statiques vendorisés). La surface web V1 (écrans projets) est supprimée
+le 23 décembre 2026 — décision propriétaire (option A) : l'API et le domaine V1 sont
+conservés (``integrity_check`` §11.3, contrat manifeste D34) ; l'accueil redirige vers
+l'interface usine (E10.10).
 """
 
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -19,11 +24,12 @@ from orchestrator.config import ConfigurationError, Settings, load_settings
 from orchestrator.filesystem import ProjectRepository
 from orchestrator.services import ProjectService
 from orchestrator.web import usine as web_usine
-from orchestrator.web import views as web_views
 
 logger = logging.getLogger(__name__)
 
 APP_VERSION = "0.1.0"
+#: Statiques vendorisés (app.css + htmx — zéro CDN D3), nécessaires aux écrans de l'usine.
+STATICS_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
 
 
 class HealthResponse(BaseModel):
@@ -36,7 +42,7 @@ class HealthResponse(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Fabrique l'application FastAPI (utilisée par uvicorn et par les tests)."""
     app = FastAPI(
-        title="Software Factory V1",
+        title="Software Factory V2 — usine",
         version=APP_VERSION,
         description=(
             "Gestion des projets — V1 : le filesystem est la source de vérité "
@@ -61,15 +67,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(projects_routes.router, prefix="/api/v1")
 
-    # Interface Web (E6) : statiques vendorisées puis écrans HTML. Montés après
-    # l'API pour que seuls les chemins exacts déclarés répondent en HTML.
-    app.mount("/static", StaticFiles(directory=str(web_views.STATICS_DIR)), name="static")
-    app.include_router(web_views.router)
+    # Interface Web : statiques vendorisées (app.css + htmx — nécessaires à l'usine).
+    app.mount("/static", StaticFiles(directory=str(STATICS_DIR)), name="static")
 
-    # Interface usine (E10.10) : écrans HTML de la fabrique — montés à côté des écrans
-    # projets V1 (préservés tels quels). Les vues ne touchent jamais Temporal : seule une
-    # action humaine (§7.3/§8.5) construit un lanceur, paresseusement.
+    # Interface usine (E10.10) : écrans HTML de la fabrique. Les vues ne touchent jamais
+    # Temporal : seule une action humaine (§7.3/§8.5) construit un lanceur, paresseusement.
     app.include_router(web_usine.router)
+
+    @app.get("/", include_in_schema=False)
+    async def accueil() -> RedirectResponse:
+        """L'accueil redirige vers l'usine — surface web V1 supprimée (option A,
+        décision propriétaire du 23 décembre 2026) ; API et domaine V1 conservés."""
+        return RedirectResponse("/usine", status_code=307)
 
     @app.get(
         "/health",

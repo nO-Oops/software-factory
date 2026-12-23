@@ -115,47 +115,9 @@ def test_api_restauration_toujours_refusee_par_la_machine_a_etats(client: TestCl
     assert reponse.json()["error"]["code"] == "invalid_transition"
 
 
-# ---------------------------------------------------------------------------
-# Interface web : aucune voie d'édition proposée
-# ---------------------------------------------------------------------------
-
-
 def _archiver_via_api(client: TestClient) -> None:
     client.post(f"{PREFIX_API}/projects", json={"id": "alpha", "name": "Alpha"})
     client.post(f"{PREFIX_API}/projects/alpha/archive")
-
-
-def test_web_detail_archive_ne_propose_aucune_edition(client: TestClient) -> None:
-    _archiver_via_api(client)
-    reponse = client.get("/projets/alpha")
-    assert reponse.status_code == 200
-    assert "/projets/alpha/modifier" not in reponse.text
-    assert ">Modifier<" not in reponse.text
-    assert ">Modifier la fiche</a>" not in reponse.text
-
-
-def test_web_formulaire_modification_archive_repond_409(client: TestClient) -> None:
-    _archiver_via_api(client)
-    reponse = client.get("/projets/alpha/modifier")
-    assert reponse.status_code == 409
-    assert "archivé" in reponse.text
-    assert "lecture seule" in reponse.text
-
-
-def test_web_post_modifier_sur_archive_refuse_sans_effet(
-    client: TestClient, settings: Settings
-) -> None:
-    _archiver_via_api(client)
-    brut_avant = _manifeste_brut(settings)
-
-    reponse = client.post(
-        "/projets/alpha/modifier",
-        data={"nom": "Pirate", "description": "x", "metadonnees": ""},
-    )
-
-    assert reponse.status_code == 200  # bandeau d'erreur, pas d'écrasement
-    assert "archivé" in reponse.text
-    assert _manifeste_brut(settings) == brut_avant
 
 
 def test_lecture_et_historique_restent_possibles_apres_archivage(
@@ -165,6 +127,3 @@ def test_lecture_et_historique_restent_possibles_apres_archivage(
     historique = client.get(f"{PREFIX_API}/projects/alpha/history")
     assert historique.status_code == 200
     assert "project_archived" in [e["type"] for e in historique.json()]
-    detail = client.get("/projets/alpha")
-    assert detail.status_code == 200
-    assert "Historique" in detail.text

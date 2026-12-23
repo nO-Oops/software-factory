@@ -3,7 +3,8 @@
 Tests déterministes — aucun serveur Temporal : le lanceur est injecté
 (``app.state.usine_lanceur``), les signaux sont enregistrés. La configuration pointe
 un projet temporaire via ``SOFTWARE_FACTORY_CONFIG`` (les vues relisent à chaque
-requête — §10/D26). Les écrans projets V1 sont vérifiés préservés.
+requête — §10/D26). La surface web V1 est supprimée (option A, 2026-12-23) —
+l'accueil redirige vers l'usine.
 """
 
 from __future__ import annotations
@@ -273,7 +274,7 @@ def test_retour_backlog_admis_sans_objet(usine: SimpleNamespace) -> None:
     assert list((usine.racine / ".orchestrator" / "intents" / "pending").iterdir()) == []
 
 
-# -- Réglage de l'intervalle (§10/D26) et préservation V1 --------------------------------------
+# -- Réglage de l'intervalle (§10/D26) et accueil (surface V1 supprimée) ------------------------
 
 
 def test_reglage_intervalle_ecrit_et_valide(usine: SimpleNamespace) -> None:
@@ -296,8 +297,8 @@ def test_reglage_intervalle_plancher_refuse(usine: SimpleNamespace) -> None:
     assert configuration["factory"]["scan_interval_s"] == 60  # inchangé — plancher §10
 
 
-def test_ecrans_v1_preserves(usine: SimpleNamespace) -> None:
-    reponse = usine.client.get("/")  # écran projets V1 — préservé (E10.10)
+def test_acueil_redirige_vers_usine(usine: SimpleNamespace) -> None:
+    # Surface web V1 supprimée (option A, 2026-12-23) — l'accueil redirige vers l'usine.
+    reponse = usine.client.get("/", follow_redirects=False)
 
-    assert reponse.status_code == 200
-    assert 'href="/usine"' in reponse.text  # navigation intégrée, écrans intacts
+    assert reponse.status_code == 307 and reponse.headers["location"] == "/usine"

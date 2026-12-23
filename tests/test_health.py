@@ -18,5 +18,5 @@ def test_openapi_est_genere(client: TestClient) -> None:
     reponse = client.get("/openapi.json")
     assert reponse.status_code == 200
     schema = reponse.json()
-    assert schema["info"]["title"] == "Software Factory V1"
+    assert schema["info"]["title"] == "Software Factory V2 — usine"  # rebrand option A
     assert "/health" in schema["paths"]

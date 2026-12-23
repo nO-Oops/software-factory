@@ -85,6 +85,9 @@ touchent jamais Temporal (lanceur construit paresseusement par les actions humai
 pour les tests) ; écrans projets V1 préservés. **Enrichissement D37 livré le même jour** :
 assistant de création de projet avec dépôt de Recipes (§9.2 — write-once, empreinte SHA-256,
 `goose recipe validate`/`--render-recipe`, traçage initial au journal ; `/usine/administration`).
+**La surface web V1 (écrans projets) est supprimée le 23 décembre 2026** — décision propriétaire :
+l'API `/api/v1` et le domaine V1 sont conservés (`integrity_check` §11.3, contrat manifeste D34 —
+le modèle `Project` reste le contrat de `project.yaml`) ; l'accueil `/` redirige vers `/usine`.
 
 Nouvelle dépendance : `temporalio` (client/worker). Le serveur Temporal de recette est un
 docker-compose dédié (§7.5) ; aucune jalon filesystem ne l'exige (C1).

@@ -320,7 +320,8 @@ def test_publication_projet_inconnu_refuse(administration: SimpleNamespace) -> N
     assert not (administration.racine / "recipes").exists()
 
 
-def test_ecrans_v1_preserves(administration: SimpleNamespace) -> None:
-    reponse = administration.client.get("/")  # écran projets V1 — préservé (E10.10)
+def test_acueil_redirige_vers_usine(administration: SimpleNamespace) -> None:
+    # Surface web V1 supprimée (option A, 2026-12-23) — l'accueil redirige vers l'usine.
+    reponse = administration.client.get("/", follow_redirects=False)
 
-    assert reponse.status_code == 200
+    assert reponse.status_code == 307 and reponse.headers["location"] == "/usine"
