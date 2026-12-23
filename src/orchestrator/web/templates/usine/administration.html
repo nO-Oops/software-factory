@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block titre %}Administration — Usine{% endblock %}
+{% block contenu %}
+<h1>Administration de l'usine</h1>
+<p class="note">Assistant E10.10/D37 — création d'un projet géré (§3.1, arbre §9.1 clos) et
+dépôt de Recipes (publication write-once §9.2, emprientement SHA-256 du manifeste canonique,
+oracles <code>goose recipe validate</code>/<code>--render-recipe</code>, traçage au journal du
+projet).</p>
+
+<section class="carte-usine">
+  <h2>Créer un projet géré (§3.1/D33)</h2>
+  <form method="post" action="/usine/projet-gere">
+    <label>Identifiant (slug — contrat V1)
+      <input type="text" name="identifiant" required></label>
+    <label>Nom <input type="text" name="nom" required></label>
+    <label>Description <textarea name="description"></textarea></label>
+    <label>Dossier — chemin absolu (le parent n'est jamais parcouru, D33)
+      <input type="text" name="dossier" placeholder="/chemin/absolu/vers/projet" required></label>
+    <button type="submit">Créer et enregistrer (§5.1)</button>
+  </form>
+</section>
+
+<section class="carte-usine">
+  <h2>Déposer une Recipe (§9.2 — write-once)</h2>
+  <form method="post" action="/usine/publication">
+    <label>Projet enregistré
+      <select name="projet" required>
+        {% for slug in projets %}<option value="{{ slug }}">{{ slug }}</option>{% endfor %}
+      </select></label>
+    <label>Bundle (nom de dossier — D42) <input type="text" name="bundle" required></label>
+    <label>Libellé (version) <input type="text" name="libelle" required></label>
+    <label>Contenu de recipe.yaml (YAML)
+      <textarea name="contenu" rows="16" required>version: "1.0"
+title: Ma recipe
+description: Décrit le travail de l'étape.
+prompt: |
+  Consigne du tour utilisateur.</textarea></label>
+    <button type="submit">Publier (write-once)</button>
+  </form>
+</section>
+
+<p><a href="/usine">← Retour à l'usine</a></p>
+{% endblock %}

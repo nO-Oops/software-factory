@@ -29,6 +29,7 @@ import yaml
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
 
 from orchestrator.config import (
     CONFIG_ENV_VAR,
@@ -48,6 +49,8 @@ from orchestrator.features.mouvements import (
     localiser,
 )
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
+from orchestrator.features.publication import publier_recipe
+from orchestrator.features.squelette import creer_squelette
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
 from orchestrator.scanner.intentions import NatureIntention, emettre, nouvelle_intention
@@ -476,3 +479,147 @@ async def reglage_intervalle(request: Request, intervalle_s: str = Form(...)) ->
             erreur=True,
         )
     return _retour(f"intervalle réglé à {valeur} s — appliqué au tick suivant (§10/D26).")
+
+
+# -- Assistant de création (E10.10 — enrichissement D37) --------------------------------------
+
+
+def _enregistrer_projet(chemin: Path, slug: str, root: Path) -> tuple[bool, str]:
+    """Insertion chirurgicale dans ``factory.projets`` (§5.1) — tout le reste conservé
+    octet pour octet, relecture de vérification intégrale, retour arrière en cas d'échec
+    (même doctrine que le réglage de l'intervalle).
+
+    La configuration applicative n'a pas de journal projet : le filesystem fait foi (D20) —
+    la « journalisation » du §5.1 est satisfaite par le fichier lui-même + vérification."""
+    try:
+        texte = chemin.read_text(encoding="utf-8")
+    except OSError as exc:
+        return False, f"configuration illisible — {exc}"
+    def entree(indent: str) -> str:  # entrée `<slug>:\n  root:` indentée sous la clé
+        return f'{indent}  {slug}:\n{indent}    root: "{root}"'
+
+    motif_vide = re.compile(r"^([ \t]*)projets:[ \t]*\{\}[ \t]*$", re.MULTILINE)
+    motif_bare = re.compile(r"^([ \t]*)projets:[ \t]*$", re.MULTILINE)
+    motif_factory = re.compile(r"^([ \t]*)factory:[ \t]*$", re.MULTILINE)
+    if motif_vide.search(texte):  # `projets: {}` — remplacé par le bloc
+        nouveau = motif_vide.sub(
+            lambda m: f"{m.group(1)}projets:\n{entree(m.group(1))}", texte, count=1
+        )
+    elif motif_bare.search(texte):  # `projets:` — insertion après la clé (ordre YAML libre)
+        nouveau = motif_bare.sub(
+            lambda m: f"{m.group(0).rstrip()}\n{entree(m.group(1))}", texte, count=1
+        )
+    elif motif_factory.search(texte):  # factory sans projets — bloc complet après `factory:`
+        nouveau = motif_factory.sub(
+            lambda m: (
+                f"{m.group(0).rstrip()}\n{m.group(1)}  projets:\n"
+                f'{m.group(1)}    {slug}:\n{m.group(1)}      root: "{root}"'
+            ),
+            texte,
+            count=1,
+        )
+    else:  # aucune fabrique — bloc complet ajouté en fin de fichier
+        nouveau = (
+            texte.rstrip("\n")
+            + f'\n\nfactory:\n  projets:\n    {slug}:\n      root: "{root}"\n'
+        )
+    try:  # écriture atomique (§11.3) puis vérification intégrale — aucune dérive silencieuse
+        descriptor, temporaire = tempfile.mkstemp(dir=str(chemin.parent), suffix=".tmp")
+        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
+            flux.write(nouveau)
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, chemin)
+    except OSError as exc:
+        return False, f"écriture impossible — {exc}"
+    try:
+        load_settings()  # YAML + pydantic — rejeté → retour arrière (best effort)
+    except Exception as exc:  # noqa: BLE001 — toute dérive configurée déclenche le rollback
+        chemin.write_text(texte, encoding="utf-8")
+        return False, (
+            f"entrée rejetée par la configuration — retour arrière ({type(exc).__name__})"
+        )
+    return True, ""
+
+
+@router.get("/usine/administration")
+def administration(request: Request) -> HTMLResponse:
+    """Assistant de création (E10.10/D37) — projet géré (§3.1) + dépôt de Recipes (§9.2)."""
+    reglages = _reglages_factory()
+    projets = sorted(str(slug) for slug in reglages.projets)  # déterministe (D27)
+    return templates.TemplateResponse(
+        request,
+        "usine/administration.html",
+        {
+            "projets": projets,
+            # Bandeaux après 303 (pattern V1 — formulaires utilisables sans JavaScript).
+            "info": request.query_params.get("info"),
+            "erreur": request.query_params.get("erreur"),
+        },
+    )
+
+
+@router.post("/usine/projet-gere")
+async def projet_gere(
+    request: Request,
+    identifiant: str = Form(...),
+    nom: str = Form(...),
+    description: str = Form(""),
+    dossier: str = Form(...),
+) -> RedirectResponse:
+    """§3.1/D33 — squelette géré (arbre §9.1 clos, manifeste V1 D34) + registre (§5.1).
+
+    Le dossier parent hébergeant les racines n'est **jamais parcouru** : l'usine ne connaît
+    les projets que par son registre. En cas d'échec du registre après création du squelette,
+    le bandeau est honnête — aucune suppression automatique (§11)."""
+    chemin_root = Path(dossier.strip())
+    if not chemin_root.is_absolute():
+        return _retour("le dossier du projet doit être un chemin absolu (§3.1/D33).", erreur=True)
+    try:
+        manifeste = creer_squelette(
+            chemin_root, identifiant.strip(), nom.strip(), description.strip() or None
+        )
+    except FileExistsError as exc:  # write-once — aucune réécriture d'une racine peuplée
+        return _retour(f"création refusée — {exc}", erreur=True)
+    except ValidationError as exc:  # contrat V1 (D7/D34) — motif honnête
+        erreurs = exc.errors()
+        premier = str(erreurs[0].get("msg", "invalide")) if erreurs else "invalide"
+        return _retour(f"identifiant ou nom non conformes au contrat V1 — {premier}", erreur=True)
+    except OSError as exc:
+        return _retour(f"création impossible — {exc}", erreur=True)
+    chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
+    ok, motif = _enregistrer_projet(chemin_config, str(manifeste.id), chemin_root)
+    if not ok:  # squelette créé mais registre non mis à jour — honnête, jamais de suppression
+        return _retour(
+            f"squelette créé dans « {chemin_root} » mais registre non mis à jour — {motif}. "
+            "Ajouter l'entrée manuellement (§5.1).",
+            erreur=True,
+        )
+    return _retour(
+        f"projet géré « {manifeste.id} » créé et enregistré (§5.1) — visible dans l'usine."
+    )
+
+
+@router.post("/usine/publication")
+async def publication(
+    request: Request,
+    projet: str = Form(...),
+    bundle: str = Form(...),
+    libelle: str = Form(...),
+    contenu: str = Form(...),
+) -> RedirectResponse:
+    """§9.2/D37 — dépôt de Recipe dans un projet enregistré : publication write-once avec
+    oracles Goose best-effort (D38 pt 4), emprientement SHA-256 et traçage au journal du
+    projet (« Modifications de configuration », nature « publication de recipe »)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, projet)
+    if racine is None:
+        return _retour(f"projet « {projet} » absent du registre (D44).", erreur=True)
+    resultat = publier_recipe(racine, bundle.strip(), libelle.strip(), {"recipe.yaml": contenu})
+    if not resultat.publiee:
+        return _retour(f"publication refusée — {resultat.motif}", erreur=True)
+    empreinte_courte = (resultat.empreinte or "")[:16]  # journal : empreinte complète
+    return _retour(
+        f"recipe « {bundle.strip()}@{libelle.strip()} » publiée (write-once §9.2) — "
+        f"empreinte SHA-256 {empreinte_courte}… — validation : {resultat.validation}"
+    )

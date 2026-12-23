@@ -82,9 +82,9 @@ au tick suivant (§8.4 — aucune intention émise directement par l'interface),
 annulation (signal ou mouvement direct tracé, §4.5/D22), retour backlog des non-admis
 (§4.2/D14 — intention consommée sous TOCTOU), réglage de l'intervalle (§10/D26). Les vues ne
 touchent jamais Temporal (lanceur construit paresseusement par les actions humaines — injection
-pour les tests) ; écrans projets V1 préservés. **Périmètre restant (enrichissement D37)** :
+pour les tests) ; écrans projets V1 préservés. **Enrichissement D37 livré le même jour** :
 assistant de création de projet avec dépôt de Recipes (§9.2 — write-once, empreinte SHA-256,
-`goose recipe validate`/`--render-recipe`, traçage initial au journal).
+`goose recipe validate`/`--render-recipe`, traçage initial au journal ; `/usine/administration`).
 
 Nouvelle dépendance : `temporalio` (client/worker). Le serveur Temporal de recette est un
 docker-compose dédié (§7.5) ; aucune jalon filesystem ne l'exige (C1).
@@ -473,6 +473,18 @@ La publication est tracée aux journaux du projet (« Modifications de configura
 « publication de recipe » — ensemble des catégories inchangé). L'empreinte est **revérifiée à
 chaque lancement** : toute divergence → **lancement refusé** (D37 pt 3), tracé en erreur technique,
 aucun mouvement de dossier, l'étape n'est pas entamée.
+
+**Livrable E10.10 (23 décembre 2026)** : le service de publication `features/publication.py`
+implémente cette section telle quelle — création exclusive (refus write-once), écritures atomiques
+fichier par fichier (§11.3), empreinte SHA-256 du manifeste canonique (tri par octets, 64 hexadécimaux
+non tronqués), traçage initial au journal du projet (nature « publication de recipe », D16 — aucune
+identité d'acteur). Les oracles Goose (`recipe validate` puis `--render-recipe`, bornés) sont
+best-effort (D38 pt 4) : binaire absent → la publication continue avec mention explicite (doctrine
+Tier 1) ; recipe invalide → refusée **avant toute écriture** (aucun déchet dans l'arbre). Confinement
+des chemins (§11.3 — ni traversée, ni absolu) et point d'entrée conventionnel `recipe.yaml` imposés.
+L'assistant (`/usine/administration`) l'expose : création de projet géré (arbre §9.1 clos + manifeste
+V1 tel quel D34 — `features/squelette.py`) et dépôt dans un projet enregistré (§5.1 — insertion
+chirurgicale avec relecture de vérification intégrale, retour arrière en cas d'échec).
 
 ### 9.3 Référence consignée (D29/D37)
 
