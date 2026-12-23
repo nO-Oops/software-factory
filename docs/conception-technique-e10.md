@@ -343,6 +343,18 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
 Aucune opération Git n'est assignée par le cadrage courant (§13, conditionnel prospectif D32) :
 l'activité correspondante n'existe pas.
 
+**Livrable E10.8 (23 décembre 2026)** — squelette des critères de validation §7.1 : module
+`features/criteres.py` (structure uniforme des sept types — livrable attendu §3.1, contrôles
+déterministes applicables, dimensions d'appréciation selon les modes §7.2, rattachement aux
+exigences gelées pour `test`/`delivery` §4.3) ; contenu de checklist configurable
+(`ReglesValidation.criteres`, résolu clé par clé dans `resoudre_workflow` §3.4/D44 pt 9 — absent
+→ le squelette s'applique, jamais complété silencieusement). `ValidateStep` consomme le
+squelette : plancher marqueur livrable + contrôle des exigences gelées pour les types concernés
+(absentes → échec fonctionnel §8.1, routage §8.4 existant — aucun chemin neuf) ; checklist
+effective consignée au journal (`criteres_appliques`, `motif_echec` — visibilité interface
+E10.10). Deux étages distincts (§7.1) : les critères d'acceptation gelés (`feature.yaml`, §4.3/D41)
+ne sont jamais remplacés par la checklist de validation, et inversement.
+
 ### 7.4 Structure de la tâche d'exécution (solde §6.2/D35)
 
 Côté orchestrateur, un lancement est porté par une `ExecutionTask` :
@@ -479,6 +491,19 @@ exécution se manifeste comme erreur technique (§8.1) — retry Temporal dans l
 au lancement (§6.3) refuse tout mouvement ou relance sur un dossier absent ; la reconstruction est
 elle-même émise comme intention par le scanner et exécutée avant toute relance. `integrity_check`
 est durci sans jamais supprimer automatiquement (§11).
+
+**Livrable E10.9 (23 décembre 2026)** — investigation §10.2 implémentée : `rechercher_dossier`
+(mouvements.py — parcours borné à la racine du projet, D33 ; lecture seule D12 ; liens
+symboliques jamais suivis §11.3 ; ordre déterministe) précède toute reconstruction à trois
+niveaux : passe 5 du scanner (constat `investigation-hors-positions`, **aucune intention**),
+TOCTOU à la consommation, et `reconstruire` (défense en profondeur) — un dossier présent hors
+positions n'est jamais présumé supprimé, **duplication d'identité impossible** ; disposition
+humaine prime (§9.1 — signalé, jamais supprimé §11). Coordination vérifiée et testée :
+disparition sous exécution = erreur technique rejouable (§8.1 — `move_folder`/`run_recipe`) ;
+TOCTOU refuse tout mouvement ou relance sur dossier absent (§6.3 a). `integrity_check` (V1,
+stockage) inchangé — ne supprime jamais ; contrôle d'intégrité des racines E10 = passes
+scanner 1/4/5 + constats persistants (D31). Livrables régénérés par le jeu normal des Recipes,
+jamais recopiés (§8.3 — testé).
 
 ### 10.3 Sauvegardes périodiques (solde §11.2 — position D44)
 

@@ -621,6 +621,47 @@ def test_reconstruction_dossier_present_sans_objet(tmp_path: Path) -> None:
     assert resultat.statut == "rejete" and "sans objet" in (resultat.motif or "")
 
 
+def test_reconstruction_investigation_racine_rejetee(tmp_path: Path) -> None:
+    # §10.2 — investigation d'abord à la consommation (TOCTOU) : un dossier présent à
+    # la racine n'est pas supprimé → reconstruction rejetée, aucune duplication (§11.2),
+    # rien n'est jamais supprimé automatiquement (§11).
+    racine, reglages = _projet(tmp_path)
+    EcrivainJournal(racine).consigner(
+        CategorieJournal.DEPLACEMENTS_DOSSIERS, "f", source="ready", cible="analysis"
+    )
+    (racine / "f").mkdir()  # présent à la racine — absent de toute position
+    chemin = _intention(racine, "f", NatureIntention.RECONSTRUCTION, cible=Position.ANALYSIS)
+    resultat = _consommer(chemin, reglages, FauxLanceur())
+    assert resultat.statut == "rejete" and "investigation" in (resultat.motif or "")
+    assert (racine / "f").is_dir()  # jamais supprimé (§11)
+    assert not (racine / "analysis" / "f").exists()  # aucune duplication
+
+
+def test_reconstruction_livrables_non_recopies(tmp_path: Path) -> None:
+    # §10.2/§8.3 — les livrables sont régénérés par le jeu normal des Recipes, jamais
+    # recopiés : la reconstruction rétablit identité et contrat gelé (D24), rien d'autre.
+    racine, reglages = _projet(tmp_path)
+    ecrivain = EcrivainJournal(racine)
+    ecrivain.consigner(
+        CategorieJournal.DEPLACEMENTS_DOSSIERS, "f", source="ready", cible="analysis"
+    )
+    ecrivain.consigner(
+        CategorieJournal.TRANSITIONS,
+        "f",
+        source="ready",
+        cible="analysis",
+        fige={"description": "d gelée", "criteres_acceptation": ["c1"]},
+    )
+    chemin = _intention(racine, "f", NatureIntention.RECONSTRUCTION, cible=Position.ANALYSIS)
+
+    resultat = _consommer(chemin, reglages, FauxLanceur())
+
+    assert resultat.statut == "consomme"
+    dossier = racine / "analysis" / "f"
+    assert (dossier / "feature.yaml").is_file()  # contrat gelé restauré (§4.3)
+    assert not (dossier / "livrable.md").exists()  # livrables régénérés, jamais recopiés (§8.3)
+
+
 # -- Retour backlog défensif (§4.2/D14 — jamais émise par le scanner) ------------------------
 
 

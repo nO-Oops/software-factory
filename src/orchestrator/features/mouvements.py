@@ -162,6 +162,25 @@ def localiser(racine: Path, nom: str) -> tuple[Position, Path]:
     raise FonctionnaliteIntrouvableError(f"« {nom} » introuvable dans toute position connue")
 
 
+def rechercher_dossier(racine: Path, nom: str) -> Path | None:
+    """§10.2/§11.2 — investigation d'un dossier connu absent de toute position : le
+    rechercher ailleurs dans le projet (lecture seule, D12 — ne mute jamais rien).
+
+    Parcours borné à la racine du projet (D33) : liens symboliques jamais suivis
+    (§11.3), espace machine exploré comme le reste (lecture seule — un dossier
+    fonctionnalité déposé là est une anomalie à signaler, jamais à déplacer). Ordre
+    déterministe (tri) : premier hit gagnant. Retourne ``None`` à l'échec de la
+    recherche — ce n'est une suppression présumée qu'à cet échec (§11.2)."""
+    _valider_nom(nom)
+    for dossier, sous_dossiers, _fichiers in os.walk(racine):
+        sous_dossiers.sort()  # déterminisme — premier hit stable (D27)
+        if nom in sous_dossiers:
+            chemin = Path(dossier) / nom
+            if chemin.is_dir() and not chemin.is_symlink():  # §11.3 — jamais suivi
+                return chemin
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Lecture/écriture atomique du contrat (§11.3 : jamais d'état partiel visible)
 # ---------------------------------------------------------------------------

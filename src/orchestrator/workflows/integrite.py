@@ -21,6 +21,7 @@ from orchestrator.features.contract import FeatureYaml, serialiser
 from orchestrator.features.mouvements import (
     deplacer_vers,
     localiser,
+    rechercher_dossier,
     verrou_projet,
 )
 from orchestrator.features.positions import Position
@@ -117,6 +118,15 @@ def reconstruire(racine: Path, nom: str, cible: Position | None) -> tuple[bool, 
                     False,
                     f"dossier présent en « {position.value} » — reconstruction sans objet (§10.2)",
                 )
+        # §10.2 — investigation d'abord (défense en profondeur) : un dossier présent
+        # hors positions n'est pas supprimé ; la reconstruction dupliquerait l'identité.
+        hors = rechercher_dossier(racine, nom)
+        if hors is not None:
+            relative = hors.relative_to(racine)
+            return (
+                False,
+                f"dossier présent en « {relative} » — investigation §10.1 prime (§11.2)",
+            )
         dossier_cible = racine / str(cible)
         if not dossier_cible.is_dir() or dossier_cible.is_symlink():
             return False, f"répertoire de position « {cible.value} » absent ou non sûr (§11.3)"

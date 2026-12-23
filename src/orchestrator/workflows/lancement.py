@@ -53,6 +53,7 @@ from orchestrator.features.mouvements import (
     VerrouIndisponibleError,
     deplacer_vers,
     localiser,
+    rechercher_dossier,
     revenir_en_backlog,
     verrou_projet,
 )
@@ -214,6 +215,16 @@ def _valider_toctou(
                     f"dossier présent en « {position.value} » — reconstruction sans objet (§10.2)",
                     {},
                 )
+        # §10.2 — investigation d'abord (TOCTOU) : un dossier présent hors positions
+        # n'est pas supprimé ; la reconstruction dupliquerait l'identité — disposition
+        # humaine prime (§9.1/§11.2). Rien n'est jamais supprimé automatiquement (§11).
+        hors = rechercher_dossier(racine, nom)
+        if hors is not None:
+            relative = hors.relative_to(racine)
+            return (
+                f"dossier présent en « {relative} » — investigation §10.1 prime (§11.2)",
+                {},
+            )
         if intention.position_cible is None:
             return "aucune position cible — aucune trace au journal (§10.2)", {}
         try:

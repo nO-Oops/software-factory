@@ -59,6 +59,7 @@ from orchestrator.config import WorkflowResolu
 from orchestrator.errors import DomainError, StorageError
 from orchestrator.features.admission import FICHIER_CONTRAT, evaluer_admission
 from orchestrator.features.contract import FeatureYaml, decharger, verifier_invariants
+from orchestrator.features.mouvements import rechercher_dossier
 from orchestrator.features.names import detecter_jumeaux, motif_invalidite
 from orchestrator.features.positions import ETAPES_EXECUTION, POSITIONS_ENTREE, Position
 from orchestrator.journal.ecrivain import EcrivainJournal
@@ -446,6 +447,20 @@ def balayer_projet(
     # -- Passe 5 : suppressions (§11.2 — le journal est la mémoire indépendante, D24)
     for nom in sorted(connus_journal - noms_vus):
         derniere = traces.get(nom)
+        # §10.2 — investigation d'abord : un dossier connu absent des positions est
+        # recherché ailleurs avant d'être présumé supprimé (§11.2). Trouvé → déplacement
+        # manuel hors positions : §10.1 prime — aucune reconstruction (duplication),
+        # disposition humaine (§9.1). Rien n'est jamais supprimé automatiquement (§11).
+        present = rechercher_dossier(racine, nom)
+        if present is not None:
+            relative = present.relative_to(racine)
+            constat = (
+                f"dossier connu présent en « {relative} » hors positions — investigation "
+                "§10.1 prime : aucune reconstruction (duplication évitée) ; disposition "
+                "humaine (§9.1)"
+            )
+            constater(f"investigation-hors-positions:{nom}", nom, constat)
+            continue
         constater(
             f"dossier-manquant:{nom}",
             nom,

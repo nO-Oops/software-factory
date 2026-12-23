@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from temporalio.exceptions import ApplicationError
 
 from orchestrator.config import FactorySettings, ProjetInscrit, Settings
 from orchestrator.features.contract import FeatureYaml, serialiser
@@ -47,6 +48,18 @@ def _journal(racine: Path) -> list[dict[str, Any]]:
         return []
     lignes = chemin.read_text(encoding="utf-8").splitlines()
     return [json.loads(ligne) for ligne in lignes if ligne.strip()]
+
+
+def test_move_folder_dossier_absent_erreur_technique_rejouable(
+    projet: tuple[Path, Settings],
+) -> None:
+    """§10.2 coordination — la disparition d'un dossier sous exécution se manifeste
+    comme erreur technique (§8.1) : retry Temporal dans l'étape, jamais un échec
+    fonctionnel, aucun chemin neuf n'est créé."""
+    racine, _ = projet  # « fantome » absent de toute position
+    with pytest.raises(ApplicationError) as excinfo:
+        asyncio.run(activites.move_folder("demo", "fantome", Position.ANALYSIS.value))
+    assert not excinfo.value.non_retryable  # rejouable — rejeu dans l'étape (§8.1)
 
 
 def test_move_folder_deja_en_place_est_un_noop(projet: tuple[Path, Settings]) -> None:

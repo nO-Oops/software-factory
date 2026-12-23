@@ -403,6 +403,34 @@ def test_suppression_d_un_dossier_connu_reconstruction(tmp_path: Path) -> None:
     assert intention.position_cible == "analysis"  # dernière position connue au journal (D24)
 
 
+def test_deplacement_vers_racine_investigation_prime_pas_reconstruction(
+    tmp_path: Path,
+) -> None:
+    # §10.2/§11.2 — investigation d'abord : un dossier connu absent des positions mais
+    # présent à la racine n'est pas présumé supprimé → aucune reconstruction
+    # (duplication), constat persistant, disposition humaine — rien n'est jamais
+    # supprimé automatiquement (§11).
+    racine = _projet(tmp_path)
+    _mouvement(racine, "f2", "ready", "analysis")  # identité et dernière position au journal
+    (racine / "f2").mkdir()  # déplacé à la racine — absent de toute position
+    rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
+    assert NatureIntention.RECONSTRUCTION not in [i.kind for i in rapport.intentions]
+    assert "investigation-hors-positions:f2" in _cles(rapport)
+    assert (racine / "f2").is_dir()  # jamais supprimé (§11)
+
+
+def test_deplacement_vers_sous_dossier_inattendu_investigation_prime(tmp_path: Path) -> None:
+    # Même investigation — dossier dans un sous-dossier non position (parcours borné à
+    # la racine du projet, D33) : aucune reconstruction, constat persistant.
+    racine = _projet(tmp_path)
+    _mouvement(racine, "f2", "ready", "analysis")
+    (racine / "boite" / "perdue").mkdir(parents=True)
+    (racine / "boite" / "perdue" / "f2").mkdir()
+    rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
+    assert NatureIntention.RECONSTRUCTION not in [i.kind for i in rapport.intentions]
+    assert "investigation-hors-positions:f2" in _cles(rapport)
+
+
 def test_suppression_d_un_dossier_inconnu_sans_memoire(tmp_path: Path) -> None:
     # D24 — le journal est la mémoire indépendante : sans trace, pas de détection
     # (un dossier jamais connu n'a aucune identité à restaurer).
