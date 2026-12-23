@@ -35,7 +35,9 @@ from orchestrator.executors.contrat import (
 )
 from orchestrator.executors.factice import LIVRABLE_MARQUEUR, ExecuteurFactice
 from orchestrator.executors.goose import ExeciteurGoose
-from orchestrator.features.contract import decharger
+from orchestrator.features.admission import FICHIER_CONTRAT
+from orchestrator.features.contract import FeatureYaml, decharger
+from orchestrator.features.criteres import criteres_effectifs, squelette_de
 from orchestrator.features.graph import Arc, construire_graphe_effectif, voisins
 from orchestrator.features.mouvements import (
     FonctionnaliteIntrouvableError,
@@ -360,14 +362,29 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
 # -- ValidateStep ------------------------------------------------------------------
 
 
+def _contrat_gele(dossier: Path) -> FeatureYaml | None:
+    """§4.3/D41 — lecture du contrat gelé (best-effort §12 : illisible ou non conforme → None).
+
+    Consommé par validate_step pour les types rattachés aux exigences gelées (§7.1) :
+    sans elles, la mesure au regard des critères est impossible — échec fonctionnel
+    (§8.1), routage §8.4 existant, jamais un chemin neuf."""
+    try:
+        return decharger((dossier / FICHIER_CONTRAT).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError):
+        return None
+
+
 @activity.defn
 async def validate_step(
     slug: str, fonctionnalite: str, etape: str, succes_recipe: bool
 ) -> dict[str, Any]:
-    """Squelette déterministe du §7.1 (D30) — contrôles **jamais délégués à Goose**
-    (« celui qui exécute ne juge pas son résultat », §7). Le squelette complet par type
-    de tâche est le livrable d'E10.8 ; ici : Recipe conclue + livrable marqueur présent,
-    et prochaine étape issue du **graphe effectif rechargé à la borne** (§3.5/D20).
+    """Squelette des critères de validation §7.1 (D30) — contrôles **jamais délégués à
+    Goose** (« celui qui exécute le travail ne juge pas son résultat ») : plancher
+    marqueur livrable de l'étape (§3.1) + rattachement aux exigences gelées pour les
+    types concernés (test, delivery — §4.3 : sans elles la mesure est impossible →
+    échec fonctionnel §8.1, routage §8.4 existant). Checklist effective : contenu
+    configuré (§3.4/D44 pt 9), sinon structure du squelette ; prochaine étape issue du
+    **graphe effectif rechargé à la borne** (§3.5/D20).
 
     Retourne le mode épinglé (le workflow attend les signaux humains pour ``humain`` et
     ``mixte``, matrice §7.2 — l'ancre humaine de ``delivery`` est non supprimable, D30)."""
@@ -382,10 +399,24 @@ async def validate_step(
                 f"étape « {etape} » inconnue (§3.1)", non_retryable=True
             ) from exc
         mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
+        squelette = squelette_de(etape_pos)
 
-        # Contrôle déterministe — livrable marqueur (plancher §7 ; squelette par type = E10.8).
+        # Contrôle déterministe — §7.1 « exécuteur et juge » : activité propriétaire de
+        # la SF, jamais déléguée à Goose. Plancher (§3.1) : Recipe conclue + marqueur
+        # livrable attendu de l'étape présent.
         livrable = racine / etape_pos.value / fonctionnalite / LIVRABLE_MARQUEUR
         deterministe = bool(succes_recipe) and livrable.is_file()
+
+        # Rattachement aux exigences gelées (§4.3/§7.1) — types concernés (test,
+        # delivery) : sans exigences gelées, la mesure au regard des critères est
+        # impossible → échec fonctionnel (§8.1) ; le routage §8.4 existant s'applique,
+        # aucun chemin neuf n'est créé (§7.2).
+        motif_echec: str | None = None
+        if deterministe and squelette.exigences_gelees:
+            contrat = _contrat_gele(livrable.parent)
+            if contrat is None or not contrat.criteres_acceptation:
+                deterministe = False
+                motif_echec = "exigences gelées absentes (§4.3) — mesure impossible"
 
         graphe = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
         cibles = voisins(graphe, etape_pos) - {Position.BLOCKED, Position.CANCELLED}
@@ -402,17 +433,27 @@ async def validate_step(
         elif etape_pos is Position.TEST and Position.CORRECTION in cibles:
             prochaine = Position.CORRECTION  # §3.3 — retour obligatoire en test (boucle sans borne)
 
+        # Checklist effective (§7.1/§3.4) — consignée au journal (mémoire §12/D24,
+        # visibilité interface E10.10) ; le motif d'échec trace la cause fonctionnelle.
+        criteres_appliques = criteres_effectifs(
+            etape_pos, workflow_resolu.criteres.get(etape_pos)
+        )
+        donnees: dict[str, Any] = {
+            "etape": etape,
+            "mode": mode.value,
+            "deterministe_valide": deterministe,
+            "criteres_appliques": criteres_appliques,
+        }
+        if motif_echec is not None:
+            donnees["motif_echec"] = motif_echec
         EcrivainJournal(racine).consigner(
-            CategorieJournal.RESULTATS_VALIDATIONS,
-            fonctionnalite,
-            etape=etape,
-            mode=mode.value,
-            deterministe_valide=deterministe,
+            CategorieJournal.RESULTATS_VALIDATIONS, fonctionnalite, **donnees
         )
         return {
             "mode": mode.value,
             "deterministe_valide": deterministe,
             "prochaine_etape": prochaine.value if prochaine is not None else None,
+            "criteres": criteres_appliques,  # checklist effective — interface E10.10
         }
 
     return await asyncio.to_thread(_impl)

@@ -337,14 +337,17 @@ class WorkflowResolu:
     """Workflow effectif d'un projet — fusion globale + surcharges (§3.4, D44).
 
     Sémantique d'héritage dynamique : ``enabled_steps`` et ``transitions`` se
-    remplacent entièrement quand la surcharge les porte ; ``recipes`` et modes de
-    validation fusionnent clé par clé (projet > global > matrice par défaut §7.2).
+    remplacent entièrement quand la surcharge les porte ; ``recipes``, modes de
+    validation et critères fusionnent clé par clé (projet > global > matrice par défaut
+    §7.2) ; contenu des critères = configuration (§7.1/D44 pt 9 — la SF ne complète
+    jamais silencieusement).
     """
 
     etapes_activees: frozenset[Position]
     arcs: tuple[Arc, ...] = _dataclass_field(default=ARCS_PAR_DEFAUT)
     recipes: dict[Position, str] = _dataclass_field(default_factory=dict)
     modes: dict[Position, ModeValidation] = _dataclass_field(default_factory=dict)
+    criteres: dict[Position, list[str]] = _dataclass_field(default_factory=dict)
 
 
 def resoudre_workflow(reglages: FactorySettings, slug_projet: str) -> WorkflowResolu:
@@ -378,15 +381,21 @@ def resoudre_workflow(reglages: FactorySettings, slug_projet: str) -> WorkflowRe
         validation_globale = {**validation_globale, **(surcharges.validation or {})}
 
     modes: dict[Position, ModeValidation] = {}
+    criteres: dict[Position, list[str]] = {}
     for etape in ETAPES_EXECUTION:
         regles = validation_globale.get(etape)
         if regles is not None and regles.mode is not None:
             modes[etape] = regles.mode  # surcharge projet > global (§3.4)
         else:
             modes[etape] = MODES_PAR_DEFAUT[etape]  # matrice §7.2 (D30)
+        if regles is not None and regles.criteres is not None:
+            # Contenu de checklist = configuration (§7.1/D44 pt 9) — absent → le
+            # squelette s'applique (criteres_effectifs), jamais complété silencieusement.
+            criteres[etape] = list(regles.criteres)
 
     return WorkflowResolu(
-        etapes_activees=etapes, arcs=tuple(arcs), recipes=recipes, modes=modes
+        etapes_activees=etapes, arcs=tuple(arcs), recipes=recipes, modes=modes,
+        criteres=criteres,
     )
 
 
