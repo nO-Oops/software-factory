@@ -194,11 +194,14 @@ la détection de silence (ADR §8.3, optionnelle) et la consignation des statist
   une borne largement confortable — **confirmées en l'état**, aucune révision par ADR technique
   nécessaire (D36 pt 7). `max_duration_s = 7200 s` demeure une borne de politique (non testée
   directement — un run complet de recette ne relève pas du spike). Verdict : **validés**.
-- **O5 — catalogue officiel des canaux d'installation** : **non confirmé dans cette session**
-  (aucun accès web disponible). Preuves locales : binaire Mach-O arm64 autonome dans
-  `~/.local/bin` (constat D38) ; mécanisme d'auto-mise à jour intégré (`goose update`,
-  `--canary`). Confirmation par le propriétaire, ou en session disposant d'un accès web,
-  nécessaire avant la recette Tier 3 (E10.11). Verdict : _ouvert — arbitrage propriétaire_.
+- **O5 — catalogue officiel des canaux d'installation** : **clos le 23 décembre 2026 par
+  décision propriétaire**. Arbitrage : « Goose doit être un prérequis à son utilisation —
+  l'installation n'est pas gérée par la fabrique, mais elle doit être prise en compte. »
+  Prise en compte déjà en place : plancher de version consigné et vérifié à chaque lancement
+  (D38 pt 1), échec explicite classé §8.1 en son absence (« prérequis externe ≥ 1.57.0 »),
+  Tier 1 (faux-exécuteur) par défaut — la recette Tier 3 s'entend donc sur une machine où
+  le propriétaire a installé Goose. Le catalogue des canaux n'a plus d'objet pour la
+  fabrique ; le README (E10.11) documentera le prérequis. Verdict : _clos — propriétaire_.
 - **Porte D1** : **aucune surprise identifiée sur six passages** — la surface CLI observée
   est conforme au contrat attendu de conception (§8.1) et à ADR-038 ; le mapping §2 est validé
   point par point (référence épinglée, oracles `validate`/`--render-recipe`, codes de sortie
@@ -225,7 +228,7 @@ sont consignables telles quelles aux journaux (D25).
 3. ~~O3 run de complétion~~ — **fait** (sixième passage, `--delai-signal 120`) : code de
    sortie 0 au succès, structure d'événements `message`/`complete` — O3 résolu (§4-§5).
    L'ADR de détection de silence reste optionnel, à porter en E10.7 si souhaité (§8.3).
-4. **O5** : confirmation du catalogue officiel des canaux (propriétaire ou accès web) — avant
-   la recette Tier 3 d'E10.11, non bloquant pour E10.7.
+4. **O5** : ~~confirmation du catalogue officiel des canaux~~ — **clos le 23 décembre 2026**
+   (décision propriétaire : prérequis externe, installation hors périmètre fabrique).
 5. **E10.7** (moteur d'exécution et cycle de vie Goose) : **débloqué** — implémenter `goose.py`
    selon le mapping §2/§6.

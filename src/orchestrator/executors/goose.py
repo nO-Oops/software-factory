@@ -202,6 +202,15 @@ class ExeciteurGoose:
         chemin, _empreinte = resoudre_reference(reference, Path(brut_racine))
 
         version = _version_goose()
+        if version is None:
+            # O5 tranché le 23 décembre 2026 (décision propriétaire) : Goose est un
+            # prérequis externe — son installation n'est pas gérée par la fabrique.
+            # L'absence est signalée explicitement plutôt que laissée au Popen.
+            raise ErreurExecution(
+                "Goose injoignable — prérequis externe ≥ 1.57.0 (D38 pt 1) ; "
+                "installation hors périmètre fabrique",
+                NATURE_TECHNIQUE,
+            )
         _verifier_plancher(version)  # D38 pt 1 — plancher consigné et vérifié
 
         borne = _entier(parametres.get("borne_execution_s"), _BORNE_REPLI_S)

@@ -117,6 +117,26 @@ def test_verifier_plancher_version_acceptee(version: str | None) -> None:
     module_goose._verifier_plancher(version)  # aucune exception levée
 
 
+def test_lancer_goose_injoignable_prerequis_explicite(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # O5 tranché le 23 décembre 2026 (décision propriétaire) : Goose est un prérequis
+    # externe — son absence est signalée explicitement, pas laissée au Popen.
+    racine, _ = _projet_recettes(tmp_path)
+
+    def faux_run(*a: Any, **k: Any) -> Any:
+        raise FileNotFoundError(2, "No such file or directory: 'goose'")
+
+    monkeypatch.setattr(module_goose.subprocess, "run", faux_run)
+    executeur = module_goose.ExeciteurGoose()
+
+    with pytest.raises(ErreurExecution) as excinfo:
+        _lancer(executeur, racine)
+
+    assert "prérequis externe" in excinfo.value.motif
+    assert excinfo.value.nature == NATURE_TECHNIQUE
+
+
 # -- Environnement Goose factice — aucun processus réel, aucun signal émis ---------
 
 

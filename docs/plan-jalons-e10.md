@@ -83,7 +83,7 @@ Les poids sont indicatifs (S ≤ jalon court ; M = sprint-intermédiaire ; L = p
   - **matrice de couverture §15** (chaque critère → test/script qui le démontre — E1) ;
   - parcours fonctionnel scripté sur un **projet de démonstration dédié, jetable et tracé** (E2) ;
   - preuve de reproductibilité en venv frais depuis l'archive ;
-  - livraison `software-factory-v2-e10.zip` + rapport en sections A–F + empreinte consignée **hors archive** ; archives antérieures intanches.
+  - livraison `software-factory-v2-e10.zip` + rapport en sections A–F + empreinte consignée **hors archive** ; archives antérieures intanches. **Prérequis Goose documenté au README** (O5 tranché le 23 décembre 2026 — décision propriétaire : Goose est un prérequis externe, son installation n'est pas gérée par la fabrique ; plancher 1.57.0 vérifié à chaque lancement, échec explicite classé §8.1 en son absence).
 
 ## 4. Dépendances
 
