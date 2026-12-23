@@ -205,6 +205,13 @@ def deplacer_fonctionnalite(
                 "criteres_acceptation": list(contrat.criteres_acceptation or []),
             },
         )
+    # §12 — « Livraisons » : l'arc unique vers ``completed`` suit l'approbation
+    # humaine de la livraison (§7.4/D30 — verrou D17) ; l'événement précède le
+    # mouvement (convention D24), charge utile source/cible.
+    if cible is Position.COMPLETED:
+        ecrivain.consigner(
+            CategorieJournal.LIVRAISONS, fonctionnalite, source=source.value, cible=cible.value
+        )
     nouvelle = deplacer_vers(racine, fonctionnalite, cible, arcs, raison_blocage=raison)
     return {"source": source.value, "cible": nouvelle.value}
 

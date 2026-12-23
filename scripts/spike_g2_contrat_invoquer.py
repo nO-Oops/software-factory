@@ -168,7 +168,11 @@ def sonde_validate(chemins: dict[str, Path]) -> dict[str, object]:
         "recipe", "validate", str(chemins["invalide"])
     )
     return {
-        "valide": {"code_sortie": code_valide, "stdout": stdout_v[:2000], "stderr": stderr_v[:2000]},
+        "valide": {
+            "code_sortie": code_valide,
+            "stdout": stdout_v[:2000],
+            "stderr": stderr_v[:2000],
+        },
         "invalide": {
             "code_sortie": code_invalide,
             "stdout": stdout_i[:2000],

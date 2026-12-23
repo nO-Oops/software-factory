@@ -62,15 +62,15 @@ from temporalio.worker import Worker  # noqa: E402
 
 from orchestrator.features.contract import FeatureYaml, serialiser  # noqa: E402
 from orchestrator.features.positions import Position  # noqa: E402
-from orchestrator.workflows.worker import ACTIVITES  # noqa: E402 — catalogue clos D39 pt 4
 from orchestrator.workflows.feature import FeatureWorkflow  # noqa: E402
 from orchestrator.workflows.lancement import FILE_DE_TACHES  # noqa: E402
 from orchestrator.workflows.taches import DonneesLancement  # noqa: E402
+from orchestrator.workflows.worker import ACTIVITES  # noqa: E402 — catalogue clos D39 pt 4
 
 ADRESSE_SERVEUR = "localhost:7233"
 PORT_SERVEUR = 7233
 NOMS_PROJETS = ("alpha", "bravo", "charlie", "delta", "echo")
-LETTRES = {nom: lettre for lettre, nom in zip("abcde", NOMS_PROJETS)}
+LETTRES = {nom: lettre for lettre, nom in zip("abcde", NOMS_PROJETS, strict=True)}
 ETAPES = (
     "analysis",
     "specifications",
@@ -115,7 +115,7 @@ def _ecrire_configuration(dossier: Path, racines: dict[str, Path]) -> Path:
             "scan_interval_s": 60,
             "execution": {"moteur": "factice", "max_concurrent_workflows": 4},
             "workflow": {
-                "recipes": {etape: "demo@v1" for etape in ETAPES},
+                "recipes": dict.fromkeys(ETAPES, "demo@v1"),
                 # §7.2 — la matrice par défaut pose des portes humaines (analysis/
                 # specifications/architecture HUMAIN, test MIXTE) : premier passage de
                 # la sonde — 6/6 chaînes arrêtées en analysis. La sonde mesure des
@@ -134,7 +134,9 @@ def _ecrire_configuration(dossier: Path, racines: dict[str, Path]) -> Path:
     return chemin
 
 
-def _construire_projets(scratch: Path, nombre: int, par_projet: int) -> dict[str, list[tuple[str, str]]]:
+def _construire_projets(
+    scratch: Path, nombre: int, par_projet: int
+) -> dict[str, list[tuple[str, str]]]:
     """P projets × N fonctionnalités en ``ready/`` — contrat conforme (critères
     présents : gel D41 à l'entrée dans ``analysis``). Retourne {slug: [(slug, nom)]}."""
     projets: dict[str, list[tuple[str, str]]] = {}
@@ -153,7 +155,9 @@ def _construire_projets(scratch: Path, nombre: int, par_projet: int) -> dict[str
             dossier.mkdir()
             (dossier / "feature.yaml").write_text(
                 serialiser(
-                    FeatureYaml(description=f"Sonde G6 — {slug}", criteres_acceptation=["critère A"])
+                    FeatureYaml(
+                        description=f"Sonde G6 — {slug}", criteres_acceptation=["critère A"]
+                    ),
                 ),
                 encoding="utf-8",
             )

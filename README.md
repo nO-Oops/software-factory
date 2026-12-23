@@ -1,30 +1,57 @@
-# Software Factory — V1 « Gestion des projets »
+# Software Factory V2 — usine
 
-Première version très simple d'une Software Factory : créer, consulter, modifier,
-activer, bloquer et archiver des projets. Le **filesystem est la source de vérité
-métier** (pas de base de données), backend **Python/FastAPI** en monolithe modulaire.
+Orchestrateur de fonctionnalités piloté par le **filesystem** : chaque dossier est une
+fonctionnalité, sa position physique dans l'arbre du projet **est** son état métier
+(§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
+fonctionnelle de référence est la spécification
+[`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
+(révision 0.21) ; le pilotage du chantier : [`docs/plan-jalons-e10.md`](docs/plan-jalons-e10.md).
 
-Périmètre, technologies et garde-fous : voir le cahier des charges V1,
-[`DECISIONS.md`](DECISIONS.md) (registre des décisions), les
-[ADR détaillés](docs/adr/) et la
-[matrice d'acceptation](docs/acceptation-v1.md) (14 scénarios du §14, tous
-couverts).
+Le **filesystem est la source de vérité métier** — aucune base de données applicative.
+Les mouvements de dossiers sont détenus exclusivement par la fabrique (§9.3) ; le
+glisser-déposer manuel n'autorise jamais rien, il est constaté et tracé (§11.1).
 
 ## Architecture
 
 ```text
 src/orchestrator/
-├── api/          Routes FastAPI + gestion centralisée des erreurs (E4 ✅)
-├── services/     Règles métier : transitions, validations, événements (E3 ✅)
-├── models/       Modèles Pydantic et énumérations (E1 ✅)
-├── filesystem/   Repository YAML : atomique, verrouillé, confiné (E2 ✅)
-└── web/          UI HTMX (templates Jinja2 + htmx vendorisé) (E6 ✅)
-
-projects/<project_id>/
-├── project.yaml                       Seule source de vérité
-├── README.md
-└── .orchestrator/history/events.jsonl Audit minimal (append-only)
+├── api/          Routes FastAPI — usine (/usine) + API JSON V1 conservée (/api/v1)
+├── web/          Interface usine (Jinja2 + htmx + Tailwind vendorisés — zéro CDN, D3)
+│   ├── usine.py        Routeur /usine : vues par position, décisions humaines (§4.2/§7.3/§8.4)
+│   ├── tailwind/       Outillage de compilation Tailwind (build local — jamais à l'exécution)
+│   └── static/         Assets vendorisés : tailwind.css, app.css (crochets), htmx.min.js
+├── features/     Domaine E10 : positions, contrat feature.yaml (§9.4), admission recalculée
+│                 (§4.2/D27), graphe des transitions (§3.6), mouvements verrouillés (§9.3),
+│                 squelette géré (D37), publication de Recipes write-once (§9.2)
+├── journal/      Journaux JSONL append-only par projet (§12/D24) — mémoire indépendante
+├── scanner/      Détecteur pur (D12) : sept passes déterministes, intentions C4 persistées
+├── workflows/    Topologie Temporal (D39) : lanceur unique, FeatureWorkflow par
+│                 fonctionnalité, activités du catalogue clos, exécuteurs derrière contrat
+├── executors/    Contrat §8.1 + exécuteur factice (Tier 1) + exécuteur Goose réel (D43/G2)
+├── services/     Règles métier V1 (transitions, validations — conservées)
+├── models/       Modèles Pydantic V1 (contrat manifeste D34 réutilisé par l'usine)
+└── filesystem/   Repository YAML V1 : atomique, verrouillé, confiné (§11.3)
 ```
+
+## Prérequis
+
+| Composant | Version | Rôle |
+|---|---|---|
+| Python | ≥ 3.11 (développé sur 3.14) | fabrique, tests, CLI |
+| Temporal (serveur de dev C1) | image `temporalio/auto-setup:1` | orchestration durable — gRPC 7233, Web UI 8233 |
+| **Goose** | **≥ 1.57.0 — prérequis externe (O5, ADR-038)** | exécution des Recipes (`moteur: goose`, Tier 3) |
+
+**Goose est un prérequis externe à son utilisation — son installation n'est pas gérée
+par la fabrique** (décision propriétaire du 23 décembre 2026, O5 tranché) :
+
+- le plancher de version **1.57.0** est consigné et vérifié à chaque lancement (D38 pt 1) ;
+- `goose update` est **interdit** (anti-dérive — D38) ;
+- en son absence, l'échec est **explicite** et classé §8.1 (aucun processus lancé) ;
+- le **Tier 1** (exécuteur factice déterministe, défaut de la configuration) permet
+  tests et recette **sans Goose** — c'est le mode de la CI.
+
+Installation (hors périmètre fabrique) : suivre l'installation officielle de Goose
+(`cargo`/`brew`/binaire — catalogue officiel non tracé par la fabrique, O5).
 
 ## Démarrage rapide
 
@@ -33,156 +60,114 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                      # tests
-ruff check src tests scripts   # lint
-mypy src                       # typage statique
+pytest -q                          # suite complète (684 tests + 1 skip documenté)
+ruff check src/ tests/             # lint (line-length 100)
+mypy src/                          # typage statique
 
-uvicorn orchestrator.api.main:app --reload   # API + OpenAPI sur /docs, UI Web sur /
+# Tests d'intégration Temporal (marqueur `temporal`) — saut propre si le serveur
+# est injoignable (sonde TCP localhost:7233) :
+pytest -q -m temporal
 ```
 
-La configuration se trouve dans [`configuration/application.yaml`](configuration/application.yaml)
-(hôte, port, racine de stockage, niveau de journalisation). La variable
-d'environnement `SOFTWARE_FACTORY_CONFIG` permet de pointer un autre fichier
-(de démonstrations isolées, cf. `scripts/e2e_demo.sh`).
-
-## Interface Web (E6)
-
-En plus de l'API JSON, l'application sert trois écrans HTML (§8 du cahier des
-charges), utilisables sans JavaScript obligatoire :
-
-| Écran | Chemin | Contenu |
-|-------|--------|---------|
-| Liste | `/` | Nom, identifiant, statut, mise à jour, lien de consultation |
-| Détail | `/projets/<id>` | Fiche complète, métadonnées, historique, actions de statut |
-| Création / modification | `/projets/nouveau`, `/projets/<id>/modifier` | Formulaires natifs |
-
-- Les changements de statut passent par **HTMX** : le POST renvoie le fragment
-  de carte (`outerHTML`) échangé sans rechargement de page.
-- Les formulaires soumettent nativement (POST → redirection 303 vers le détail).
-- Assets vendorisés dans `src/orchestrator/web/static/` (htmx 2.0.4 + CSS
-  maison) : aucun CDN requis à l'exécution.
-- Aucune règle métier n'est dupliquée côté interface : le rendu reflète les
-  décisions du `ProjectService` (transitions autorisées, erreurs, historique).
-
-Démo bout-en-bout de l'API (jalon E5) : [`scripts/e2e_demo.sh`](scripts/e2e_demo.sh)
-— 12 vérifications curl contre un serveur isolé (`SOFTWARE_FACTORY_CONFIG`).
-
-## Exemples d'utilisation de l'API
+## Serveur Temporal de recette (C1)
 
 ```bash
-BASE=http://127.0.0.1:8000/api/v1
+# Conteneur unique « temporal » — gRPC 7233, Web UI http://localhost:8233
+podman run --name temporal -d --restart unless-stopped \
+  -p 7233:7233 -p 8233:8233 docker.io/temporalio/auto-setup:1
+# (ou : podman-compose -f docker-compose.temporal.yaml up -d)
 
-# Créer un projet (201 Created)
-curl -s -X POST $BASE/projects -H 'content-type: application/json' \
-  -d '{"id":"project-alpha","name":"Project Alpha",
-       "metadata":{"owner":"admin","tags":["demonstration"]}}'
-
-# Lister (tri : plus récemment modifié d'abord ; pagination limit/offset)
-curl -s "$BASE/projects?limit=50&offset=0"
-
-# Modification partielle (PATCH : champ absent = inchangé)
-curl -s -X PATCH $BASE/projects/project-alpha -H 'content-type: application/json' \
-  -d '{"description":"Premier projet de démonstration"}'
-
-# Transition de statut (409 si la transition est interdite)
-curl -s -X POST $BASE/projects/project-alpha/status \
-  -H 'content-type: application/json' -d '{"target":"active"}'
-
-# Archiver (façade de la même règle) puis consulter l'historique d'audit
-curl -s -X POST $BASE/projects/project-alpha/archive
-curl -s $BASE/projects/project-alpha/history
-
-# Rapport d'intégrité du stockage (anomalies YAML, liens symboliques…)
-curl -s $BASE/integrity
+# Hygiène serveur — file normative unique « software-factory » (D39 pt 3) :
+podman exec temporal temporal workflow list --address localhost:7233 \
+  --query "TaskQueue='software-factory'"
+podman exec temporal temporal workflow terminate --address localhost:7233 \
+  --workflow-id "<slug>::<fonctionnalité>"     # identifiant §7.1
 ```
 
-Enveloppe d'erreur uniforme — aucun chemin interne ni traceback n'est divulgué :
+## Configuration
 
-```json
-{"error": {"code": "invalid_transition",
-           "message": "Transition de statut interdite : 'archived' → 'draft'.",
-           "details": {"source": "archived", "target": "draft"}}}
+Fichier par défaut : [`configuration/application.yaml`](configuration/application.yaml) ;
+variable d'environnement `SOFTWARE_FACTORY_CONFIG` pour pointer une autre carte
+(démonstrations isolées, tests). La section `factory:` (E10) est **additive** — la V1
+tourne sans :
+
+```yaml
+factory:
+  scan_interval_s: 60            # plancher 5 s (§10/D26) — pris en compte au tick suivant
+  execution:
+    moteur: factice              # « factice » (Tier 1, défaut CI) | « goose » (Tier 3)
+    max_duration_s: 7200         # borne C5 — surchargeable par projet (ADR-043)
+    grace_period_s: 60           # délai gracieux SIGTERM → SIGKILL (§8.5)
+    max_concurrent_workflows: 4  # plafond §12/D44 pt 7 — côté lanceur
+  workflow:
+    etapes_activees: [...]       # sept étapes d'exécution (§3.1) — désactivable
+    recipes: {analysis: "bundle@libellé", ...}   # références D42 <bundle>@<libellé>[#sha256]
+    validation: {analysis: {mode: automatique}, ..., delivery: {mode: humain}}  # §7.2
+    criteres: {...}              # checklists configurables (§7.1/D44 pt 9)
+  projets:                       # registre D44 — racines ancrées sur le dépôt (D33)
+    demo: {root: /chemin/vers/projet, ...}   # surcharges par projet (§3.4)
 ```
 
-Documentation interactive générée automatiquement : `/docs` (Swagger UI) et
-`/openapi.json`.
+Le mode de `delivery` est **toujours humain** — ancre non supprimable (§7.4/D30).
 
-## Comportement de journalisation (audit best effort)
+## Interface web de l'usine (`/usine`)
 
-La traçabilité suit un principe **best effort assumé** (décision du
-propriétaire du produit, cadrage §6.2/§13 du cahier des charges V1) :
+- **Tableau des positions** (§9.1) : fonctionnalités par étape, motifs de non-admission
+  recalculés (§4.2/D27), constats persistants (D31), actions humaines par formulaires
+  explicites uniquement — approbation/refus (§7.3), autorisation de reprise (§8.4),
+  arrêt (§8.5), annulation (§4.5), retour en backlog des non-admis, réglage de
+  l'intervalle (§10). Chaque décision est tracée **sans identité d'acteur** (D16).
+- **Journal du projet** (`/usine/<slug>/journal`) : cent dernières lignes, les plus
+  récentes d'abord (§12/D24 — mémoire indépendante).
+- **Assistant d'administration** (`/usine/administration`, D37) : création d'un projet
+  géré (arbre §9.1 clos + registre §5.1) et dépôt de Recipes write-once (§9.2 —
+  validation par oracles Goose **avant toute écriture**, empreinte SHA-256 du manifeste
+  canonique).
+- **Assets vendorisés** : Tailwind CSS compilé localement (`src/orchestrator/web/tailwind/`
+  → `static/tailwind.css`) et htmx — **zéro CDN** (doctrine D3) ; l'usine fonctionne
+  hors-ligne. Reconstruction de la feuille : `cd src/orchestrator/web/tailwind && npm ci
+  && npm run build` (node requis uniquement au build).
 
-- **Ordre garanti** : le manifeste `project.yaml` est écrit *avant*
-  l'événement d'audit. Un projet créé ou modifié existe toujours, même si
-  sa trace d'audit échoue.
-- **Jamais bloquant** : un incident d'écriture dans
-  `.orchestrator/history/events.jsonl` (permissions, disque, lien
-  symbolique hostile…) n'annule jamais l'opération métier en cours. La
-  création, la modification, le changement de statut et l'archivage
-  répondent normalement.
-- **Incident visible** : chaque échec émet un `WARNING` dans les logs du
-  serveur avec le message `Traçabilité indisponible pour le projet …`,
-  sans divulguer de chemin absolu ni de donnée sensible. Les erreurs de
-  programmation (bug applicatif) ne sont pas avalées : elles se propagent.
-- **Conséquence acceptée** : après un incident d'audit, l'historique peut
-  être **incomplet**. L'état courant des fiches (`GET /projects/{id}`)
-  reste exact ; seul le journal d'événements peut présenter des trous.
+L'API JSON V1 (`/api/v1/projects`, `/api/v1/integrity`) et sa documentation
+interactive (`/docs`) sont **conservées** ; le contrat manifeste `project.yaml` (D34)
+est réutilisé tel quel par l'assistant.
 
-Ce comportement est contractuellement testé dans
-`tests/test_journalisation_best_effort.py` (échecs simulés et réel,
-absence de fuite de chemins, cohérence de l'état final).
+## Tiers d'exécution (ADR-038)
 
-## Durcissement E8 (fiabilisation)
+| Tier | Moteur | Usage |
+|---|---|---|
+| 1 — CI (défaut) | `factice` | suite déterministe, intégrations Temporal sans Goose |
+| 2 — nocturne optionnel | `goose` sur projet dédié | exécutions réelles planifiées |
+| 3 — recette E10.11 | `goose` + oracles réels | parcours scripté, publication validée par Goose |
 
-Chantier de hardening post-V1, **sans changement architecturale** : les
-décisions D1 à D10 restent valables (aucun ADR modifié ; cf.
-[`DECISIONS.md`](DECISIONS.md)).
+## Scripts de recette et d'audit
 
-- **Confinement filesystem** : tout accès transite par des descripteurs de
-  répertoires ouverts avec `O_NOFOLLOW`, parcourus composante par composante
-  depuis la racine (`openat`/`dir_fd`). Les liens symboliques — y compris sur
-  le verrou `<id>.lock`, le manifeste et le journal d'audit — sont refusés
-  (`UnsafePathError` → HTTP 404 sobre). Non-régression :
-  `tests/test_security_paths.py`.
-- **Archivé = lecture seule** : toute modification d'un projet archivé est
-  refusée en **409** avec le code `project_archived` (matérialisation de D1,
-  aucune restauration). Tests : `tests/test_archived_readonly.py`.
-- **Configuration stricte** : fichier de configuration absent ou non reconnu
-  ⇒ échec explicite du démarrage (`FileNotFoundError`, `ValueError` ou
-  `ConfigurationError` selon le cas) ; plus de repli silencieux. Les clés
-  YAML inconnues sont refusées à tous les étages (doctrine D7) : une frappe
-  (`storages:` au lieu de `storage:`) bloque le démarrage au lieu d’être
-  ignorée au profit des valeurs par défaut. Les racines relatives sont
-  ancrées sur le dépôt, pas sur le répertoire courant. Tests :
-  `tests/test_configuration.py`.
-- **Historique cohérent** : projet inexistant → **404** ; projet existant
-  sans événement → **200** liste vide. Tests :
-  `tests/test_history_coherence.py`.
-- **Intégrité résiliente** : `integrity_check` absorbe les erreurs
-  filesystem (racine ou projet illisible, lien interne, espace d'audit
-  manquant), agrège les anomalies sans jamais planter ni supprimer quoi que
-  ce soit. Tests : `tests/test_integrity_resilience.py`.
-- **Journalisation best effort** : voir la section dédiée ci-dessus.
-- **Concurrence reproductible** : `scripts/concurrency_probe.py` (deux
-  processus réels, 15 mises à jour chacun sur le même projet) est rejoué par
-  `tests/test_concurrency.py`.
+| Script | Rôle |
+|---|---|
+| `scripts/audit_confinement_e10_11.py` | audit §11.3 de toutes les surfaces E10 + balayage statique D3 (Tier 1 — sans Temporal ni Goose) |
+| `scripts/probe_concurrence_multi_projet.py` | probes de concurrence scanner vs exécuteurs multi-projets (serveur Temporal réel requis) |
+| `scripts/parcours_fonctionnel_e10.py` | parcours fonctionnel scripté sur projet dédié jetable et tracé (E2 — `--goose` pour le Tier 3) |
+| `scripts/livrer_e10_11.py` | livraison : archive + empreinte SHA-256 consignée hors archive, preuve de reproductibilité en venv frais |
+| `scripts/spike_g2_contrat_invoquer.py` | spike G2 — contrat d'invocation Goose (clôturé, `docs/rapport-spike-g2.md`) |
+| `scripts/spike_g6_limites_projets.py` | spike G6 — limites inter-projets (clôturé, `docs/rapport-spike-g6.md`) |
+| `scripts/e2e_demo.sh` | démo API V1 (jalon E5 — conservée) |
 
-## Avancement des jalons
+## Documentation
 
-| Jalon | Contenu | État |
-|-------|---------|------|
-| E0 | Socle dépôt, outillage qualité, healthcheck | ✅ terminé |
-| E1 | Modèles Pydantic + machine à états + tests unitaires | ✅ terminé |
-| E2 | Repository filesystem (atomique, verrous, confinement) | ✅ terminé |
-| E3 | `ProjectService` (transitions, historique) | ✅ terminé |
-| E4 | API REST `/api/v1/projects` + erreurs HTTP | ✅ terminé |
-| E5 | Robustesse bout-en-bout (14 scénarios d'acceptation) | ✅ terminé |
-| E6 | UI HTMX (liste, détail, formulaire) | ✅ terminé |
-| E7 | Documentation finale | ✅ terminé |
-| E8 | Hardening et fiabilisation (sécurité, configuration, historique, intégrité, concurrence) | ✅ terminé |
+- [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
+  cahier des charges fonctionnel V2 (référence unique) ;
+- [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md) — conception
+  technique détaillée (soldes §14 de la spécification) ;
+- [`docs/plan-jalons-e10.md`](docs/plan-jalons-e10.md) — plan de pilotage E10.1 → E10.11 ;
+- [`docs/adr/`](docs/adr/) — registre des décisions D1 → D44 ;
+- [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2).
 
-## Hors périmètre V1 (rappel)
+## Comportement de journalisation (audit best effort — V1)
 
-Pas de tâches/Work Items, pas d'orchestration Temporal, pas de Goose, pas
-d'exécution de code de projet, pas de Git automatisé, pas de base de données
-métier, pas de stockage objet, pas d'authentification (prototype local).
+La traçabilité V1 suit un principe **best effort assumé** : le manifeste `project.yaml`
+est écrit *avant* l'événement d'audit ; un incident d'écriture dans
+`.orchestrator/history/events.jsonl` n'annule jamais l'opération métier. Les journaux
+**E10** (`<racine>/.orchestrator/journal/events.jsonl`) suivent la doctrine inverse
+pour les catégories portées : l'événement précède tout mouvement de dossier (D24) et
+toute exécution (D25) — écritures synchrones avec `fsync`. Conservation sans
+suppression automatique (§12).

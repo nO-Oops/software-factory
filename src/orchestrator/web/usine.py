@@ -247,8 +247,11 @@ def usine_journal(request: Request, slug: str) -> HTMLResponse | RedirectRespons
 
 @router.post("/usine/{slug}/{nom}/approbation")
 async def approbation(request: Request, slug: str, nom: str) -> RedirectResponse:
-    """§7.3 — approbation du résultat global de la tâche : signal au workflow ouvert
-    (D16 — aucune identité d'acteur)."""
+    """§7.3 — approbation du résultat global de la tâche : signal au workflow ouvert,
+    puis décision consignée aux journaux (§12 — D16 : aucune identité d'acteur).
+
+    Le signal précède la consignation (miroir du refus) : une approbation ne s'applique
+    qu'à une porte ouverte — sans workflow ouvert, aucune entrée fantôme n'est écrite."""
     delivered, erreur = await _delivre_signal(request, slug, nom, "approbation", {})
     if erreur is not None:
         return _retour(f"approbation de « {nom} » impossible — {erreur}", erreur=True)
@@ -256,7 +259,22 @@ async def approbation(request: Request, slug: str, nom: str) -> RedirectResponse
         return _retour(
             f"« {nom} » — aucun workflow ouvert, rien à approuver (§6.3 d).", erreur=True
         )
-    return _retour(f"« {nom} » approuvé — le workflow continue (§7.3).")
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:  # registre modifié entre-temps — traçabilité impossible, bandeau honnête
+        return _retour(
+            f"« {nom} » approuvé mais journal inaccessible (projet absent du registre).",
+            erreur=True,
+        )
+    try:
+        EcrivainJournal(racine).consigner(
+            CategorieJournal.DECISIONS_HUMAINES, nom, decision="approbation"
+        )  # clé distincte de « deblocage » — détection passe 6 du scanner inchangée
+    except (OSError, StorageError) as exc:
+        return _retour(
+            f"« {nom} » approuvé mais décision non consignée — journal : {exc}", erreur=True
+        )
+    return _retour(f"« {nom} » approuvé — décision consignée (§7.3/§12), le workflow continue.")
 
 
 @router.post("/usine/{slug}/{nom}/refus")

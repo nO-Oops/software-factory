@@ -113,6 +113,23 @@ def test_approbation_signale(usine: SimpleNamespace) -> None:
     assert usine.lanceur.signaux == [("demo", "f", "approbation", {})]  # §7.3 — D16
 
 
+def test_approbation_consigne_decision_humaine(usine: SimpleNamespace) -> None:
+    usine.lanceur.workflow_ouvert = True  # porte humaine §7.2 — workflow ouvert
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+
+    reponse = usine.client.post("/usine/demo/f/approbation", follow_redirects=False)
+
+    assert reponse.status_code == 303 and "/usine?info=" in reponse.headers["location"]
+    decisions = [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.DECISIONS_HUMAINES
+    ]
+    assert len(decisions) == 1
+    # §12 — la décision humaine est consignée ; D16 : aucune identité d'acteur.
+    assert decisions[0].donnees == {"decision": "approbation"}
+
+
 def test_approbation_sans_workflow_ouvert_bandeau_honnete(usine: SimpleNamespace) -> None:
     _deposer(usine.racine, "f", Position.ANALYSIS)  # lanceur : aucun workflow ouvert
 

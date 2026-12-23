@@ -1,0 +1,14 @@
+# Serveur Temporal de développement (C1 — conception technique §7.5).
+# Namespace « default », gRPC 7233, Web UI 8233. Les jalons filesystem (E10.1 → E10.4)
+# n'importent pas temporalio : testables sans ce serveur (contrainte C1 du plan).
+#
+# Usage :  podman-compose -f docker-compose.temporal.yaml up -d
+#          (ou l'équivalent podman run documenté au README)
+services:
+  temporal:
+    image: docker.io/temporalio/auto-setup:1
+    container_name: temporal
+    ports:
+      - "7233:7233" # gRPC — clients et CLI
+      - "8233:8233" # Web UI — http://localhost:8233
+    restart: unless-stopped

@@ -97,6 +97,21 @@ def test_move_folder_mouvement_nominal_avec_gel(projet: tuple[Path, Settings]) -
     assert gels[0]["donnees"]["fige"] == {"description": "d", "criteres_acceptation": ["c"]}
 
 
+def test_move_folder_completed_consigne_livraisons(projet: tuple[Path, Settings]) -> None:
+    # §12 — « Livraisons » : l'arc unique vers ``completed`` (verrou humain D17,
+    # approbation préalable §7.4/D30) porte son événement — avant le mouvement (D24).
+    racine, _ = projet
+    (racine / "ready" / "f").rename(racine / "delivery" / "f")
+
+    resultat = asyncio.run(activites.move_folder("demo", "f", Position.COMPLETED.value))
+
+    assert resultat == {"source": "delivery", "cible": "completed"}
+    assert (racine / "completed" / "f").is_dir() and not (racine / "delivery" / "f").exists()
+    livraisons = [e for e in _journal(racine) if e["categorie"] == "Livraisons"]
+    assert len(livraisons) == 1
+    assert livraisons[0]["donnees"] == {"source": "delivery", "cible": "completed"}
+
+
 def test_move_folder_sans_gel_hors_analysis(projet: tuple[Path, Settings]) -> None:
     # Le gel D41 ne concerne que l'entrée dans analysis (§4.3) — mouvement direct
     # vers une autre étape : trace du déplacement seule.
