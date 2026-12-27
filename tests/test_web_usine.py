@@ -9,12 +9,14 @@ l'accueil redirige vers l'usine.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from urllib.parse import unquote
 
 import pytest
@@ -31,6 +33,7 @@ from orchestrator.journal.evenements import CategorieJournal
 class FauxLanceurUsine:  # LanceurTemporal déterministe — enregistre signaux et portes
     def __init__(self, *, workflow_ouvert: bool = False) -> None:
         self.workflow_ouvert = workflow_ouvert
+        self.panne_signal = False  # Temporal injoignable simulé (P1-09/D58)
         self.signaux: list[tuple[str, str, str, dict[str, str]]] = []
         self.workflows_ouverts_par_slug: dict[str, list[str]] = {}
         self.portes: dict[tuple[str, str], dict[str, str]] = {}
@@ -39,6 +42,8 @@ class FauxLanceurUsine:  # LanceurTemporal déterministe — enregistre signaux 
         self, slug: str, nom: str, signal_name: str, payload: dict[str, str]
     ) -> bool:
         self.signaux.append((slug, nom, signal_name, payload))
+        if self.panne_signal:
+            raise RuntimeError("Temporal injoignable (panne simulée)")
         return self.workflow_ouvert
 
     async def porte_humaine(self, slug: str, nom: str) -> dict[str, str] | None:
@@ -67,6 +72,15 @@ def _ouvrir_porte(
     }
     usine.lanceur.workflow_ouvert = True
     return identifiant
+
+
+def _decision(usine: SimpleNamespace, decision: str = "approbation") -> dict[str, Any]:
+    """Données de la commande humaine consignée ``en_attente`` (P1-09/D58)."""
+    for evenement in EcrivainJournal(usine.racine).lire_evenements():
+        donnees = evenement.donnees
+        if donnees.get("decision") == decision and donnees.get("livraison") == "en_attente":
+            return donnees
+    raise AssertionError(f"aucune commande « {decision} » consignée")
 
 
 def _deposer(racine: Path, nom: str, position: Position, *, contrat: bool = True) -> None:
@@ -181,9 +195,10 @@ def test_approbation_signale(usine: SimpleNamespace) -> None:
     )
 
     assert reponse.status_code == 303 and "/usine/demo/journal?info=" in reponse.headers["location"]
+    decision = _decision(usine)
     assert usine.lanceur.signaux == [
-        ("demo", "f", "approbation", {"gate_id": porte_id})
-    ]  # §7.3 — D16/D52 : décision rattachée à la porte
+        ("demo", "f", "approbation", {"gate_id": porte_id, "decision_id": decision["decision_id"]})
+    ]  # §7.3 — D16/D52/D58 : décision rattachée à la porte et identifiée
 
 
 def test_approbation_consigne_decision_humaine(usine: SimpleNamespace) -> None:
@@ -200,14 +215,18 @@ def test_approbation_consigne_decision_humaine(usine: SimpleNamespace) -> None:
         for e in EcrivainJournal(usine.racine).lire_evenements()
         if e.categorie is CategorieJournal.DECISIONS_HUMAINES
     ]
-    assert len(decisions) == 1
+    assert len(decisions) == 2  # P1-09/D58 — décision consignée d'abord, puis accusé
+    decision, accuse = decisions
     # §12 — décision humaine consignée avec la référence de porte (D52) ; D16 sans acteur.
-    assert decisions[0].donnees == {
-        "decision": "approbation",
-        "gate_id": porte_id,
-        "etape": "analysis",
-        "run_id": "run-1",
-    }
+    assert decision.donnees["decision"] == "approbation"
+    assert decision.donnees["gate_id"] == porte_id
+    assert decision.donnees["etape"] == "analysis" and decision.donnees["run_id"] == "run-1"
+    assert decision.donnees["livraison"] == "en_attente"  # journal d'abord (D24)
+    assert isinstance(decision.donnees["decision_id"], str) and decision.donnees["decision_id"]
+    assert accuse.donnees == {
+        "decision_id": decision.donnees["decision_id"],
+        "livraison": "livree",
+    }  # accusé de livraison — même identifiant (P1-09/D58)
 
 
 def test_approbation_sans_porte_ouverte_refusee_sans_signal_ni_journal(
@@ -262,10 +281,11 @@ def test_approbation_porte_dune_autre_etape_refusee(usine: SimpleNamespace) -> N
     assert usine.lanceur.signaux == []
 
 
-def test_approbation_porte_fermee_entre_temps_sans_consignation(
+def test_approbation_porte_fermee_entre_temps_marquee_non_livree(
     usine: SimpleNamespace,
 ) -> None:
-    """Course query/signal : le signal n'est pas délivré → aucune décision consignée."""
+    """P1-09/D58 — course query/signal : la commande durable est consignée ``en_attente``
+    puis accusée ``non_livree`` — jamais annoncée comme livrée ni appliquée."""
     _deposer(usine.racine, "f", Position.ANALYSIS)
     porte_id = _ouvrir_porte(usine, "f")
     usine.lanceur.workflow_ouvert = False  # workflow fermé entre la query et le signal
@@ -275,12 +295,14 @@ def test_approbation_porte_fermee_entre_temps_sans_consignation(
     )
 
     assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert "porte fermée entre-temps" in unquote(reponse.headers["location"])
     assert usine.lanceur.signaux  # signal tenté
-    assert [
-        e
+    livraisons = [
+        e.donnees.get("livraison")
         for e in EcrivainJournal(usine.racine).lire_evenements()
         if e.categorie is CategorieJournal.DECISIONS_HUMAINES
-    ] == []
+    ]
+    assert livraisons == ["en_attente", "non_livree"]  # jamais « livree »
 
 
 def test_refus_journalise_motif_et_signale(usine: SimpleNamespace) -> None:
@@ -294,19 +316,34 @@ def test_refus_journalise_motif_et_signale(usine: SimpleNamespace) -> None:
     )
 
     assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
-    assert usine.lanceur.signaux == [
-        ("demo", "f", "refus", {"motif": "suite rouge", "gate_id": porte_id})
-    ]
     refus = [
         e
         for e in EcrivainJournal(usine.racine).lire_evenements()
         if e.categorie is CategorieJournal.REFUS_ET_MOTIFS
     ]
-    assert len(refus) == 1
-    assert refus[0].donnees["motif"] == "suite rouge"  # §7.3 — motif consigné
-    assert refus[0].donnees["observations"] == "anomalie A-1"  # observations conservées
-    assert refus[0].donnees["gate_id"] == porte_id  # D52 — référence de porte
-    assert refus[0].donnees["etape"] == "test" and refus[0].donnees["run_id"] == "run-t"
+    assert len(refus) == 2  # P1-09/D58 — décision consignée d'abord, puis accusé
+    decision, accuse = refus
+    assert decision.donnees["motif"] == "suite rouge"  # §7.3 — motif consigné
+    assert decision.donnees["observations"] == "anomalie A-1"  # observations conservées
+    assert decision.donnees["gate_id"] == porte_id  # D52 — référence de porte
+    assert decision.donnees["etape"] == "test" and decision.donnees["run_id"] == "run-t"
+    assert decision.donnees["livraison"] == "en_attente"  # journal d'abord (D24)
+    assert usine.lanceur.signaux == [
+        (
+            "demo",
+            "f",
+            "refus",
+            {
+                "motif": "suite rouge",
+                "gate_id": porte_id,
+                "decision_id": decision.donnees["decision_id"],
+            },
+        )
+    ]
+    assert accuse.donnees == {
+        "decision_id": decision.donnees["decision_id"],
+        "livraison": "livree",
+    }
 
 
 def test_refus_sans_porte_ouverte_refuse_sans_signal(usine: SimpleNamespace) -> None:
@@ -888,3 +925,203 @@ def test_suppression_sans_trace_au_journal_conserve_les_donnees(
     assert usine.racine.is_dir()  # suppression physique refusée sans trace
     configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
     assert configuration["factory"]["projets"] == {}  # retrait du registre effectif
+
+
+# -- P1-09/D58 — commandes humaines durables : journal d'abord, accusé, réconciliation --
+
+
+def _rendre_journal_inaccessible(racine: Path, tmp_path: Path) -> None:
+    """Journal lié par lien symbolique — lecture/écriture refusées (§11.3)."""
+    dossier = racine / ".orchestrator" / "journal"
+    dossier.mkdir(parents=True, exist_ok=True)
+    cible = tmp_path / "ailleurs.jsonl"
+    cible.write_text("", encoding="utf-8")
+    (dossier / "events.jsonl").symlink_to(cible)
+
+
+def _livraisons(usine: SimpleNamespace, categorie: CategorieJournal | None = None) -> list[Any]:
+    return [
+        e.donnees["livraison"]
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if "livraison" in e.donnees and (categorie is None or e.categorie is categorie)
+    ]
+
+
+def test_approbation_journal_inaccessible_aucun_signal(
+    usine: SimpleNamespace, tmp_path: Path
+) -> None:
+    """P1-09/D58 — journal d'abord (D24) : si la décision ne peut être consignée, aucun
+    signal n'est émis et le bandeau le dit explicitement."""
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+    porte_id = _ouvrir_porte(usine, "f")
+    _rendre_journal_inaccessible(usine.racine, tmp_path)
+
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": porte_id}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    message = unquote(reponse.headers["location"])
+    assert "non consignée" in message and "aucun signal émis" in message
+    assert usine.lanceur.signaux == []  # aucune livraison sans trace durable
+
+
+def test_refus_journal_inaccessible_aucun_signal(
+    usine: SimpleNamespace, tmp_path: Path
+) -> None:
+    """P1-09/D58 — un refus non consignable n'est ni annoncé ni signalé."""
+    _deposer(usine.racine, "f", Position.TEST)
+    porte_id = _ouvrir_porte(usine, "f", etape=Position.TEST, run_id="run-t")
+    _rendre_journal_inaccessible(usine.racine, tmp_path)
+
+    reponse = usine.client.post(
+        "/usine/demo/f/refus",
+        data={"motif": "suite rouge", "gate_id": porte_id},
+        follow_redirects=False,
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    message = unquote(reponse.headers["location"])
+    assert "non refusée" in message and "aucun signal émis" in message
+    assert usine.lanceur.signaux == []
+
+
+def test_reprise_journal_inaccessible_aucune_annonce(
+    usine: SimpleNamespace, tmp_path: Path
+) -> None:
+    """P1-09/D58 — l'autorisation de reprise est une commande durable : si son écriture
+    échoue, la route ne l'annonce pas comme autorisée."""
+    _deposer(usine.racine, "f", Position.BLOCKED)
+    contrat = usine.racine / "states" / "blocked" / "f" / "feature.yaml"
+    contrat.write_text(
+        serialiser(
+            FeatureYaml(
+                description="d", criteres_acceptation=["c"], position_pre_blocage=Position.ANALYSIS
+            )
+        ),
+        encoding="utf-8",
+    )
+    _rendre_journal_inaccessible(usine.racine, tmp_path)
+
+    reponse = usine.client.post("/usine/demo/f/reprise", follow_redirects=False)
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    message = unquote(reponse.headers["location"])
+    assert "non consignée" in message and "non autorisée" in message
+
+
+def test_approbation_temporal_injoignable_reste_en_attente_puis_reconciliee(
+    usine: SimpleNamespace,
+) -> None:
+    """P1-09/D58 — Temporal injoignable : la décision est consignée ``en_attente`` (pas
+    annoncée comme livrée) ; la réconciliation du lanceur la livre et l'accuse."""
+    from orchestrator.workflows.commandes import commandes_en_attente, reconcilier_commandes
+
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+    porte_id = _ouvrir_porte(usine, "f")
+    usine.lanceur.panne_signal = True
+
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": porte_id}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    message = unquote(reponse.headers["location"])
+    assert "consignée" in message and "encore livrée" in message
+    decision = _decision(usine)
+    assert _livraisons(usine) == ["en_attente"]
+    assert [c.decision_id for c in commandes_en_attente(usine.racine)] == [
+        decision["decision_id"]
+    ]
+
+    usine.lanceur.panne_signal = False  # Temporal revenu (redémarrage)
+    resultats = asyncio.run(reconcilier_commandes(usine.racine, "demo", usine.lanceur))
+
+    assert [r.statut for r in resultats] == ["livree"]
+    assert commandes_en_attente(usine.racine) == []
+    assert usine.lanceur.signaux[-1] == (
+        "demo",
+        "f",
+        "approbation",
+        {"gate_id": porte_id, "decision_id": decision["decision_id"]},
+    )
+    assert _livraisons(usine) == ["en_attente", "livree"]
+
+
+def test_refus_temporal_injoignable_reste_en_attente_puis_reconciliee(
+    usine: SimpleNamespace,
+) -> None:
+    """P1-09/D58 — même protocole pour le refus (catégorie « Refus et motifs »)."""
+    from orchestrator.workflows.commandes import commandes_en_attente, reconcilier_commandes
+
+    _deposer(usine.racine, "f", Position.TEST)
+    porte_id = _ouvrir_porte(usine, "f", etape=Position.TEST, run_id="run-t")
+    usine.lanceur.panne_signal = True
+
+    reponse = usine.client.post(
+        "/usine/demo/f/refus",
+        data={"motif": "suite rouge", "gate_id": porte_id},
+        follow_redirects=False,
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert "encore livré" in unquote(reponse.headers["location"])
+    decision = _decision(usine, "refus")
+    assert _livraisons(usine) == ["en_attente"]
+
+    usine.lanceur.panne_signal = False
+    resultats = asyncio.run(reconcilier_commandes(usine.racine, "demo", usine.lanceur))
+
+    assert [r.statut for r in resultats] == ["livree"]
+    assert commandes_en_attente(usine.racine) == []
+    assert usine.lanceur.signaux[-1] == (
+        "demo",
+        "f",
+        "refus",
+        {"motif": "suite rouge", "gate_id": porte_id, "decision_id": decision["decision_id"]},
+    )
+    assert _livraisons(usine, CategorieJournal.REFUS_ET_MOTIFS) == ["en_attente", "livree"]
+
+
+def test_approbation_accuse_non_consigne_bandeau_honnete_puis_reconcilie(
+    usine: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-09/D58 — signal livré mais accusé non consigné : la route n'annonce pas un
+    succès ; la commande reste ``en_attente`` et la réconciliation achève l'accusé
+    (rejeu idempotent du même ``decision_id``)."""
+    from orchestrator.errors import StorageError
+    from orchestrator.workflows import commandes as module_commandes
+
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+    porte_id = _ouvrir_porte(usine, "f")
+    vrai = module_commandes.consigner_accuse
+    appels = {"n": 0}
+
+    def accuse_defaillant(
+        racine: Path, commande: Any, statut: str, **kwargs: Any
+    ) -> None:
+        appels["n"] += 1
+        if appels["n"] == 1:
+            raise StorageError("journal momentanément indisponible (simulation)")
+        vrai(racine, commande, statut, **kwargs)
+
+    monkeypatch.setattr(module_commandes, "consigner_accuse", accuse_defaillant)
+
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": porte_id}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    message = unquote(reponse.headers["location"])
+    assert "consignée" in message and "accusé non consigné" in message
+    decision = _decision(usine)
+    assert _livraisons(usine) == ["en_attente"]  # pas d'accusé livré
+
+    resultats = asyncio.run(
+        module_commandes.reconcilier_commandes(usine.racine, "demo", usine.lanceur)
+    )
+
+    assert [r.statut for r in resultats] == ["livree"]
+    assert _livraisons(usine) == ["en_attente", "livree"]
+    assert len(usine.lanceur.signaux) == 2  # rejeu du même decision_id (idempotence)
+    assert {s[3]["decision_id"] for s in usine.lanceur.signaux} == {decision["decision_id"]}

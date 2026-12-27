@@ -16,9 +16,14 @@ routage (§3.3/§8.4) précède les portes humaines qui ne s'ouvrent que sur ré
 valide (« mixte : contrôles automatiques **précèdent** l'approbation humaine ») ;
 erreur technique → rejeu Temporal dans l'étape (interdiction 5).
 ``delivery`` approvisionné → signal d'approbation humaine → ``MoveFolder(completed)``
-**précède la clôture** (D17/§7.4). Annulation (§4.5/D22) : la Recipe en cours va à son
-terme, puis ``MoveFolder(cancelled)`` et clôture — l'arrêt global est levé si la
-fonctionnalité était en ``blocked``. Arrêt (§8.5/D53) : annulation de l'activité
+**précède la clôture** (D17/§7.4). Annulation (§4.5/D22, P1-10/D59) : la Recipe en
+cours va à son terme, puis l'annulation est traitée **dès la fin normale de la
+Recipe** — avant validation, routage, porte ouverte et tout mouvement intermédiaire — ;
+``MoveFolder(cancelled)`` et clôture, l'arrêt global est levé si la fonctionnalité
+était en ``blocked``. Décisions humaines (§7.3, P1-09/D58) : ``approbation`` et
+``refus`` portent un ``decision_id`` — un signal rejoué avec le même identifiant
+(réconciliation d'une commande durable) est ignoré silencieusement ; toute décision
+orphane (D52) reste consignée rejetée. Arrêt (§8.5/D53) : annulation de l'activité
 ``run_recipe`` en cours (heartbeat — escalade réelle du groupe de processus et
 terminaison confirmée), puis rejeu unique de l'étape. Reprise (§8.4/D21/D55) : la
 sortie de ``blocked`` n'est admise que si l'étape pré-blocage est active dans la
@@ -80,6 +85,9 @@ class FeatureWorkflow:
     def __init__(self) -> None:
         self._porte: PorteHumaine | None = None  # porte humaine ouverte (D52/ADR-052)
         self._decisions: list[dict[str, str]] = []  # signaux de porte reçus — jamais appliqués
+        #: P1-09/D58 — identifiants de décision déjà reçus : un rejeu de livraison
+        #: (réconciliation d'une commande durable) est ignoré silencieusement.
+        self._decisions_vues: set[str] = set()
         self._reprise: str | None = None  # intent_id — consumé à l'attente bloquée
         self._annulation = False
         self._arret = False
@@ -90,22 +98,43 @@ class FeatureWorkflow:
     @workflow.signal
     async def approbation(self, payload: dict[str, str] | None = None) -> None:
         # D52/ADR-052 — une décision est rattachée à une porte par son gate_id ; elle
-        # n'est jamais appliquée au seul motif qu'un signal est arrivé.
+        # n'est jamais appliquée au seul motif qu'un signal est arrivé. D58/P1-09 — un
+        # signal rejoué avec le même decision_id (réconciliation) est ignoré.
         donnees = payload or {}
+        if not self._decision_nouvelle(donnees):
+            return
         self._decisions.append(
-            {"decision": "approbation", "gate_id": donnees.get("gate_id", "")}
+            {
+                "decision": "approbation",
+                "gate_id": donnees.get("gate_id", ""),
+                "decision_id": donnees.get("decision_id", ""),
+            }
         )
 
     @workflow.signal
     async def refus(self, payload: dict[str, str] | None = None) -> None:
         donnees = payload or {}
+        if not self._decision_nouvelle(donnees):
+            return
         self._decisions.append(
             {
                 "decision": "refus",
                 "gate_id": donnees.get("gate_id", ""),
                 "motif": donnees.get("motif", ""),
+                "decision_id": donnees.get("decision_id", ""),
             }
         )
+
+    def _decision_nouvelle(self, donnees: dict[str, str]) -> bool:
+        """P1-09/D58 — idempotence de la livraison : un ``decision_id`` déjà reçu n'est
+        jamais traité une seconde fois (le rejeu de réconciliation est silencieux)."""
+        decision_id = donnees.get("decision_id", "")
+        if not decision_id:
+            return True  # signal sans identifiant (tests, historique) — traité tel quel
+        if decision_id in self._decisions_vues:
+            return False
+        self._decisions_vues.add(decision_id)
+        return True
 
     @workflow.signal
     async def reprise(self, payload: dict[str, str] | None = None) -> None:
@@ -165,6 +194,8 @@ class FeatureWorkflow:
             }
             if rejet.get("motif"):
                 donnees["motif_refus"] = rejet["motif"]
+            if rejet.get("decision_id"):
+                donnees["decision_id"] = rejet["decision_id"]
             await workflow.execute_activity(
                 journal_write,
                 args=[slug, CategorieJournal.DECISIONS_HUMAINES.value, nom, donnees],
@@ -208,8 +239,7 @@ class FeatureWorkflow:
 
         # -- Phase 2 — boucle d'étapes (§7.2).
         while True:
-            if self._annulation:  # §4.5/D22 — depuis toute position sauf completed
-                await self._deplacer(slug, nom, Position.CANCELLED)  # lève l'arrêt global (§4.5)
+            if await self._annuler_si_demande(slug, nom):
                 return "cancelled"
 
             if self._arret:  # §8.5 — arrêt demandé : rejeu complet de l'étape (interdiction 5)
@@ -252,6 +282,12 @@ class FeatureWorkflow:
                 self._arret = False
                 continue
 
+            # P1-10/D59 — §4.5/D22 : l'annulation reçue pendant la Recipe est traitée dès
+            # la fin normale de celle-ci (processus Goose terminé), avant toute validation,
+            # toute désactivation ou tout mouvement intermédiaire.
+            if await self._annuler_si_demande(slug, nom):
+                return "cancelled"
+
             if self._desactivation:
                 # P0-04/D56 — §3.5/D21 : le signal est une notification de changement,
                 # pas une décision irréversible. La configuration effective est relue à
@@ -286,6 +322,12 @@ class FeatureWorkflow:
                     initial_interval=timedelta(seconds=1), maximum_attempts=5
                 ),
             )
+
+            # P1-10/D59 — annulation reçue pendant la validation : traitée avant tout
+            # routage (aucun mouvement intermédiaire vers l'étape suivante ou correction,
+            # aucune porte ouverte). §4.5/D22.
+            if await self._annuler_si_demande(slug, nom):
+                return "cancelled"
 
             # §7.2 — « un échec de contrôle automatique est un échec fonctionnel » : le
             # routage précède les portes humaines (« mixte : contrôles automatiques
@@ -375,6 +417,16 @@ class FeatureWorkflow:
 
     # -- Helpers -------------------------------------------------------------------
 
+    async def _annuler_si_demande(self, slug: str, nom: str) -> bool:
+        """§4.5/D22, P1-10/D59 — l'annulation est traitée dès qu'elle est constatée
+        sans processus Goose en cours (fin de Recipe, fin de validation, tour de boucle) :
+        mouvement direct vers ``cancelled`` (lève l'arrêt global §4.5), sans étape
+        intermédiaire. Retourne ``True`` si l'annulation a été appliquée."""
+        if not self._annulation:
+            return False
+        await self._deplacer(slug, nom, Position.CANCELLED)
+        return True
+
     async def _deplacer(
         self, slug: str, nom: str, cible: Position, raison: str | None = None
     ) -> None:
@@ -438,7 +490,11 @@ class FeatureWorkflow:
         La primitive de mouvement revérifie la configuration effective juste avant le
         rename : si l'étape pré-blocage est désactivée, aucun déplacement n'a lieu —
         le motif clair est consigné (« Refus et motifs », D24) et ``False`` est
-        retourné (le dossier reste en ``blocked``, l'attente continue)."""
+        retourné (le dossier reste en ``blocked``, l'attente continue). Une annulation
+        déjà demandée interrompt la reprise avant tout mouvement (P1-10/D59) : le
+        dossier partira en ``cancelled`` depuis ``blocked``."""
+        if self._annulation:
+            return False
         try:
             await self._deplacer(slug, nom, position_avant)
             return True

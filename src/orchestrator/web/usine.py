@@ -15,7 +15,13 @@ registre puis données supprimées sous garde anti-erreur de registre).
 Le glisser-déposer manuel n'autorise jamais rien (§4.2) : seuls des formulaires explicites
 existent, chacun tracé sans identité d'acteur (D16). Les écrans projets V1 sont préservés —
 routeur séparé ; les règles métier restent dans les services et primitives (§9.3), les
-templates ne font que rendre."""
+templates ne font que rendre.
+
+Commandes humaines durables (P1-09/D58) : approbation et refus sont consignés **d'abord**
+au journal sous un ``decision_id`` avec l'état de livraison ``en_attente`` (D24), puis
+livrés par signal portant ``gate_id`` et ``decision_id`` et accusés (``livree`` /
+``non_livree`` / ``en_attente`` réconciliée par le lanceur, ``workflows/commandes.py``).
+Un succès n'est annoncé que lorsque la trace durable et la livraison sont acquises."""
 
 from __future__ import annotations
 
@@ -29,6 +35,7 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -78,6 +85,14 @@ from orchestrator.features.squelette import creer_squelette
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal, horodatage_courant
 from orchestrator.workflows.activites import deplacer_fonctionnalite
+from orchestrator.workflows.commandes import (
+    STATUT_LIVREE,
+    STATUT_NON_LIVREE,
+    CommandeHumaine,
+    ResultatLivraison,
+    consigner_commande,
+    livrer_commande,
+)
 
 if TYPE_CHECKING:  # pragma: no cover — les vues ne touchent jamais Temporal (import local)
     from orchestrator.workflows.lancement import LanceurTemporal
@@ -280,6 +295,21 @@ async def _delivre_signal(
     except Exception as exc:  # serveur injoignable — bandeau honnête, jamais un crash
         return False, f"Temporal injoignable — {type(exc).__name__} : {exc}"
     return delivered, None
+
+
+async def _livrer_decision(
+    request: Request, racine: Path, slug: str, commande: CommandeHumaine
+) -> ResultatLivraison:
+    """Livre une commande humaine durable (P1-09/D58) — le signal porte ``gate_id`` et
+    ``decision_id`` ; l'accusé est consigné au journal. Temporal injoignable laisse la
+    commande ``en_attente`` (la réconciliation du lanceur la livrera au cycle suivant)."""
+    try:
+        lanceur = await _lanceur(request)
+    except Exception as exc:  # construction du client impossible — retenté par le lanceur
+        return ResultatLivraison(
+            "en_attente", f"Temporal injoignable — {type(exc).__name__} : {exc}"
+        )
+    return await livrer_commande(racine, slug, commande, lanceur)
 
 
 async def _porte_ouverte(
@@ -623,10 +653,13 @@ async def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectRe
 async def approbation(
     request: Request, slug: str, nom: str, gate_id: str = Form("")
 ) -> RedirectResponse:
-    """§7.3 — approbation du résultat global d'une porte ouverte (D52/ADR-052) : la
-    décision doit porter le ``gate_id`` de la porte courante (étape + run) ; sans porte
-    ouverte ou avec un identifiant divergent, aucun signal n'est émis et rien n'est
-    consigné. Signal au workflow, puis décision consignée (§12 — D16 sans acteur)."""
+    """§7.3 — approbation du résultat global d'une porte ouverte (D52/ADR-052), commande
+    humaine durable (P1-09/D58) : la décision est consignée **d'abord** avec un
+    ``decision_id`` et l'état de livraison ``en_attente`` (D24), puis le signal portant
+    ``gate_id`` et ``decision_id`` est livré et accusé (``livree`` / ``non_livree`` /
+    ``en_attente`` réconciliée par le lanceur). Un succès n'est annoncé que lorsque la
+    consignation et la livraison sont acquises ; sans porte ouverte ou avec un
+    identifiant divergent, rien n'est consigné ni émis (D52 — D16 sans acteur)."""
 
     def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
         """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
@@ -642,30 +675,38 @@ async def approbation(
     porte, motif_refus = await _verifier_porte(request, slug, racine, nom, gate_id)
     if porte is None:
         return _retour_projet(motif_refus or "décision sans porte ouverte (D52).", erreur=True)
-    delivered, erreur = await _delivre_signal(
-        request, slug, nom, "approbation", {"gate_id": porte["id"]}
-    )
-    if erreur is not None:
-        return _retour_projet(f"approbation de « {nom} » impossible — {erreur}", erreur=True)
-    if not delivered:
-        return _retour_projet(
-            f"« {nom} » — porte fermée entre-temps, rien à approuver (§6.3 d).", erreur=True
-        )
-    try:
-        EcrivainJournal(racine).consigner(
-            CategorieJournal.DECISIONS_HUMAINES,
-            nom,
+    try:  # journal d'abord (D24) — aucun signal sans trace durable (P1-09/D58)
+        commande = consigner_commande(
+            racine,
+            fonctionnalite=nom,
             decision="approbation",
             gate_id=porte["id"],
             etape=porte["etape"],
             run_id=porte["run_id"],
-        )  # clé distincte de « deblocage » — détection passe 6 du scanner inchangée
+        )
     except (OSError, StorageError) as exc:
         return _retour_projet(
-            f"« {nom} » approuvé mais décision non consignée — journal : {exc}", erreur=True
+            f"« {nom} » non approuvée — décision non consignée (journal : {exc}) ; "
+            "aucun signal émis.",
+            erreur=True,
         )
+    livraison = await _livrer_decision(request, racine, slug, commande)
+    if livraison.statut == STATUT_LIVREE:
+        return _retour_projet(
+            f"« {nom} » approuvé — porte {porte['id']} (D52), décision consignée et "
+            "livrée (accusé), le workflow continue."
+        )
+    if livraison.statut == STATUT_NON_LIVREE:
+        return _retour_projet(
+            f"« {nom} » — porte fermée entre-temps, rien à approuver (§6.3 d) ; "
+            "décision marquée non livrée au journal.",
+            erreur=True,
+        )
+    detail = livraison.erreur or "Temporal injoignable"
     return _retour_projet(
-        f"« {nom} » approuvé — porte {porte['id']} (D52), le workflow continue."
+        f"« {nom} » — approbation consignée (decision_id {commande.decision_id}) mais non "
+        f"encore livrée ({detail}) : livraison réessayée automatiquement (P1-09).",
+        erreur=True,
     )
 
 
@@ -678,10 +719,12 @@ async def refus(
     observations: str = Form(""),
     gate_id: str = Form(""),
 ) -> RedirectResponse:
-    """§7.3 — refus d'une porte ouverte (D52/ADR-052) : le ``gate_id`` doit correspondre
-    à la porte ouverte de l'étape courante ; sinon aucun signal et aucune consignation.
-    Motif consigné et observations conservées (D24/D16), puis signal → ``blocked``
-    avec position pré-blocage (D21)."""
+    """§7.3 — refus d'une porte ouverte (D52/ADR-052), commande humaine durable
+    (P1-09/D58) : le ``gate_id`` doit correspondre à la porte ouverte de l'étape
+    courante ; sinon rien n'est consigné ni émis. Motif et observations sont consignés
+    **d'abord** avec un ``decision_id`` et l'état de livraison ``en_attente`` (D24/D16),
+    puis le signal est livré et accusé (``livree`` / ``non_livree`` / ``en_attente``
+    réconciliée) → ``blocked`` avec position pré-blocage (D21)."""
 
     def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
         """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
@@ -698,36 +741,39 @@ async def refus(
     porte, motif_refus = await _verifier_porte(request, slug, racine, nom, gate_id)
     if porte is None:
         return _retour_projet(motif_refus or "décision sans porte ouverte (D52).", erreur=True)
-    delivered, erreur = await _delivre_signal(
-        request,
-        slug,
-        nom,
-        "refus",
-        {"motif": motif.strip(), "gate_id": porte["id"]},
-    )
-    if erreur is not None:
-        return _retour_projet(f"refus de « {nom} » impossible — {erreur}", erreur=True)
-    if not delivered:
-        return _retour_projet(
-            f"« {nom} » — porte fermée entre-temps, rien à refuser (§6.3 d).", erreur=True
-        )
-    try:
-        EcrivainJournal(racine).consigner(
-            CategorieJournal.REFUS_ET_MOTIFS,
-            nom,
-            motif=motif.strip(),
-            observations=observations.strip() or None,  # D16 — aucune identité d'acteur
+    try:  # journal d'abord (D24) — aucun signal sans trace durable (P1-09/D58)
+        commande = consigner_commande(
+            racine,
+            fonctionnalite=nom,
+            decision="refus",
             gate_id=porte["id"],
             etape=porte["etape"],
             run_id=porte["run_id"],
+            motif=motif.strip(),
+            observations=observations.strip(),
         )
     except (OSError, StorageError) as exc:
         return _retour_projet(
-            f"« {nom} » refusé mais motif non consigné — journal : {exc}", erreur=True
+            f"« {nom} » non refusée — motif non consigné (journal : {exc}) ; aucun signal émis.",
+            erreur=True,
         )
+    livraison = await _livrer_decision(request, racine, slug, commande)
+    if livraison.statut == STATUT_LIVREE:
+        return _retour_projet(
+            f"« {nom} » refusé — porte {porte['id']} (D52), motif consigné (§7.3) et "
+            "livré (accusé), workflow en blocked (D21)."
+        )
+    if livraison.statut == STATUT_NON_LIVREE:
+        return _retour_projet(
+            f"« {nom} » — porte fermée entre-temps, rien à refuser (§6.3 d) ; "
+            "décision marquée non livrée au journal.",
+            erreur=True,
+        )
+    detail = livraison.erreur or "Temporal injoignable"
     return _retour_projet(
-        f"« {nom} » refusé — porte {porte['id']} (D52), motif consigné (§7.3), "
-        "workflow en blocked (D21)."
+        f"« {nom} » — refus consigné (decision_id {commande.decision_id}) mais non encore "
+        f"livré ({detail}) : livraison réessayée automatiquement (P1-09).",
+        erreur=True,
     )
 
 
@@ -811,14 +857,22 @@ async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
             erreur=True,
         )
     try:
+        # Commande durable (P1-09/D58) : autorisation consignée d'abord avec son
+        # identifiant (D24), livrée de manière asynchrone et idempotente par le scanner
+        # (passe 6) puis le lanceur ; un échec d'écriture n'annonce jamais de succès.
         EcrivainJournal(racine).consigner(
-            CategorieJournal.DECISIONS_HUMAINES, nom, autorisation="deblocage"
+            CategorieJournal.DECISIONS_HUMAINES,
+            nom,
+            autorisation="deblocage",
+            decision_id=str(uuid.uuid4()),
         )  # D16 — aucune identité d'acteur ; passe 6 du scanner au tick suivant
     except (OSError, StorageError) as exc:
-        return _retour_projet(f"autorisation non consignée — journal : {exc}", erreur=True)
+        return _retour_projet(
+            f"autorisation non consignée — journal : {exc} ; reprise non autorisée.", erreur=True
+        )
     return _retour_projet(
-        f"reprise de « {nom} » autorisée — détectée au tick suivant (§8.4), retour en "
-        f"« {document.position_pre_blocage.value} »."
+        f"reprise de « {nom} » autorisée et consignée — détectée au tick suivant (§8.4), "
+        f"retour en « {document.position_pre_blocage.value} »."
     )
 
 

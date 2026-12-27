@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from orchestrator.config import (
     ExecutionReglages,
     FactorySettings,
@@ -96,13 +98,17 @@ def _intention(
 
 
 class FauxLanceur:  # LanceurTemporal déterministe — enregistre les appels
-    def __init__(self, *, workflow_ouvert: bool = False) -> None:
+    def __init__(self, *, workflow_ouvert: bool = False, pannes: int = 0) -> None:
         self.workflow_ouvert = workflow_ouvert
+        self.pannes = pannes  # échecs techniques de démarrage simulés (P1-06)
         self.demarrages: list[DonneesLancement] = []
         self.signaux: list[tuple[str, str, str, dict[str, str]]] = []
 
     async def demarrer(self, entree: DonneesLancement) -> str | None:
         self.demarrages.append(entree)
+        if self.pannes > 0:
+            self.pannes -= 1
+            raise RuntimeError("Temporal indisponible (panne simulée)")
         return None if self.workflow_ouvert else f"{entree.slug}::{entree.fonctionnalite}"
 
     async def signaler(
@@ -165,25 +171,26 @@ def test_election_ouvre_workflow_et_consomme(tmp_path: Path) -> None:
     assert gels[0]["donnees"]["fige"] == {"description": "d", "criteres_acceptation": ["c"]}
 
 
-def test_election_workflow_deja_ouvert_rejete_et_trace(tmp_path: Path) -> None:
-    # (d) — exactement-fois natif : workflow ouvert concurrent (§6.3/D12, D39 pt 2)
+def test_election_workflow_deja_ouvert_consomme_sans_rejet(tmp_path: Path) -> None:
+    """P1-06/D57 — exactement-fois natif (D12/D39) : un workflow est déjà ouvert pour
+    la fonctionnalité (course concurrente ou démarrage antérieur réussi dont la réponse
+    s'est perdue) — le lancement est effectif, l'intention est soldée (``consumed``),
+    aucun rejet « intention périmée » n'est consigné."""
     racine, reglages = _projet(tmp_path)
     _deposer(racine, "f", Position.READY)
     chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
 
     resultat = _consommer(chemin, reglages, FauxLanceur(workflow_ouvert=True))
 
-    assert resultat.statut == "rejete" and "exactement-fois" in (resultat.motif or "")
-    assert (chemin.parent.parent / "rejected" / chemin.name).is_file()
+    assert resultat.statut == "consomme" and "exactement-fois" in (resultat.motif or "")
+    assert resultat.workflow_id == "demo::f"
+    assert (chemin.parent.parent / "consumed" / chemin.name).is_file()
     rejets = [
         e for e in _journal(racine)
         if e["categorie"] == "Erreurs techniques et fonctionnelles"
         and e.get("donnees", {}).get("nature") == "intention périmée"
     ]
-    assert len(rejets) == 1  # §6.3 — rejet tracé, simple trace technique
-    # Arbitrage documenté (correctif §5.1) : le mouvement synchrone précède l'ouverture
-    # — si un workflow est déjà ouvert (état pratiquement inaccessible : §5.1 l'interdit),
-    # le dossier reste à son étape sans workflow ; la reprise relève du §8.4 (E10.6).
+    assert rejets == []  # plus de fausse « intention périmée » (P1-06/D57)
     assert _deplace(racine, "f")[0] is Position.ANALYSIS
 
 
@@ -191,9 +198,10 @@ def test_election_workflow_deja_ouvert_rejete_et_trace(tmp_path: Path) -> None:
 
 
 def test_toctou_a_position_changee(tmp_path: Path) -> None:
-    # L'intention est un indice — le filesystem à la consommation fait autorité.
+    # L'intention est un indice — le filesystem à la consommation fait autorité
+    # (hors reprise de lancement P1-06 : dossier revenu en backlog).
     racine, reglages = _projet(tmp_path)
-    _deposer(racine, "f", Position.ANALYSIS)  # déplacée depuis la détection
+    _deposer(racine, "f", Position.BACKLOG)  # déplacée depuis la détection
     chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
 
     lanceur = FauxLanceur()
@@ -1015,3 +1023,243 @@ def test_dispatch_epingle_bornes_globales_par_defaut(tmp_path: Path) -> None:
     assert resultat.statut == "consomme"
     (entree,) = lanceur.demarrages
     assert entree.borne_execution_s == 7_200 + 60
+
+
+# -- P1-06/D57 — protocole durable de démarrage (mouvement + start_workflow) ----------
+
+
+def _rejets_perimes(racine: Path) -> list[dict[str, Any]]:
+    return [
+        e
+        for e in _journal(racine)
+        if e["categorie"] == "Erreurs techniques et fonctionnelles"
+        and e.get("donnees", {}).get("nature") == "intention périmée"
+    ]
+
+
+def _mouvements(racine: Path) -> list[tuple[str, str]]:
+    return [
+        (e["donnees"]["source"], e["donnees"]["cible"])
+        for e in _journal(racine)
+        if e["categorie"] == "Déplacements de dossiers"
+    ]
+
+
+def test_p1_06_echec_demarrage_conserve_pending_sans_rejet_puis_reprise(
+    tmp_path: Path,
+) -> None:
+    """P1-06/D57 — panne de démarrage Temporal injectée **entre le mouvement et
+    l'ouverture** : l'intention reste pending (statut ``differe``), aucun rejet
+    « intention périmée » n'est consigné ; la consommation suivante reprend le
+    lancement sans rejouer le mouvement ni dupliquer le workflow."""
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.READY)
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+    lanceur = FauxLanceur(pannes=1)
+
+    premier = _consommer(chemin, reglages, lanceur)
+
+    assert premier.statut == "differe" and "Temporal" in (premier.motif or "")
+    assert chemin.is_file()  # intention conservée pending
+    assert not (chemin.parent.parent / "rejected").exists()
+    assert not (chemin.parent.parent / "consumed").exists()
+    assert _rejets_perimes(racine) == []  # ce n'est pas une intention périmée
+    assert _deplace(racine, "f")[0] is Position.ANALYSIS  # mouvement déjà effectué
+    assert _mouvements(racine) == [("ready", "analysis")]
+    assert len(lanceur.demarrages) == 1  # première tentative de démarrage
+
+    second = _consommer(chemin, reglages, lanceur)
+
+    assert second.statut == "consomme" and second.workflow_id == "demo::f"
+    assert (chemin.parent.parent / "consumed" / chemin.name).is_file()
+    assert len(lanceur.demarrages) == 2
+    (reprise,) = lanceur.demarrages[1:]
+    assert reprise.position_initiale is Position.READY
+    assert reprise.prochaine_etape is Position.ANALYSIS  # position courante du dossier
+    assert _mouvements(racine) == [("ready", "analysis")]  # mouvement non rejoué
+    assert _deplace(racine, "f")[0] is Position.ANALYSIS
+
+
+class _Crash(BaseException):
+    """Sonde de crash — interrompt la consommation entre le mouvement et start_workflow."""
+
+
+class _LanceurCrash(FauxLanceur):
+    async def demarrer(self, entree: DonneesLancement) -> str | None:
+        self.demarrages.append(entree)
+        raise _Crash  # crash brutal : ni rename, ni trace de rejet
+
+
+def test_p1_06_sonde_crash_entre_mouvement_et_ouverture_temporal(tmp_path: Path) -> None:
+    """P1-06/D57 — sonde de crash **entre le mouvement ``ready → étape`` et l'ouverture
+    Temporal** : le dossier est dans l'étape, l'intention reste pending ; la reprise
+    au redémarrage ouvre le workflow depuis la position courante sans second mouvement."""
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.READY)
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+
+    with pytest.raises(_Crash):
+        _consommer(chemin, reglages, _LanceurCrash())
+
+    assert _deplace(racine, "f")[0] is Position.ANALYSIS  # le mouvement a eu lieu
+    assert _mouvements(racine) == [("ready", "analysis")]
+    assert chemin.is_file()  # pas de rename — l'intention est le journal de bord
+
+    lanceur = FauxLanceur()
+    resultat = _consommer(chemin, reglages, lanceur)  # reprise après redémarrage
+
+    assert resultat.statut == "consomme" and resultat.workflow_id == "demo::f"
+    (entree,) = lanceur.demarrages
+    assert entree.position_initiale is Position.READY
+    assert entree.prochaine_etape is Position.ANALYSIS
+    assert _mouvements(racine) == [("ready", "analysis")]  # aucun double mouvement
+    assert (chemin.parent.parent / "consumed" / chemin.name).is_file()
+
+
+class _LanceurReponsePerdue(FauxLanceur):
+    """Temporal a ouvert le workflow mais la réponse se perd (timeout côté client)."""
+
+    async def demarrer(self, entree: DonneesLancement) -> str | None:
+        self.demarrages.append(entree)
+        if not self.workflow_ouvert:
+            self.workflow_ouvert = True  # le serveur a bien créé le workflow
+            raise RuntimeError("timeout après ouverture")
+        return None  # exactement-fois natif : déjà ouvert → None
+
+
+def test_p1_06_demarrage_reussi_reponse_perdue_retry_sans_doublon(tmp_path: Path) -> None:
+    """P1-06/D57 — démarrage réussi côté Temporal dont la réponse est perdue : le retry
+    retrouve le workflow ouvert (exactement-fois natif, ``None``) — l'intention est
+    soldée, aucun second workflow, la fonctionnalité n'est pas perdue."""
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.READY)
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+    lanceur = _LanceurReponsePerdue()
+
+    premier = _consommer(chemin, reglages, lanceur)
+    assert premier.statut == "differe" and chemin.is_file()
+
+    second = _consommer(chemin, reglages, lanceur)
+    assert second.statut == "consomme" and "exactement-fois" in (second.motif or "")
+    assert second.workflow_id == "demo::f"
+    assert len(lanceur.demarrages) == 2  # 1 création + 1 tentative retrouvant l'ouvert
+    assert _mouvements(racine) == [("ready", "analysis")]
+
+
+def test_p1_06_boucle_reprend_une_election_deja_deplacee_meme_au_plafond(
+    tmp_path: Path,
+) -> None:
+    """P1-06/D57 — la boucle du lanceur réconcilie une élection pending dont le dossier
+    occupe déjà sa première étape (sans workflow ouvert) : la séquence §5.1 et le
+    plafond global (déjà compté par le dossier) ne la bloquent pas."""
+    racines, reglages = _projet_multi(tmp_path, cap=1)
+    racine = racines["alpha"]
+    _deposer(racine, "f", Position.ANALYSIS)  # déjà déplacée, sans workflow ouvert
+    chemin = _intention_multi(
+        racine, "alpha", "f", NatureIntention.ELECTION, source=Position.READY
+    )
+    lanceur = FauxLanceur()
+
+    _un_cycle(reglages, lanceur)
+
+    assert (chemin.parent.parent / "consumed" / chemin.name).is_file()
+    (entree,) = lanceur.demarrages
+    assert entree.slug == "alpha" and entree.prochaine_etape is Position.ANALYSIS
+    assert _rejets_perimes(racine) == []
+
+
+def test_p1_06_reprise_lancement_etape_desactivee_rejetee(tmp_path: Path) -> None:
+    """P1-06/D57 + D21 — dossier déjà déplacé mais étape devenue désactivée : le
+    lancement est périmé (rejet tracé) ; le scanner émettra l'intention de
+    désactivation au tick suivant (aucun workflow lancé dans une étape désactivée)."""
+    racine, _ = _projet(tmp_path)
+    reglages = Settings(
+        factory=FactorySettings(
+            projets={
+                "demo": ProjetInscrit(
+                    root=racine,
+                    surcharges=SurchargesProjet(
+                        enabled_steps=[e for e in ETAPES_EXECUTION if e is not Position.ANALYSIS]
+                    ),
+                )
+            }
+        )
+    )
+    _deposer(racine, "f", Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+    lanceur = FauxLanceur()
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "rejete"
+    assert "désactivée" in (resultat.motif or "") and "lancement périmé" in (resultat.motif or "")
+    assert lanceur.demarrages == []
+    assert (chemin.parent.parent / "rejected" / chemin.name).is_file()
+
+
+def test_p1_06_reprise_lancement_autre_occupant_attend_silencieusement(
+    tmp_path: Path,
+) -> None:
+    """P1-06/D57 — un autre occupant (ou un arrêt global) est apparu entre la panne et
+    la reprise : attente silencieuse, l'intention reste pending (ni rejet, ni perte)."""
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.ANALYSIS)  # dossier déjà déplacé (reprise en attente)
+    _deposer(racine, "g", Position.TEST)  # autre occupant apparu entre-temps
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+    lanceur = FauxLanceur()
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "differe" and "occupée" in (resultat.motif or "")
+    assert chemin.is_file() and lanceur.demarrages == []
+    assert _rejets_perimes(racine) == []
+
+
+# -- P1-09/D58 — réconciliation des commandes humaines par le lanceur ----------------
+
+
+def test_p1_09_boucle_reconcilie_une_commande_humaine_en_attente(tmp_path: Path) -> None:
+    """P1-09/D58 — une décision consignée ``en_attente`` (Temporal injoignable ou accusé
+    non consigné avant redémarrage) est livrée par la boucle du lanceur, puis accusée."""
+    from orchestrator.workflows.commandes import (
+        STATUT_EN_ATTENTE,
+        STATUT_LIVREE,
+        commandes_en_attente,
+        consigner_commande,
+    )
+
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.ANALYSIS)
+    commande = consigner_commande(
+        racine,
+        fonctionnalite="f",
+        decision="approbation",
+        gate_id="analysis#run-1",
+        etape="analysis",
+        run_id="run-1",
+    )
+    assert [c.decision_id for c in commandes_en_attente(racine)] == [commande.decision_id]
+    assert any(
+        e["categorie"] == "Décisions humaines"
+        and e["donnees"].get("livraison") == STATUT_EN_ATTENTE
+        for e in _journal(racine)
+    )
+    lanceur = FauxLanceur(workflow_ouvert=True)
+
+    _un_cycle(reglages, lanceur)
+
+    assert lanceur.signaux == [
+        (
+            "demo",
+            "f",
+            "approbation",
+            {"gate_id": "analysis#run-1", "decision_id": commande.decision_id},
+        )
+    ]
+    assert commandes_en_attente(racine) == []  # accusée
+    accuses = [
+        e for e in _journal(racine)
+        if e["donnees"].get("decision_id") == commande.decision_id
+        and e["donnees"].get("livraison") == STATUT_LIVREE
+    ]
+    assert len(accuses) == 1 and accuses[0]["categorie"] == "Décisions humaines"

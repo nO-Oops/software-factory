@@ -3,6 +3,7 @@
 - **Date** : 2026-12-21
 - **Statut** : accepté (décision D39, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
 - **Amendement** : ADR-052 (décision D52, 2026-12-27) — signaux d'approbation/refus rattachés à une porte humaine identifiée (étape + run), query `porte_humaine` et méthode `porte_humaine` du lanceur ; les ordres globaux (annulation, arrêt, désactivation) restent non liés à une porte — spécification rév. 0.29. Corps inchangé.
+- **Complété par** : ADR-057 (décision D57 — protocole durable de démarrage, reprise de lancement idempotente, exactement-fois natif) ; ADR-058 (décision D58 — commandes humaines durables, signaux portant `decision_id`) ; ADR-059 (décision D59 — annulation traitée dès la fin normale de la Recipe) — corps inchangé.
 
 ## Contexte
 

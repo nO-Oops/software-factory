@@ -3,6 +3,7 @@
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D22, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
 - **Amende** : ADR-018 (le graphe gagne un nœud terminal `cancelled` et une septième interdiction ; le reste de D18 demeure entier)
+- **Complété par** : ADR-059 (décision D59 — annulation traitée dès la fin normale de la Recipe, avant validation, routage, porte et tout mouvement intermédiaire) — corps inchangé.
 
 ## Contexte
 

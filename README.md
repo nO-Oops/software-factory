@@ -5,7 +5,7 @@ fonctionnalité, sa position physique dans l'arbre du projet **est** son état m
 (§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
 fonctionnelle de référence est la spécification
 [`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
-(révision **0.33**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
+(révision **0.36**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
 (version courante **0.2.0**) ; les décisions dans [`DECISIONS.md`](DECISIONS.md) et
 [`docs/adr/`](docs/adr/).
 
@@ -91,7 +91,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (914 tests + 1 skip documenté)
+pytest -q                          # suite complète (942 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
@@ -210,6 +210,28 @@ multiples sont réduites à cet état) ; si l'étape a été réactivée pendant
 périmée est ignorée (trace technique « intention périmée ») et la fonctionnalité poursuit selon
 le graphe courant ; si elle reste désactivée, le traitement D21 s'applique (blocage après
 terminaison normale de la Recipe, attente durable).
+Le **démarrage d'une fonctionnalité est protégé par un protocole durable** (D57/ADR-057,
+spécification rév. 0.34) : l'intention d'élection `pending` est le journal de bord du lancement ;
+une défaillance technique de démarrage Temporal (serveur indisponible, timeout, erreur réseau)
+n'est pas une intention périmée — l'intention reste `pending` (statut `differe`, aucun rejet) et
+est retentée au cycle suivant ; un dossier déjà déplacé dans une étape d'exécution par une
+tentative antérieure (échec technique ou crash avant clôture de l'intention) est repris de façon
+**idempotente** : mouvement non rejoué, seul le démarrage du workflow est retenté, un workflow
+déjà ouvert solde l'intention sans duplication (exactement-fois natif), une étape désactivée
+entre-temps rend le lancement périmé, un autre occupant apparu laisse l'intention en attente ; la
+reprise de lancement ne consomme ni la séquentialité (§5.1) ni le plafond global.
+Les **commandes humaines sont durables** (D58/ADR-058, spécification rév. 0.35) : approbation et
+refus sont consignés **d'abord** au journal sous un `decision_id` avec l'état `en_attente` (D24),
+puis le signal portant `gate_id` et `decision_id` est livré et accusé (`livree`, `non_livree`
+définitive si aucun workflow n'est ouvert, `en_attente` sinon — Temporal injoignable ou accusé
+non consigné) ; les commandes sans accusé définitif sont réconciliées à chaque cycle du lanceur
+(y compris après redémarrage), le workflow ignorant silencieusement un `decision_id` déjà reçu ;
+l'interface n'annonce un succès que lorsque la trace durable et la livraison sont acquises.
+L'**annulation est traitée dès la fin normale de la Recipe** (D59/ADR-059, spécification rév.
+0.36) : après le retour de `run_recipe` (avant la prise en compte de la désactivation, la
+validation, le routage, l'ouverture d'une porte et tout mouvement intermédiaire) et après
+`validate_step` (avant tout routage ou porte), le mouvement vers `cancelled` est direct, sans
+étape intermédiaire ; une annulation demandée interrompt une reprise depuis `blocked`.
 La **reprise d'une étape désactivée est refusée** (D55/ADR-055, spécification rév. 0.32) : la
 position pré-blocage doit figurer dans la configuration effective — vérifiée à la consommation de
 l'autorisation (intention `REPRISE_BLOQUEE` rejetée avec motif clair, aucun signal, aucun
@@ -282,11 +304,11 @@ est réutilisé tel quel par l'assistant.
 ## Documentation
 
 - [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
-  cahier des charges fonctionnel V2 (référence unique, révision 0.33) ;
+  cahier des charges fonctionnel V2 (référence unique, révision 0.36) ;
 - [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
-  D45/D46/D47/D48/D49/D50/D51/D52/D53/D54/D55/D56, limites connues) ;
+  D45/D46/D47/D48/D49/D50/D51/D52/D53/D54/D55/D56/D57/D58/D59, limites connues) ;
 - [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
-- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D56 ;
+- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D59 ;
 - **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
   pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
   [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),

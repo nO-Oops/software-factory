@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.33**).
+révision (actuellement **0.36**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -173,6 +173,48 @@ interface d'administration complète.
   D21 inchangé (blocage après la Recipe, attente durable). Plusieurs
   modifications pendant la Recipe (désactivation, réactivation, réorganisation)
   sont réduites à la dernière configuration effective.
+- Protocole durable de démarrage (ADR-057/D57, spécification rév. 0.34 — audit
+  P1-06) : l'intention d'élection `pending` est le journal de bord du
+  lancement. Une défaillance technique de `lanceur.demarrer` (Temporal
+  indisponible, timeout, erreur réseau) produit un statut `differe` dans
+  `ResultatConsommation` — l'intention reste `pending`, ni rename ni trace
+  « intention périmée », réessayée au cycle suivant. Un dossier déjà déplacé
+  dans une étape d'exécution (échec de démarrage ou crash avant clôture) est
+  repris de façon idempotente (`reprise_lancement`) : mouvement non rejoué,
+  étape active vérifiée dans la configuration effective (sinon rejet « lancement
+  périmé »), aucun autre occupant ni arrêt global (`_occupation_racine(ignorer=…)`,
+  sinon `differe` silencieux), `WorkflowAlreadyStartedError` soldé en
+  `consomme` (exactement-fois natif, plus de faux rejet) ; `_election_en_reprise`
+  laisse passer la reprise malgré séquence §5.1 et plafond. `signaler` ne
+  renvoie `False` que sur `RPCStatusCode.NOT_FOUND` ; pour
+  `reprise_bloquee`/`desactivation_etape`, Temporal injoignable → `differe`.
+- Commandes humaines durables (ADR-058/D58, spécification rév. 0.35 — audit
+  P1-09) : nouveau module `workflows/commandes.py` — approbation et refus sont
+  consignés **d'abord** au journal (D24) sous un `decision_id` (uuid4) avec
+  `livraison: en_attente`, dans la catégorie §12 inchangée (approbation
+  « Décisions humaines », refus « Refus et motifs » avec motif et observations).
+  Le signal porte `gate_id` et `decision_id` (+ `motif` pour un refus) ;
+  l'issue est consignée en accusé (même catégorie, même `decision_id`) :
+  `livree`, `non_livree` (aucun workflow ouvert — définitif) ou `en_attente`
+  (Temporal injoignable ou accusé non consignable — rejoué). `FeatureWorkflow`
+  ignore silencieusement un `decision_id` déjà reçu (`_decisions_vues`,
+  idempotence) et reprend le `decision_id` dans les traces de rejet.
+  `boucle_lancement` réconcilie les commandes en attente à chaque cycle avant
+  les intentions (recalcul par replay du journal, jamais stocké), donc aussi
+  après redémarrage ; l'interface n'annonce un succès que lorsque la trace
+  durable et l'accusé sont acquis (bandeaux « non livrée » ou « consignée mais
+  non encore livrée — livraison réessayée ») ; l'autorisation de reprise garde
+  `autorisation: deblocage` avec un `decision_id`.
+- Annulation traitée dès la fin normale de la Recipe (ADR-059/D59,
+  spécification rév. 0.36 — audit P1-10) : helper `_annuler_si_demande` appelé
+  au début de chaque tour de boucle, immédiatement après le retour de
+  `run_recipe` — avant la prise en compte de la désactivation, la validation,
+  le routage, l'ouverture d'une porte et tout mouvement intermédiaire — et
+  après `validate_step` avant tout routage ou porte ; `_tenter_reprise` refuse
+  une reprise si une annulation est demandée (départ direct en `cancelled`
+  depuis `blocked`) ; la Recipe en cours va toujours à son terme ; mouvement
+  vers `cancelled` direct, sans étape intermédiaire, dans les trois modes de
+  validation (automatique, humain, mixte).
 
 ### Archivé
 
@@ -285,8 +327,27 @@ interface d'administration complète.
   relit la configuration effective à la fin de la Recipe
   (`etapes_activees` du résultat) sans toucher au contexte épinglé
   (`test_executeur_goose.py`).
-- Suite de tests : 914 passés / 1 skip légitime ; ruff et mypy clean
-  (50 fichiers sourcés).
+- Démarrage durable (D57/ADR-057) : échec de démarrage Temporal → intention
+  conservée `pending` sans rejet puis reprise de lancement (mouvement non
+  rejoué, un seul démarrage) ; workflow déjà ouvert → `consomme` sans rejet ;
+  panne, réponse perdue et crash entre mouvement et clôture ; reprise dans la
+  boucle malgré séquence et plafond ; étape désactivée → lancement périmé
+  rejeté ; autre occupant → `differe` silencieux
+  (`test_workflows_lancement.py`).
+- Commandes humaines durables (D58/ADR-058) : consignation `en_attente` puis
+  accusé `livree`/`non_livree`, refus dans « Refus et motifs » avec motif et
+  observations, commandes multiples, Temporal injoignable puis réconciliation
+  idempotente, décision inconnue refusée, rejeu d'un même `decision_id` ignoré
+  sans rejet (`test_commandes_humaines.py`), journal inaccessible → aucun
+  signal, Temporal injoignable → bandeau honnête puis réconciliation, accusé
+  non consigné puis relivré sans doublon (`test_web_usine.py`,
+  `test_workflows_feature.py`, `test_workflows_lancement.py`).
+- Annulation à la fin de Recipe (D59/ADR-059) : annulation pendant la Recipe
+  dans les trois modes (automatique, humain, mixte) → `cancelled` sans
+  validation ni porte ni mouvement intermédiaire ; annulation pendant la
+  validation traitée avant routage (`test_workflows_feature.py`).
+- Suite de tests : 942 passés / 1 skip légitime ; ruff et mypy clean
+  (51 fichiers sourcés).
 
 ### Limites connues
 

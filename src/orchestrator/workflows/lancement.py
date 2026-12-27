@@ -23,6 +23,18 @@ occupe une étape ou est à l'arrêt global, les élections **attendent silencie
 pending (aucun bruit de rejet — §6.3 ne trace que les périmées véritables ; la
 déduplication D40 conserve une seule intention par couple, le scanner redétectera si
 la condition persiste).
+
+Protocole durable de démarrage (P1-06/D57) : l'intention d'élection pending est le
+**journal de bord du lancement** (mouvement synchrone puis ``start_workflow``). Une
+défaillance technique du démarrage (Temporal indisponible, timeout, erreur réseau) ne
+rejette jamais l'intention — statut ``differe``, pending conservé, ni trace de rejet
+(c'est une condition transitoire, pas une intention périmée) ; la consommation
+suivante reconnaît le dossier déjà déplacé vers une étape d'exécution (reprise de
+lancement : mouvement non rejoué, aucun autre occupant ni arrêt global) et retente
+uniquement le démarrage du workflow — jamais dupliqué (exactement-fois natif, D12/D39).
+Les commandes humaines durables (P1-09/D58, ``workflows/commandes.py``) dont la
+livraison n'a pas encore d'accusé définitif sont réconciliées à chaque cycle avant les
+intentions.
 """
 
 from __future__ import annotations
@@ -42,6 +54,7 @@ from pydantic import ValidationError
 from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError, RPCStatusCode
 
 from orchestrator.config import Settings, load_settings, resoudre_bornes, resoudre_workflow
 from orchestrator.errors import StorageError
@@ -66,6 +79,7 @@ from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
 from orchestrator.scanner.intentions import Intention, NatureIntention
 from orchestrator.workflows.activites import deplacer_fonctionnalite
+from orchestrator.workflows.commandes import reconcilier_commandes
 from orchestrator.workflows.feature import FeatureWorkflow
 from orchestrator.workflows.identification import identifiant_workflow
 from orchestrator.workflows.integrite import reconstruire, remise_en_place
@@ -85,10 +99,11 @@ INTERVALLE_LANCEUR_S = 1.0
 
 @dataclass(frozen=True)
 class ResultatConsommation:
-    """Résultat d'une consommation — ``consomme`` (exécuté) ou ``rejete``
-    (intention périmée, §6.3 — rejet tracé aux journaux)."""
+    """Résultat d'une consommation — ``consomme`` (exécuté), ``rejete`` (intention
+    périmée, §6.3 — rejet tracé aux journaux) ou ``differe`` (condition transitoire :
+    l'intention reste pending, réessayée au cycle suivant — P1-06/D57)."""
 
-    statut: str  # "consomme" | "rejete"
+    statut: str  # "consomme" | "rejete" | "differe"
     motif: str | None = None
     workflow_id: str | None = None
 
@@ -105,7 +120,8 @@ class LanceurTemporal(Protocol):
     async def signaler(
         self, slug: str, nom: str, signal_name: str, payload: dict[str, str]
     ) -> bool:
-        """Adresse un signal au workflow ouvert ; ``False`` si aucun n'est ouvert."""
+        """Adresse un signal au workflow ouvert ; ``False`` si aucun n'est ouvert ;
+        lève si Temporal est injoignable (condition transitoire — P1-09/D58)."""
         ...
 
     async def porte_humaine(self, slug: str, nom: str) -> dict[str, str] | None:
@@ -152,11 +168,18 @@ class LanceurTemporalReel:
         try:
             await handle.signal(signal_name, payload)
             return True
-        except Exception as exc:  # workflow fermé ou inconnu — pas une cible ouverte (§6.3 d)
-            logger.debug(
-                "signal « %s » non délivré sur %s (%s)", signal_name, nom, type(exc).__name__
-            )
-            return False
+        except RPCError as exc:
+            if exc.status is RPCStatusCode.NOT_FOUND:
+                # workflow fermé ou inconnu — pas une cible ouverte (§6.3 d)
+                logger.debug(
+                    "signal « %s » non délivré sur %s (workflow fermé ou inconnu)",
+                    signal_name,
+                    nom,
+                )
+                return False
+            # Temporal injoignable / erreur indéterminée — condition transitoire : la
+            # commande durable reste « en attente » et sera livrée à nouveau (P1-09/D58).
+            raise
 
     async def porte_humaine(self, slug: str, nom: str) -> dict[str, str] | None:
         handle = self._client.get_workflow_handle(identifiant_workflow(slug, nom))
@@ -184,14 +207,16 @@ class LanceurTemporalReel:
 # -- Validation TOCTOU (§6.3 — solde §14 pt 7) --------------------------------------
 
 
-def _arret_global_ou_sequentialite(racine: Path) -> str | None:
+def _occupation_racine(racine: Path, *, ignorer: str | None = None) -> str | None:
     """(e) — §5.1/§5.3 dérivés du filesystem : aucune fonctionnalité en ``blocked``
-    (arrêt global) ni occupant une étape d'exécution (§5.1). Aucune lecture d'état
-    Temporal (D39 pt 3 — le filesystem demeure la source de vérité, §9.2)."""
+    (arrêt global) ni occupant une étape d'exécution (§5.1). ``ignorer`` exclut une
+    fonctionnalité nommée — reprise de lancement P1-06/D57 : elle occupe elle-même sa
+    première étape sans workflow ouvert. Aucune lecture d'état Temporal (D39 pt 3 — le
+    filesystem demeure la source de vérité, §9.2)."""
     dossier_bloque = chemin_position(racine, Position.BLOCKED)
     if dossier_bloque.is_dir() and not dossier_bloque.is_symlink():
         for entree in sorted(dossier_bloque.iterdir(), key=lambda e: e.name):
-            if entree.is_dir() and not entree.is_symlink():
+            if entree.is_dir() and not entree.is_symlink() and entree.name != ignorer:
                 return (
                     "arrêt global — fonctionnalité en blocked (§5.3) : "
                     "intervention humaine explicite"
@@ -201,11 +226,45 @@ def _arret_global_ou_sequentialite(racine: Path) -> str | None:
         if not dossier.is_dir() or dossier.is_symlink():
             continue
         for entree in sorted(dossier.iterdir(), key=lambda e: e.name):
-            if entree.is_dir() and not entree.is_symlink():
+            if entree.is_dir() and not entree.is_symlink() and entree.name != ignorer:
                 return (
                     f"séquentialité §5.1 — étape « {etape.value} » occupée par « {entree.name} »"
                 )
     return None
+
+
+def _arret_global_ou_sequentialite(racine: Path) -> str | None:
+    """(e) — §5.1/§5.3 dérivés du filesystem (voir :func:`_occupation_racine`)."""
+    return _occupation_racine(racine)
+
+
+def _election_en_reprise(racine: Path, chemin: Path) -> bool:
+    """P1-06/D57 — intention d'élection pending dont le dossier a déjà été déplacé vers
+    une étape d'exécution par une tentative antérieure (échec du démarrage Temporal ou
+    crash entre le mouvement et le rename) : le filesystem montre cette fonctionnalité
+    occupant seule une étape, sans autre occupant ni arrêt global. La consommation est
+    alors une **reprise de lancement** — le mouvement n'est pas rejoué, seul le
+    démarrage du workflow est retenté ; la garde de séquence §5.1 ne la bloque pas."""
+    try:
+        donnees = json.loads(chemin.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(donnees, dict):
+        return False
+    nom = donnees.get("feature")
+    if (
+        donnees.get("kind") != NatureIntention.ELECTION.value
+        or donnees.get("from") != Position.READY.value
+        or not isinstance(nom, str)
+    ):
+        return False
+    try:
+        position, _ = localiser(racine, nom)
+    except FonctionnaliteIntrouvableError:
+        return False
+    if position not in ETAPES_EXECUTION:
+        return False
+    return _occupation_racine(racine, ignorer=nom) is None
 
 
 def _workflows_ouverts(reglages: Settings) -> int:
@@ -277,7 +336,27 @@ def _valider_toctou(
         position, dossier = localiser(racine, nom)
     except FonctionnaliteIntrouvableError:
         return "dossier absent à la position constatée — intention périmée (§6.3 a)", {}
+
+    # P1-06/D57 — protocole durable de démarrage : l'intention d'élection pending est
+    # le journal de bord du lancement (mouvement ready → première étape puis
+    # start_workflow). Si le dossier a déjà été déplacé vers une étape d'exécution par
+    # une tentative antérieure (échec du démarrage Temporal, crash avant le rename), la
+    # consommation reprend de manière idempotente : aucun nouveau mouvement, seul le
+    # démarrage du workflow est retenté.
+    reprise_lancement = False
     if (
+        intention.kind is NatureIntention.ELECTION
+        and intention.position_source == Position.READY.value
+        and position is not Position.READY
+    ):
+        if position not in ETAPES_EXECUTION:
+            return (
+                f"position changée depuis la détection (constatée « ready », "
+                f"trouvée « {position.value} ») — intention périmée (§6.3 a)",
+                {},
+            )
+        reprise_lancement = True
+    elif (
         intention.position_source is not None
         and position.value != intention.position_source
     ):
@@ -305,6 +384,24 @@ def _valider_toctou(
 
     # (c) + garde-fous propres à chaque nature — décision prise à la consommation.
     if intention.kind is NatureIntention.ELECTION:
+        if reprise_lancement:
+            # P1-06/D57 — reprise de lancement : la position courante du dossier (réelle,
+            # invariants §9.4 valides) devient la cible du workflow — mouvement
+            # idempotent sans effet au démarrage de phase 1. Étape désactivée entre-
+            # temps : lancement périmé (le scanner émettra l'intention de désactivation
+            # D21 au tick suivant, la fonctionnalité part alors en blocked).
+            if position not in workflow_resolu.etapes_activees:
+                return (
+                    f"étape « {position.value} » désactivée dans la configuration effective "
+                    "— lancement périmé (§3.5/D21)",
+                    {},
+                )
+            motif_occupation = _occupation_racine(racine, ignorer=nom)
+            if motif_occupation is not None:
+                # Autre occupant apparu (déplacement manuel, arrêt global) : attente
+                # silencieuse — l'intention reste pending, rien n'est rejeté ni perdu.
+                return None, {"differe": motif_occupation}
+            return None, {"prochaine_etape": position, "reprise_lancement": True}
         # (e) — arrêt global (§5.3) et séquentialité (§5.1), dérivés du filesystem
         motif_arret = _arret_global_ou_sequentialite(racine)
         if motif_arret is not None:
@@ -401,31 +498,57 @@ async def _dispatch(
         # de concurrence entre validation et occupation (le MoveFolder du workflow
         # s'exécuterait asynchronement). Journal d'abord (D24), gel D41 à l'entrée
         # dans analysis — primitive partagée avec l'activité MoveFolder (idempotente :
-        # la phase 1 du workflow retrouve le dossier déjà en place). Si l'ouverture
-        # échoue après le mouvement, le dossier reste à son étape sans workflow — la
-        # reprise est le §8.4 (E10.6) ; le rejet, lui, est tracé (§6.3).
-        deplacer_fonctionnalite(
-            racine, nom, contexte["prochaine_etape"], contexte["arcs"]  # type: ignore[arg-type]
-        )
+        # la phase 1 du workflow retrouve le dossier déjà en place).
+        # P1-06/D57 — protocole durable de démarrage : l'intention pending reste le
+        # journal de bord du lancement jusqu'au rename ``consumed`` ; une reprise de
+        # lancement (dossier déjà déplacé, sans workflow ouvert) saute le mouvement.
+        reprise = bool(contexte.get("reprise_lancement"))
+        prochaine = contexte["prochaine_etape"]
+        if not reprise:
+            deplacer_fonctionnalite(racine, nom, prochaine, contexte["arcs"])  # type: ignore[arg-type]
         entree = DonneesLancement(
             slug=slug,
             fonctionnalite=nom,
             position_initiale=Position.READY,
-            prochaine_etape=contexte["prochaine_etape"],  # type: ignore[arg-type]
+            prochaine_etape=prochaine,  # type: ignore[arg-type]
             tick_id=intention.tick_id,
             borne_execution_s=borne,
         )
-        workflow_id = await lanceur.demarrer(entree)
-        if workflow_id is None:  # (d) — exactement-fois natif : workflow ouvert concurrent
+        try:
+            workflow_id = await lanceur.demarrer(entree)
+        except Exception as exc:
+            # P1-06/D57 — défaillance technique du démarrage (Temporal indisponible,
+            # timeout, erreur réseau) : ce n'est **pas** une intention métier périmée —
+            # l'intention reste pending et la consommation reprend au cycle suivant
+            # (mouvement déjà effectué non rejoué, workflow jamais dupliqué).
             return ResultatConsommation(
-                "rejete", "workflow déjà ouvert — exactement-fois natif (D12/D39)"
+                "differe",
+                f"démarrage Temporal impossible ({type(exc).__name__}) — élection "
+                "conservée pending, reprise de lancement au prochain cycle",
+            )
+        if workflow_id is None:
+            # Exactement-fois natif (D12/D39) : un workflow est déjà ouvert pour cette
+            # fonctionnalité (course concurrente ou démarrage antérieur réussi dont la
+            # réponse s'est perdue) — le lancement est effectif, l'intention est soldée.
+            return ResultatConsommation(
+                "consomme",
+                "workflow déjà ouvert — exactement-fois natif (D12/D39)",
+                workflow_id=identifiant_workflow(slug, nom),
             )
         return ResultatConsommation("consomme", workflow_id=workflow_id)
 
     if intention.kind is NatureIntention.REPRISE_BLOQUEE:
-        if await lanceur.signaler(
-            slug, nom, "reprise", {"intent_id": intention.intent_id}
-        ):
+        try:
+            signale = await lanceur.signaler(
+                slug, nom, "reprise", {"intent_id": intention.intent_id}
+            )
+        except Exception as exc:  # Temporal injoignable — annulation différée (P1-06/D57)
+            return ResultatConsommation(
+                "differe",
+                f"Temporal injoignable ({type(exc).__name__}) — reprise conservée "
+                "pending, nouvelle tentative au prochain cycle",
+            )
+        if signale:
             _consigner_reprise(racine, intention)  # §8.4 — traçabilité de la reprise
             return ResultatConsommation("consomme")  # attente durable réveillée (§8.4/D21)
         # Redémarrage défensif : aucun workflow ouvert — nouvelle ouverture depuis la
@@ -447,9 +570,17 @@ async def _dispatch(
         return ResultatConsommation("consomme", workflow_id=workflow_id)
 
     if intention.kind is NatureIntention.DESACTIVATION_ETAPE:
-        if await lanceur.signaler(
-            slug, nom, "desactivation", {"intent_id": intention.intent_id}
-        ):
+        try:
+            signale = await lanceur.signaler(
+                slug, nom, "desactivation", {"intent_id": intention.intent_id}
+            )
+        except Exception as exc:  # Temporal injoignable — annulation différée (P1-06/D57)
+            return ResultatConsommation(
+                "differe",
+                f"Temporal injoignable ({type(exc).__name__}) — désactivation conservée "
+                "pending, nouvelle tentative au prochain cycle",
+            )
+        if signale:
             return ResultatConsommation(
                 "consomme"
             )  # blocage après terminaison normale de la Recipe en cours (§3.5)
@@ -584,6 +715,8 @@ async def consommer_intention(
         _renommer(chemin, "rejected")
         _tracer_rejet(racine, intention, motif)
         return ResultatConsommation("rejete", motif)
+    if "differe" in contexte:  # P1-06/D57 — attente silencieuse : pending conservé
+        return ResultatConsommation("differe", str(contexte["differe"]))
 
     # 4. Exécution — les opérations revérifient internement et prennent leur propre
     #    verrou (flock non réentrant dans un même processus — aucune interblocade)
@@ -602,6 +735,11 @@ async def consommer_intention(
         _tracer_rejet(racine, intention, motif)
         logger.exception("consommation de l'intention « %s » en échec", chemin.name)
         return ResultatConsommation("rejete", motif)
+    if resultat.statut == "differe":
+        # P1-06/D57 — condition transitoire (démarrage Temporal impossible, Temporal
+        # injoignable) : l'intention reste pending, réessayée au cycle suivant ; ni
+        # rename ni trace de rejet (ce n'est pas une intention périmée).
+        return resultat
 
     # 5. Rename atomique (§6.3/C4) — après exécution : rejets fidèles (``rejete`` →
     #    ``rejected/`` avec trace « intention périmée », §6.3) ; crash avant rename →
@@ -665,6 +803,17 @@ async def boucle_lancement(
             reglages.factory.projets.items(), key=lambda item: str(item[0])
         ):
             racine = Path(inscrit.root)
+            if not racine.is_dir():
+                continue
+            # P1-09/D58 — réconciliation des commandes humaines en attente (livraison
+            # idempotente par decision_id), à chaque cycle donc aussi après un
+            # redémarrage ; un échec ne stoppe ni le projet ni la boucle (E10.4).
+            try:
+                await reconcilier_commandes(racine, str(slug), lanceur)
+            except Exception:
+                logger.exception(
+                    "réconciliation des commandes humaines en échec (%s)", slug
+                )
             pending = racine / ".orchestrator" / "intents" / "pending"
             if not pending.is_dir():
                 continue
@@ -675,7 +824,15 @@ async def boucle_lancement(
             election_consommee = False  # au plus une élection par projet et par cycle (§5.2)
             for chemin, _nom, nature in _candidats_consommables(pending):
                 election = nature == NatureIntention.ELECTION.value
-                if election and (projet_occupe or election_consommee or ouverts >= plafond):
+                # P1-06/D57 — reprise de lancement : dossier déjà dans sa première étape
+                # sans workflow ouvert (échec Temporal, crash) — elle est déjà comptée
+                # dans le filesystem : ni séquence ni plafond ne la bloquent.
+                reprise = election and _election_en_reprise(racine, chemin)
+                if (
+                    election
+                    and not reprise
+                    and (projet_occupe or election_consommee or ouverts >= plafond)
+                ):
                     continue  # §5.1/§5.3/§12 — attend pending ; ni rejet, ni trace
                 try:
                     resultat = await consommer_intention(chemin, reglages, lanceur)
@@ -684,10 +841,18 @@ async def boucle_lancement(
                         # suivantes du projet attendent (§5.1) ; le plafond global
                         # tient compte de l'occupation immédiatement (§12/G6)
                         election_consommee = True
-                        ouverts += 1
+                        if not reprise:
+                            ouverts += 1
                     if resultat.statut == "rejete":
                         logger.info(
                             "intention « %s » (%s) rejetée : %s",
+                            chemin.name,
+                            slug,
+                            resultat.motif,
+                        )
+                    elif resultat.statut == "differe":
+                        logger.debug(
+                            "intention « %s » (%s) différée : %s",
                             chemin.name,
                             slug,
                             resultat.motif,

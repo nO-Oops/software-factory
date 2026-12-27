@@ -1,11 +1,14 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.33
-**Date :** 27 décembre 2026
+**Version :** 0.36
+**Date :** 28 décembre 2026
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.36** (2026-12-28) — Annulation traitée dès la fin normale de la Recipe (décision D59, ADR-059 — précise §4.5/§3.6/D22, complète D22) : l'annulation reçue pendant une Recipe est traitée **immédiatement après la terminaison normale de celle-ci** — avant la prise en compte de la désactivation, la validation, le routage, l'ouverture d'une porte humaine et tout mouvement intermédiaire vers l'étape suivante — comme après une validation, avant tout routage ou porte. La Recipe en cours va toujours à son terme ; le mouvement vers `cancelled` est direct, sans étape intermédiaire, et lève l'arrêt global si la fonctionnalité était en `blocked`. Une annulation demandée interrompt une reprise depuis `blocked` (départ direct en `cancelled`). Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
+- **0.35** (2026-12-28) — Commandes humaines durables (décision D58, ADR-058 — précise §7.3/§12/D24, complète D52) : une approbation ou un refus est une **commande durable** consignée **d'abord** au journal (D24) sous un identifiant `decision_id` avec l'état de livraison `en_attente` ; le signal Temporal porte le `gate_id` (D52) **et** le `decision_id` ; l'issue est consignée en accusé (même catégorie, même `decision_id`) : `livree`, `non_livree` (aucun workflow ouvert — définitif) ou `en_attente` (Temporal injoignable ou accusé non consigné — réessayé au cycle suivant par la réconciliation du lanceur, y compris après redémarrage). Le workflow ignore silencieusement un signal rejoué avec un `decision_id` déjà reçu (idempotence) ; l'interface n'annonce un succès que lorsque la trace durable et la livraison sont acquises. Aucune catégorie de journaux nouvelle, D16 inchangé, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
+- **0.34** (2026-12-28) — Protocole durable de démarrage (décision D57, ADR-057 — précise §3.6/§5.1/D12/D39, complète D40) : l'intention d'élection `pending` est le **journal de bord du lancement** ; une défaillance technique du démarrage Temporal (serveur indisponible, timeout, erreur réseau) n'est **pas** une intention périmée — elle diffère la consommation (l'intention reste `pending`, réessayée au cycle suivant), le mouvement déjà effectué n'est pas rejoué. Un dossier déjà déplacé dans une étape d'exécution par une tentative antérieure (échec de démarrage, crash avant clôture de l'intention) est repris de manière **idempotente** : mouvement non rejoué, seul le démarrage du workflow est retenté, workflow jamais dupliqué (exactement-fois natif ; un workflow déjà ouvert solde l'intention), étape désactivée entre-temps → lancement périmé rejeté, autre occupant apparu → attente silencieuse. La reprise de lancement ne consomme ni la séquentialité (§5.1) ni le plafond global. Les signaux `reprise`/`desactivation` sont différés de la même façon si Temporal est injoignable. Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
 - **0.33** (2026-12-27) — Intention de désactivation relue à la fin de la Recipe (décision D56, ADR-056 — précise §3.5/§3.6/D20, complète D21) : le signal de désactivation est une **notification de changement**, pas une décision irréversible ; à la fin normale de la Recipe, la configuration effective est **relue** (§3.5 — seule la dernière configuration effective s'applique) et l'étape occupée y est vérifiée : si elle a été **réactivée** pendant la Recipe, l'intention périmée est ignorée (trace technique « intention périmée », catégorie existante) et la fonctionnalité poursuit selon le graphe courant ; si elle est **toujours désactivée**, le traitement D21 s'applique (mouvement vers `blocked` après terminaison normale de la Recipe, `position_pre_blocage` consignée, attente durable). Plusieurs modifications successives pendant une Recipe (désactivation, réactivation, réorganisation) sont réduites à la dernière configuration effective. Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
 
 - **0.32** (2026-12-27) — Reprise d'une étape désactivée (décision D55, ADR-055 — précise §3.6/§8.4, complète D21) : la garde du §3.6 (la position pré-blocage doit figurer dans le graphe effectif du projet) est vérifiée **à la consommation de l'autorisation de reprise** par le lanceur — l'intention `REPRISE_BLOQUEE` est rejetée avec un motif clair si l'étape est désactivée (aucun signal, aucun démarrage de workflow, aucun événement « Reprises » ; l'autorisation reste non soldée et la reprise redevient possible à la réactivation de l'étape, sans sortie automatique) — puis **revérifiée juste avant le mouvement** `blocked → position pré-blocage` (primitive de mouvement sous verrou, activité, workflow). En cas de refus, le dossier demeure en `blocked`, le motif est consigné (« Refus et motifs ») et affiché (constat persistant `reprise-etape-desactivee:<nom>`, carte de la fonctionnalité bloquée, route de reprise refusée sans autorisation consignée) ; les deux chemins sont couverts — workflow Temporal encore ouvert et redémarrage d'un workflow fermé. Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
@@ -198,7 +201,7 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 
 | Arc | Condition |
 |---|---|
-| `ready → analysis` | Sélection par ordre alphabétique (§5.2), séquentialité par projet (§5.1), idempotence du scanner (§10) |
+| `ready → analysis` | Sélection par ordre alphabétique (§5.2), séquentialité par projet (§5.1), idempotence du scanner (§10) ; protocole durable de démarrage : une tentative interrompue techniquement est reprise de façon idempotente, mouvement non rejoué, workflow jamais dupliqué (décision D57) |
 | `analysis → specifications` | Validation de `analysis` |
 | `specifications → architecture` | Validation de `specifications` |
 | `architecture → development` | Validation de `architecture` |
@@ -206,6 +209,8 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 | `test → delivery` | Test concluant : aucune correction nécessaire — successeur de succès par défaut du graphe effectif (décision D49) |
 | `test → correction` | Test non concluant |
 | `correction → test` | Retour obligatoire après correction |
+
+**Démarrage durable (décision D57).** L'ouverture du workflow d'une fonctionnalité élue combine un mouvement `ready → première étape` et un démarrage Temporal ; ce lancement est protégé par un protocole durable dont l'intention d'élection `pending` est le journal de bord. Une défaillance technique du démarrage (serveur indisponible, timeout, erreur réseau) n'est pas une intention périmée : l'intention reste en attente et la consommation est retentée au cycle suivant. Si le dossier a déjà été déplacé dans une étape d'exécution par une tentative antérieure (échec technique ou incident) sans workflow ouvert, la reprise de lancement est **idempotente** : le mouvement n'est pas rejoué, seul le démarrage du workflow est retenté ; un workflow déjà ouvert solde l'intention sans duplication (exactement-fois natif, décision D12), une étape désactivée entre-temps rend le lancement périmé, un autre occupant apparu laisse l'intention en attente. La reprise de lancement ne consomme ni la séquentialité (§5.1) ni le plafond global.
 
 **Arc à verrou humain.**
 
@@ -241,7 +246,7 @@ Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux
 
 | Arc | Acteur | Garde |
 |---|---|---|
-| Toute position sauf `completed` → `cancelled` | Décision humaine explicite depuis l'interface (§4.5) | Mouvement après terminaison normale d'une Recipe Goose en cours (fin de l'attente assurée par le §8.5) ; levée de l'arrêt global si la fonctionnalité annulée était suspendue en `blocked` (§5.3) (décision D22) |
+| Toute position sauf `completed` → `cancelled` | Décision humaine explicite depuis l'interface (§4.5) | Mouvement après terminaison normale d'une Recipe Goose en cours (fin de l'attente assurée par le §8.5) ; l'annulation est traitée dès la fin normale de la Recipe, avant validation, routage, porte et tout mouvement intermédiaire (décision D59) ; levée de l'arrêt global si la fonctionnalité annulée était suspendue en `blocked` (§5.3) (décision D22) |
 
 `cancelled` est terminal : aucun arc sortant (interdiction 7). Le dossier reste intact ; livrables et journaux sont conservés (§4.5, §12).
 
@@ -336,7 +341,7 @@ Le dossier précédent reste intact dans `completed`.
 
 Une fonctionnalité peut être annulée à tout moment, depuis n'importe quelle position du workflow, à l'exception de `completed` (état terminal, interdiction 3 du §3.6), y compris `blocked` (décision D22). L'annulation est une décision humaine explicite, prise depuis l'interface Software Factory (§9.3) ; aucun mécanisme automatique ne l'initie.
 
-L'annulation transfère le dossier dans le répertoire terminal `cancelled` (§3.1, §3.6). Le mouvement intervient après terminaison normale d'une Recipe Goose en cours, comme pour la désactivation d'une étape (§3.5), et est réalisé exclusivement par Software Factory (§9.3).
+L'annulation transfère le dossier dans le répertoire terminal `cancelled` (§3.1, §3.6). Le mouvement intervient après terminaison normale d'une Recipe Goose en cours, comme pour la désactivation d'une étape (§3.5), et est réalisé exclusivement par Software Factory (§9.3). L'annulation est traitée **dès la fin normale de la Recipe** — avant toute validation, tout routage, toute ouverture de porte humaine et tout mouvement intermédiaire vers l'étape suivante — et, de même, une annulation reçue pendant la validation l'est avant tout routage (décision D59) : la Recipe en cours va à son terme, le mouvement vers `cancelled` est direct, sans étape intermédiaire.
 
 Conséquences de l'annulation :
 
@@ -355,6 +360,8 @@ Une seule fonctionnalité peut être traitée simultanément dans un projet.
 Plusieurs fonctionnalités peuvent être présentes dans `backlog` et `ready`.
 
 Lorsqu'une fonctionnalité termine son parcours et rejoint `completed`, la suivante peut démarrer.
+
+**Reprise de lancement (décision D57).** Une fonctionnalité déjà élue et déplacée dans sa première étape d'exécution par une tentative de lancement antérieure restée sans workflow ouvert (échec technique de démarrage, incident entre le mouvement et l'ouverture) ne bloque pas la séquentialité au détriment de la reprise : la reprise de lancement retente uniquement l'ouverture du workflow, sans nouveau mouvement ni nouveau décompte. Aucun autre occupant n'est admis pendant la fenêtre (séquentialité inchangée) et un arrêt global la diffère.
 
 ## 5.2. Ordonnancement
 
@@ -469,6 +476,8 @@ Lorsqu'une approbation humaine est requise, elle porte sur le résultat global d
 L'utilisateur peut approuver ou refuser.
 
 **Porte humaine (décision D52, ADR-052).** Une porte humaine est ouverte pour une étape et une exécution de Recipe données : elle est identifiée par `id = <étape>#<run_id>`, le `run_id` étant celui de la Recipe dont le résultat a été validé. Elle n'existe qu'après un verdict déterministe valide, uniquement en mode `humain` ou `mixte` ; elle est fermée dès la décision consommée, au blocage et à l'annulation. L'interface l'interroge (query Temporal `porte_humaine`) et n'affiche approbation/refus que si une porte est ouverte pour l'étape où se trouve la fonctionnalité ; la décision porte le `gate_id` de cette porte. Une décision reçue hors de sa porte (sans `gate_id`, d'une porte close ou ancienne, ou reçue pendant une Recipe, un blocage ou une étape automatique) est **sans effet** et consignée rejetée ; elle ne peut jamais satisfaire une porte ultérieure. Les ordres globaux — annulation (§4.5), arrêt (§8.5), désactivation (§3.5) — ne sont pas liés à une porte ; l'autorisation de reprise (§8.4) reste portée par son intention.
+
+**Commande humaine durable (décision D58, ADR-058).** Une approbation ou un refus est une commande durable : la décision est consignée **d'abord** au journal (§12, D24) sous un identifiant `decision_id` avec l'état de livraison `en_attente`, puis le signal Temporal portant `gate_id` et `decision_id` est livré et son issue consignée en accusé (`livree`, `non_livree` si aucun workflow n'est ouvert — définitif, `en_attente` si Temporal est injoignable ou si l'accusé n'a pas pu être consigné). Les commandes sans accusé définitif sont réconciliées à chaque cycle du lanceur (y compris après redémarrage) : le signal est rejoué et le workflow ignore silencieusement un `decision_id` déjà reçu (idempotence). L'interface n'annonce une décision comme réussie que lorsque sa trace durable et sa livraison sont acquises ; la décision consignée porte `decision_id`, `gate_id`, `etape` et `run_id`.
 
 En cas d'approbation, le workflow poursuit son parcours.
 
@@ -783,7 +792,7 @@ Ils comprennent notamment :
 - Déplacements de dossiers.
 - Modifications de configuration.
 
-Les décisions humaines consignent la référence de la porte concernée (`gate_id`, `etape`, `run_id`) ; une décision rejetée (porte absente ou obsolète) est consignée dans la même catégorie avec la mention de rejet.
+Les décisions humaines consignent la référence de la porte concernée (`gate_id`, `etape`, `run_id`) ; une décision rejetée (porte absente ou obsolète) est consignée dans la même catégorie avec la mention de rejet. Une décision humaine est une commande durable identifiée par un `decision_id` (décision D58) : l'événement de décision porte l'état de livraison `en_attente`, puis un accusé de livraison dans la même catégorie et avec le même `decision_id` porte `livree`, `non_livree` ou les motifs de report — aucune catégorie nouvelle n'est introduite (approbation en « Décisions humaines », refus en « Refus et motifs »).
 
 La conservation des journaux doit rester indépendante du remplacement des livrables.
 

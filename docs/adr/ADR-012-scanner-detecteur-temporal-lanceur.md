@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D12, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Complété par** : ADR-057 (décision D57 — protocole durable de démarrage : l'intention d'élection pending est le journal de bord du lancement, reprise de lancement idempotente, exactement-fois natif conservé) — corps inchangé.
 
 ## Contexte
 

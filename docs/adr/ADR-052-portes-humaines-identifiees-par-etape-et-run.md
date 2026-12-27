@@ -6,6 +6,9 @@
 - **Amende** : ADR-039 (signaux de porte, query ``porte_humaine``, méthode ``porte_humaine``
   du lanceur) et ADR-047 (interface de décision) — corps inchangés, conformément à la
   convention du dépôt
+- **Complété par** : ADR-058 (décision D58 — commandes humaines durables : `decision_id`
+  dans les signaux `approbation`/`refus`, accusé de livraison, réconciliation par le
+  lanceur, idempotence côté workflow) — corps inchangé
 
 ## Contexte
 

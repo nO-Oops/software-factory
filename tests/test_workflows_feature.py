@@ -16,7 +16,12 @@ Couverture cumulée :
 - D56/ADR-056 — intention de désactivation périmée (P0-04) : notification relue à la
   fin de la Recipe (``etapes_activees`` du résultat) ; étape réactivée → aucun blocage
   (trace « intention périmée ») ; étape toujours désactivée → ``blocked`` D21 ; seule
-  la dernière configuration effective compte.
+  la dernière configuration effective compte ;
+- D58/ADR-058 — commandes humaines durables (P1-09) : les signaux ``approbation`` /
+  ``refus`` portent un ``decision_id`` ; un signal au même ``decision_id`` rejoué par
+  la réconciliation est ignoré sans second rejet (idempotence de la livraison) ;
+- D59/ADR-059 — annulation traitée dès la fin de la Recipe (P1-10) : avant validation,
+  routage, porte ouverte et tout mouvement intermédiaire, quel que soit le mode.
 
 Test Tier 1 sans serveur Temporal : ``workflow.execute_activity``,
 ``workflow.start_activity`` et ``workflow.wait_condition`` sont simulés —
@@ -1014,3 +1019,159 @@ def test_desactivations_reactivations_multiples_seule_la_derniere_compte(
     assert len(traces) == 1
     assert traces[0][3]["nature"] == "intention périmée"
     assert traces[0][3]["etape"] == "analysis"
+
+
+# -- P1-10/D59 — annulation traitée dès la fin de la Recipe -------------------------
+
+
+@pytest.mark.parametrize("mode", ["automatique", "humain", "mixte"])
+def test_annulation_pendant_recipe_traitee_des_la_fin_sans_validation(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """P1-10/D59 — annulation reçue pendant ``run_recipe`` (étapes automatique, humaine
+    ou mixte) : traitée dès la fin normale de la Recipe, avant ``validate_step``, avant
+    toute porte et tout mouvement intermédiaire — dossier directement en ``cancelled``."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+    etat = {"porte_apres_annulation": "non-observé"}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "run_recipe":
+
+            async def effet() -> dict[str, Any]:
+                wf = wf_courant["wf"]
+                wf._annulation = True  # signal reçu pendant l'exécution Goose
+                etat["porte_apres_annulation"] = wf.porte_humaine()
+                return _gate_run("r1")
+
+            return effet()
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "journal_write":
+            return None
+        if nom == "validate_step":
+            # Si la validation était appelée, le mode de la matrice s'appliquerait —
+            # l'assertion d'absence de validate_step couvre les trois modes.
+            raise AssertionError(f"validate_step ne doit pas être appelé (mode {mode})")
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        assert predicate()  # la Recipe est terminée — aucune attente durable attendue
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    assert asyncio.run(instance.run(entree)) == "cancelled"
+
+    cibles = [args[2] for nom, args in appels if nom == "move_folder"]
+    assert cibles == ["analysis", "cancelled"]  # aucun mouvement intermédiaire
+    assert [nom for nom, _ in appels].count("validate_step") == 0
+    assert [nom for nom, _ in appels].count("run_recipe") == 1
+    assert etat["porte_apres_annulation"] is None  # aucune porte ouverte
+
+
+def test_annulation_pendant_validation_traitee_avant_routage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1-10/D59 — annulation reçue pendant ``validate_step`` (mode humain) : traitée
+    avant le routage et l'ouverture de la porte — ``cancelled`` sans mouvement vers
+    l'étape suivante."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "run_recipe":
+            return _gate_run("r1")
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "journal_write":
+            return None
+        if nom == "validate_step":
+
+            async def effet() -> dict[str, Any]:
+                wf_courant["wf"]._annulation = True  # signal pendant la validation
+                return _validation_humaine("development")
+
+            return effet()
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        assert predicate()  # aucune attente de porte : la validation n'ouvre rien
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    assert asyncio.run(instance.run(entree)) == "cancelled"
+
+    cibles = [args[2] for nom, args in appels if nom == "move_folder"]
+    assert cibles == ["analysis", "cancelled"]  # ni development ni blocked
+    assert [nom for nom, _ in appels].count("validate_step") == 1
+    assert instance.porte_humaine() is None
+
+
+# -- P1-09/D58 — livraison idempotente des décisions humaines (decision_id) ---------
+
+
+def test_decision_humaine_rejouee_meme_decision_id_ignoree_sans_rejet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1-09/D58 — la réconciliation peut rejouer un signal livré dont l'accusé n'a pas
+    été consigné : le workflow ignore tout signal portant un ``decision_id`` déjà vu
+    (aucune seconde décision, aucun rejet d'orpheline parasite) et l'approbation
+    originale franchit la porte normalement."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "journal_write":
+            return None
+        if nom == "run_recipe":
+            if any(nom_ == "validate_step" for nom_, _ in appels):
+                raise _ArretTest
+            return _gate_run("r1")
+        if nom == "validate_step":
+            return _validation_humaine("development")
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
+        wf = wf_courant["wf"]
+        assert wf._porte is not None
+        decision = {"gate_id": wf._porte.id, "decision_id": "dec-1"}
+        await wf.approbation(decision)  # première livraison — consomme la porte
+        assert predicate()
+        await wf.approbation(decision)  # rejeu de réconciliation — même decision_id
+        assert len(wf._decisions) == 1  # ignoré : pas de seconde décision ni d'orphelin
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo", fonctionnalite="f", position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    deplacements = [args[2] for nom, args in appels if nom == "move_folder"]
+    assert deplacements == ["analysis", "development"]  # porte franchie une seule fois
+    rejets = [args for nom, args in appels if nom == "journal_write"]
+    assert rejets == []  # le rejeu idempotent n'est jamais consigné rejeté

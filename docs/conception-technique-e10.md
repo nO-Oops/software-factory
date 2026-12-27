@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.33,
-  les décisions D45 à D56 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-28** (alignement sur la spécification 0.36,
+  les décisions D45 à D59 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.33) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.36) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D56** (`docs/adr/ADR-039-*.md` … `ADR-056-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D56 le 2026-12-27) ; toute ambiguïté du
-  cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
-  modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.33) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+  ADR **D39 à D59** (`docs/adr/ADR-039-*.md` … `ADR-059-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D56 le 2026-12-27 ; D57 à D59 le
+  2026-12-28) ; toute ambiguïté du cadrage suit le cycle D36 point 8 (nouvelle décision + ADR +
+  révision du cadrage), aucune modification silencieuse.
+- **Entrées** : spécification 03 (rév. 0.36) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-056 ; code livré 0.2.0 (`src/orchestrator/`, 914 tests passés + 1 skip documenté).
+  ADR-039 à ADR-059 ; code livré 0.2.0 (`src/orchestrator/`, 942 tests passés + 1 skip documenté).
 
 ---
 
@@ -31,8 +31,11 @@ regroupées sous `states/`), **D46** (stock atelier unique de Recipes au niveau 
 journal global `logs/config-changes.jsonl`) et la refonte de l'interface de l'usine (§2.2) ;
 le durcissement issu de l'audit correctif E10 ajoute **D53** (arrêt effectif par annulation
 d'activité), **D54** (réconciliation des orphelins au démarrage), **D55** (reprise d'une étape
-désactivée refusée aux deux chemins) et **D56** (intention de désactivation relue à la fin de la
-Recipe — notification, seule la dernière configuration effective compte).
+désactivée refusée aux deux chemins), **D56** (intention de désactivation relue à la fin de la
+Recipe — notification, seule la dernière configuration effective compte), **D57** (protocole
+durable de démarrage — l'intention pending est le journal de bord du lancement, reprise
+idempotente), **D58** (commandes humaines durables — journal d'abord, `decision_id`, accusé,
+réconciliation) et **D59** (annulation traitée dès la fin normale de la Recipe).
 La livraison formelle (archive, empreinte hors archive, preuve en venv frais — sections E/F de la
 recette E10.11) reste à produire pour 0.2.0 (§16).
 
@@ -477,6 +480,20 @@ Fichiers JSON dans `.orchestrator/intents/pending/` (C4 — pas de base applicat
   traitement) ; le scanner redétectera la condition au tick suivant si elle persiste.
 - **Curseur de journal** : offset incrémental par projet dans `.orchestrator/scanner/curseur.json`
   — cache recalculable (rejeu depuis le début), jamais une vérité concurrente (§11.2).
+- **Protocole durable de démarrage (D57/ADR-057)** : l'intention d'élection `pending` est le
+  journal de bord du lancement (`deplacer_fonctionnalite` puis `demarrer`, rename `consumed/` en
+  dernier). `ResultatConsommation` porte un statut `differe` : une exception technique de
+  `demarrer` (Temporal indisponible, timeout, erreur réseau) laisse l'intention `pending`, sans
+  rename ni trace « intention périmée », réessayée au cycle suivant. À la consommation suivante,
+  `_valider_toctou` reconnaît une **reprise de lancement** (`ELECTION` `from: ready` dont le
+  dossier est déjà dans une étape d'exécution) : l'étape doit être active dans la configuration
+  effective (sinon rejet « lancement périmé (§3.5/D21) »), aucun autre occupant ni arrêt global
+  (`_occupation_racine(ignorer=nom)`, sinon `differe` silencieux), mouvement non rejoué, seul
+  `demarrer` est retenté ; `WorkflowAlreadyStartedError` (`demarrer` → `None`) solde l'intention
+  en `consomme` (exactement-fois natif, D12/D39). `_election_en_reprise` laisse passer la reprise
+  dans `boucle_lancement` malgré séquence §5.1 et plafond (sans incrémenter `ouverts`). Pour
+  `reprise_bloquee`/`desactivation_etape`, une exception de `signaler` → `differe` ; `signaler`
+  ne renvoie `False` que sur `RPCStatusCode.NOT_FOUND`.
 
 ## 7. Topologie Temporal (→ D39)
 
@@ -584,6 +601,26 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
   Recipe → intention périmée ignorée, trace « intention périmée » (« Erreurs techniques et
   fonctionnelles ») et poursuite selon le graphe courant ; étape toujours désactivée →
   traitement D21 inchangé (`blocked` après la Recipe, attente durable, reprise D55).
+- **Commandes humaines durables** (D58/ADR-058, §7.3/D24) : approbation et refus sont consignés
+  **d'abord** au journal sous un `decision_id` (uuid4) avec `livraison: en_attente`, dans la
+  catégorie §12 inchangée (approbation `DECISIONS_HUMAINES`, refus `REFUS_ET_MOTIFS` avec motif
+  et observations, D16) ; un échec d'écriture refuse l'action sans signal. Le signal porte
+  `gate_id` + `decision_id` (+ `motif` pour un refus) ; l'issue est consignée en accusé (même
+  catégorie, même `decision_id`) : `livree`, `non_livree` (aucun workflow ouvert — définitif),
+  `en_attente` (Temporal injoignable ou accusé non consignable). `FeatureWorkflow` ignore
+  silencieusement un `decision_id` déjà reçu (`_decisions_vues`) et reprend le `decision_id`
+  dans les traces de rejet. `workflows/commandes.py` (consignation, accusé, payload,
+  `commandes_en_attente` par replay du journal — jamais stocké —, `livrer_commande`,
+  `reconcilier_commandes`) ; `boucle_lancement` réconcilie avant les intentions à chaque cycle.
+  L'interface n'annonce un succès que si la trace durable et l'accusé sont acquis ; la reprise
+  garde `autorisation: deblocage` avec un `decision_id`.
+- **Annulation dès la fin normale de la Recipe** (D59/ADR-059, §4.5/D22) : helper
+  `_annuler_si_demande` (mouvement direct vers `cancelled`, lève l'arrêt global §4.5) appelé au
+  début du tour de boucle, **immédiatement après le retour de `run_recipe`** — avant la
+  désactivation D56, la validation, le routage, l'ouverture d'une porte et tout mouvement
+  intermédiaire — et après `validate_step` avant tout routage ou porte ; `_tenter_reprise`
+  refuse une reprise si une annulation est demandée (départ direct en `cancelled` depuis
+  `blocked`) ; la Recipe en cours va toujours à son terme.
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -726,7 +763,9 @@ structure que le §6.2 renvoyait à la conception technique ; elle ne touche pas
 `feature.yaml` (liste close, D23). L'état de workflow associé aux portes humaines est un
 `PorteHumaine` gelé (D52/ADR-052) : `id = "<étape>#<run_id>"`, `etape`, `run_id`, `mode`
 (`humain` | `mixte`) — identité dérivée du `run_id` de la Recipe validée, donc stable au rejeu
-Temporal et distincte à chaque réexécution de l'étape.
+Temporal et distincte à chaque réexécution de l'étape. Les signaux `approbation` et `refus`
+portent en outre un `decision_id` (D58/ADR-058) : la décision consignée au journal puis livrée
+est identifiée de bout en bout (accusé de livraison, idempotence du rejeu, traces de rejet).
 
 L'exécuteur reçoit de `run_recipe` les paramètres : `reference`, `racine_recettes` (stock
 atelier, D46 — épinglé au lancement), `borne_execution_s`, `grace_period_s`. Le faux-exécuteur
@@ -1059,8 +1098,8 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 914 tests passés + 1 skip documenté (915 collectés ; 36 modules de tests),
-  `ruff check src tests scripts` et `mypy src` (50 fichiers) propres.
+- **État 0.2.0** : 942 tests passés + 1 skip documenté (943 collectés ; 36 modules de tests),
+  `ruff check src tests scripts` et `mypy src` (51 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
   défauts + projets (`tests/test_configuration_v2.py`), routage du succès `test` et repli
@@ -1126,6 +1165,24 @@ auparavant définies mais non consommées).
   configuration effective compte (`tests/test_workflows_feature.py`) ; `run_recipe` relit la
   configuration effective en fin de Recipe (`etapes_activees`) sans modifier le contexte épinglé
   (`tests/test_executeur_goose.py`).
+- **Protocole durable de démarrage (D57/ADR-057)** : échec de démarrage Temporal → intention
+  conservée `pending` sans rejet puis reprise de lancement (mouvement non rejoué, un seul
+  démarrage) ; workflow déjà ouvert → `consomme` sans rejet ; panne, réponse perdue et crash
+  entre mouvement et clôture ; reprise dans la boucle malgré séquence et plafond ; étape
+  désactivée → lancement périmé rejeté ; autre occupant → `differe` silencieux
+  (`tests/test_workflows_lancement.py`).
+- **Commandes humaines durables (D58/ADR-058)** : consignation `en_attente` puis accusé
+  `livree`/`non_livree`, refus dans « Refus et motifs » avec motif et observations, commandes
+  multiples, événements hors protocole ignorés, Temporal injoignable puis réconciliation
+  idempotente, décision inconnue refusée, positions non modifiées
+  (`tests/test_commandes_humaines.py`) ; journal inaccessible → aucun signal, Temporal
+  injoignable → bandeau honnête puis réconciliation, accusé non consigné puis relivré sans
+  doublon, rejeu d'un même `decision_id` ignoré (`tests/test_web_usine.py`,
+  `tests/test_workflows_feature.py`, `tests/test_workflows_lancement.py`).
+- **Annulation à la fin de Recipe (D59/ADR-059)** : annulation pendant la Recipe dans les trois
+  modes (automatique, humain, mixte) → `cancelled` sans validation, porte ni mouvement
+  intermédiaire ; annulation pendant la validation traitée avant routage
+  (`tests/test_workflows_feature.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -1209,7 +1266,17 @@ enrichie — spécification rév. 0.32) ; **D56/ADR-056** — §3.5, §3.6, §7.
 complétés (intention de désactivation relue à la fin de la Recipe : notification de changement,
 `etapes_activees` retourné par `run_recipe` relu en fin de Recipe, intention périmée ignorée avec
 trace « intention périmée », blocage D21 si l'étape reste désactivée, seule la dernière
-configuration effective compte — spécification rév. 0.33).
+configuration effective compte — spécification rév. 0.33) ; **D57/ADR-057** — §3.6, §5.1, §6.3,
+§8.5, §13 et §14 complétés (protocole durable de démarrage : intention d'élection `pending`
+comme journal de bord du lancement, statut `differe` sans rejet, reprise de lancement
+idempotente, mouvement non rejoué, `WorkflowAlreadyStartedError` → `consomme`, signaux différés
+— spécification rév. 0.34) ; **D58/ADR-058** — §7.2, §7.3, §7.4, §12, §13 et §14 complétés
+(commandes humaines durables : journal d'abord avec `decision_id` et `livraison: en_attente`,
+signal `gate_id` + `decision_id`, accusé `livree`/`non_livree`/`en_attente`, réconciliation par
+le lanceur, idempotence `_decisions_vues`, interface honnête — spécification rév. 0.35) ;
+**D59/ADR-059** — §4.5, §7.2, §13 et §14 complétés (annulation traitée dès la fin normale de la
+Recipe : `_annuler_si_demande` après `run_recipe` et après `validate_step`, avant validation,
+routage, porte et mouvement intermédiaire, `_tenter_reprise` gardée — spécification rév. 0.36).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -1260,7 +1327,15 @@ configuration effective compte — spécification rév. 0.33).
    intention de désactivation relue à la fin de la Recipe (notification, `etapes_activees`
    du résultat de `run_recipe` relu en fin de Recipe, intention périmée ignorée avec trace
    « intention périmée », blocage D21 si l'étape reste désactivée, seule la dernière
-   configuration effective compte — P0-04 clos) ; spécification rév. 0.33.
+   configuration effective compte — P0-04 clos) ; spécification rév. 0.33. **D57/ADR-057** —
+   protocole durable de démarrage (intention `pending` comme journal de bord du lancement,
+   statut `differe`, reprise de lancement idempotente, exactement-fois natif — P1-06 clos) ;
+   spécification rév. 0.34. **D58/ADR-058** — commandes humaines durables (journal d'abord avec
+   `decision_id`, signal identifié, accusé, réconciliation périodique, idempotence
+   `_decisions_vues`, interface honnête — P1-09 clos) ; spécification rév. 0.35.
+   **D59/ADR-059** — annulation traitée dès la fin normale de la Recipe (avant validation,
+   routage, porte et mouvement intermédiaire, y compris pendant la validation, `_tenter_reprise`
+   gardée — P1-10 clos) ; spécification rév. 0.36.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran
