@@ -47,7 +47,7 @@ from orchestrator.config import Settings, load_settings, resoudre_bornes, resoud
 from orchestrator.errors import StorageError
 from orchestrator.features.admission import evaluer_dossier_ready
 from orchestrator.features.contract import decharger, verifier_invariants
-from orchestrator.features.graph import construire_graphe_effectif, voisins
+from orchestrator.features.graph import construire_graphe_effectif, successeurs_effectifs
 from orchestrator.features.mouvements import (
     FonctionnaliteIntrouvableError,
     VerrouIndisponibleError,
@@ -294,7 +294,7 @@ def _valider_toctou(
             motif_admission = verdict.motifs[0] if verdict.motifs else "motif non précisé"
             return f"dossier non admis (§4.2) : {motif_admission} — intention périmée", {}
         # (c) — successeur effectif unique de ready (§3.6 compression, D44)
-        cibles = voisins(graphe, Position.READY) - {Position.BLOCKED, Position.CANCELLED}
+        cibles = successeurs_effectifs(graphe, Position.READY)
         if len(cibles) != 1:
             return (
                 f"successeur effectif de ready non unique ({len(cibles)} trouvé) — "

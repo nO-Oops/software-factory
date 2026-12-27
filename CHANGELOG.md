@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.24**).
+révision (actuellement **0.25**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -47,6 +47,20 @@ interface d'administration complète.
   passe par la route dédiée `POST /usine/publication` (write-once §9.2, oracles
   Goose, empreinte SHA-256 consignée au journal global) — ADR-047/D47,
   spécification rév. 0.24.
+- Invariants d'un graphe exécutable (ADR-048/D48, spécification rév. 0.25) :
+  validation au **chargement** sur le workflow résolu (défauts globaux puis
+  chaque projet) — `delivery` obligatoirement activée (ancre §7.4/D30),
+  successeur effectif unique pour `ready` et toute étape activée hors `test`,
+  branche `test` cohérente (`test ↔ correction` complète, correction sans test
+  refusée), étape activée atteignable depuis `ready`, aucun arc sortant de
+  `delivery`, aucun arc arrière hors `correction → test` (§3.5 amendé). Une
+  configuration non exécutable bloque désormais le démarrage avec le motif et
+  le niveau fautif (doctrine D7).
+- Routage de `test` : le succès suit le successeur effectif du graphe
+  (`successeur_de_succes`) au lieu de `delivery` codé en dur (P1-02) ; en
+  défense en profondeur, un succès sans successeur effectif route vers
+  `blocked` + attente durable au lieu d'une `ApplicationError` non rejouable
+  immobilisant la fonctionnalité dans une étape active.
 
 ### Archivé
 
@@ -82,7 +96,12 @@ interface d'administration complète.
 - Stock livré : test de cohérence `tests/test_stock_recipes_livre.py` sur
   les 49 YAML de `recipes/` (placeholders ↔ paramètres, `default` des
   optionnels, mapping par défaut résolu vers le stock).
-- Suite de tests : 795 passés / 1 skip légitime ; ruff et mypy clean
+- Graphe exécutable : tests des refus d'arcs (sortant de `delivery`, arrière),
+  des invariants G1–G5 (`test_features_graphe.py`), du refus au chargement
+  des graphes incohérents et par surcharge projet (`test_configuration_v2.py`),
+  du routage générique de `test` et du repli `blocked` du workflow
+  (`test_workflows_activites.py`, `test_workflows_feature.py`).
+- Suite de tests : 813 passés / 1 skip légitime ; ruff et mypy clean
   (48 fichiers sourcés).
 
 ### Limites connues

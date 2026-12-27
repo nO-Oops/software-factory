@@ -21,6 +21,7 @@ from orchestrator.features.graph import (
     ARCS_PAR_DEFAUT,
     Arc,
     depuis_paires,
+    motifs_graphe_inexecutable,
     motifs_validation_arcs,
 )
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
@@ -313,7 +314,31 @@ class FactorySettings(BaseModel):
             if not projet.root.is_absolute():
                 # Ancrage sur la racine du dépôt — même doctrine que `storage:` en V1.
                 projet.root = (REPO_ROOT / projet.root).resolve()
+        # D48/ADR-048 — invariants d'un graphe exécutable, validés sur le workflow
+        # **résolu** (défauts seuls, puis chaque projet avec ses surcharges : une
+        # surcharge partielle ne peut être jugée seule, elle hérite de l'autre niveau).
+        self._valider_graphes_executables()
         return self
+
+    def _valider_graphes_executables(self) -> None:
+        """Refuse au chargement (doctrine D7) tout graphe non exécutable (D48/ADR-048).
+
+        Le motif d'erreur nomme le niveau fautif (défauts globaux ou projet) et joint
+        tous les motifs du graphe effectif — aucune configuration non exécutable n'est
+        découverte à l'exécution.
+        """
+        # Slug sentinelle impossible dans le registre (ProjectId : minuscules/chiffres/
+        # tirets) — résolution des seuls défauts globaux.
+        niveaux = [("défauts globaux", resoudre_workflow(self, "__defauts__"))] + [
+            (f"projet « {slug} »", resoudre_workflow(self, str(slug)))
+            for slug in self.projets
+        ]
+        for libelle, resolu in niveaux:
+            motifs = motifs_graphe_inexecutable(resolu.etapes_activees, resolu.arcs)
+            if motifs:
+                raise ValueError(
+                    f"Graphe de transition non exécutable ({libelle}) : " + " ; ".join(motifs)
+                )
 
 
 def _motifs_reference_recipe(position: Position, reference: str) -> list[str]:

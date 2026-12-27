@@ -1,6 +1,6 @@
 # Matrice de couverture §15 — Software Factory V2 (jalon E10.11, livrable E1)
 
-> **Document historique** — état arrêté au **23 décembre 2026** (E10.11), avant D45/D46/D47 : les compteurs de tests et les références citées sont ceux de cette date. À la version 0.2.0 (27 décembre 2026), la suite compte **795 tests passés + 1 skip documenté** — voir [`CHANGELOG.md`](../CHANGELOG.md) et [`conception-technique-e10.md`](conception-technique-e10.md). Les scripts de recette cités sont archivés sous `scripts/archive/` (voir `scripts/archive/README.md`).
+> **Document historique** — état arrêté au **23 décembre 2026** (E10.11), avant D45/D46/D47/D48 : les compteurs de tests et les références citées sont ceux de cette date. À la version 0.2.0 (27 décembre 2026), la suite compte **813 tests passés + 1 skip documenté** — voir [`CHANGELOG.md`](../CHANGELOG.md) et [`conception-technique-e10.md`](conception-technique-e10.md). Les scripts de recette cités sont archivés sous `scripts/archive/` (voir `scripts/archive/README.md`).
 
 Référence : [spécification 03 §15](../specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
 — critères généraux d'acceptation. Méthode (ADR-036 pt 9) : **chaque critère → au moins
@@ -10,7 +10,7 @@ leurs scénarios en français ; le marqueur pytest `temporal` signale les tests 
 le serveur C1 — saut propre si le port 7233 est injoignable).
 
 Dernière mise à jour : 23 décembre 2026 — suite complète **684 tests + 1 skip documenté** (compteur à la date du
-document ; **795 tests + 1 skip** à la version 0.2.0), ruff et mypy propres.
+document ; **813 tests + 1 skip** à la version 0.2.0), ruff et mypy propres.
 
 ## Critères → démonstrations
 

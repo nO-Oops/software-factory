@@ -17,7 +17,10 @@ from orchestrator.features.graph import (
     Arc,
     construire_graphe_effectif,
     depuis_paires,
+    motifs_graphe_inexecutable,
     motifs_validation_arcs,
+    successeur_de_succes,
+    successeurs_effectifs,
     voisins,
 )
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
@@ -116,11 +119,23 @@ def test_interdiction_4_contournement_d_etape(arc: Arc) -> None:
     assert any("interdiction 4" in m for m in motifs)
 
 
-def test_arc_arriere_admis_comme_mutation_de_graphe() -> None:
-    # §3.5 : une modification du graphe « peut provoquer un retour vers une étape
-    # antérieure » — c'est une mutation du graphe, pas une transition d'exécution.
-    assert motifs_validation_arcs([Arc(Position.DELIVERY, Position.TEST)]) == []
-    assert motifs_validation_arcs([Arc(Position.SPECIFICATIONS, Position.ANALYSIS)]) == []
+def test_arc_sortant_de_delivery_refuse() -> None:
+    # D48/ADR-048 — seul delivery → completed existe (structurel, D17) : aucun arc
+    # sortant de delivery n'est admis en configuration.
+    motifs = motifs_validation_arcs([Arc(Position.DELIVERY, Position.TEST)])
+    assert any("aucun arc sortant de delivery" in m for m in motifs)
+
+
+def test_arc_arriere_refuse_hors_boucle_correction() -> None:
+    # D48/ADR-048 (amende §3.5) : un arc vers une étape antérieure forme un cycle non
+    # exécutable — seul le retour obligatoire correction → test (§3.3) est admis.
+    for arc in (
+        Arc(Position.SPECIFICATIONS, Position.ANALYSIS),
+        Arc(Position.DEVELOPMENT, Position.ANALYSIS),
+        Arc(Position.DELIVERY, Position.TEST),
+    ):
+        assert any("arc arrière" in m for m in motifs_validation_arcs([arc]))
+    assert motifs_validation_arcs([Arc(Position.CORRECTION, Position.TEST)]) == []
 
 
 def test_arc_vers_soi_meme_refuse() -> None:
@@ -201,3 +216,90 @@ def test_origines_blocage_couvrent_les_sept_etapes() -> None:
     # Échec fonctionnel hors test, refus humain en delivery, désactivation d'une
     # étape occupée : les sept étapes d'exécution peuvent être conduites en blocked.
     assert frozenset(ORIGINES_BLOCAGE) == TOUTES_ACTIVÉES
+
+
+# ---------------------------------------------------------------------------
+# Graphe exécutable — invariants D48/ADR-048 (validés au chargement)
+# ---------------------------------------------------------------------------
+
+
+def test_graphe_par_defaut_valide() -> None:
+    assert motifs_graphe_inexecutable(TOUTES_ACTIVÉES, ARCS_PAR_DEFAUT) == []
+
+
+def test_graphe_minimal_delivery_seule_valide() -> None:
+    # Toutes les étapes sauf delivery désactivées : la compression relie ready → delivery.
+    assert motifs_graphe_inexecutable({Position.DELIVERY}, ARCS_PAR_DEFAUT) == []
+
+
+def test_graphe_sans_etape_activee_refuse() -> None:
+    motifs = motifs_graphe_inexecutable(frozenset(), ARCS_PAR_DEFAUT)
+    assert any("aucune étape d'exécution activée" in m for m in motifs)
+
+
+def test_delivery_desactivee_refusee() -> None:
+    # G1 — l'ancre humaine de delivery (§7.4/D30) ne se désactive pas.
+    actives = TOUTES_ACTIVÉES - {Position.DELIVERY}
+    motifs = motifs_graphe_inexecutable(actives, ARCS_PAR_DEFAUT)
+    assert any("« delivery » ne peut pas être désactivée" in m for m in motifs)
+
+
+def test_ready_sans_successeur_refuse() -> None:
+    # G2 — transitions partielles : l'arc ready → analysis a disparu.
+    arcs = tuple(a for a in ARCS_PAR_DEFAUT if a != Arc(Position.READY, Position.ANALYSIS))
+    motifs = motifs_graphe_inexecutable(TOUTES_ACTIVÉES, arcs)
+    assert any("successeur effectif de « ready » non unique" in m for m in motifs)
+
+
+def test_etape_sans_successeur_refusee() -> None:
+    # G3 — chaîne rompue : analysis sans successeur effectif (impasse).
+    arcs = tuple(
+        a for a in ARCS_PAR_DEFAUT if a != Arc(Position.ANALYSIS, Position.SPECIFICATIONS)
+    )
+    motifs = motifs_graphe_inexecutable(TOUTES_ACTIVÉES, arcs)
+    assert any("« analysis » : aucun successeur effectif (impasse)" in m for m in motifs)
+
+
+def test_branche_test_sans_delivery_refusee() -> None:
+    # G4 — le succès de test doit mener à delivery (§3.3).
+    arcs = tuple(a for a in ARCS_PAR_DEFAUT if a != Arc(Position.TEST, Position.DELIVERY))
+    motifs = motifs_graphe_inexecutable(TOUTES_ACTIVÉES, arcs)
+    assert any("branche « test » incohérente" in m for m in motifs)
+
+
+def test_boucle_correction_incomplete_refusee() -> None:
+    # G4 — correction → test est le retour obligatoire (§3.3).
+    arcs = tuple(a for a in ARCS_PAR_DEFAUT if a != Arc(Position.CORRECTION, Position.TEST))
+    motifs = motifs_graphe_inexecutable(TOUTES_ACTIVÉES, arcs)
+    assert any("« correction → test » obligatoire" in m for m in motifs)
+
+
+def test_correction_activee_sans_test_refusee() -> None:
+    # G4 + G5 — correction activée sans test : boucle sans objet et étape inatteignable.
+    actives = TOUTES_ACTIVÉES - {Position.TEST}
+    motifs = motifs_graphe_inexecutable(actives, ARCS_PAR_DEFAUT)
+    assert any("« correction » activée sans « test »" in m for m in motifs)
+    assert any("« correction » activée mais inatteignable" in m for m in motifs)
+
+
+def test_successeur_de_succes_suit_le_graphe() -> None:
+    graphe = construire_graphe_effectif(TOUTES_ACTIVÉES, ARCS_PAR_DEFAUT)
+    assert successeur_de_succes(graphe, Position.TEST) is Position.DELIVERY
+    assert successeur_de_succes(graphe, Position.DEVELOPMENT) is Position.TEST
+    # Sans successeur de succès unique (test → correction seul) : None en défense.
+    arcs = tuple(a for a in ARCS_PAR_DEFAUT if a != Arc(Position.TEST, Position.DELIVERY))
+    assert successeur_de_succes(
+        construire_graphe_effectif(TOUTES_ACTIVÉES, arcs), Position.TEST
+    ) is None
+
+
+def test_successeurs_effectifs_excluent_les_fermetures() -> None:
+    graphe = frozenset(
+        {
+            Arc(Position.ANALYSIS, Position.BLOCKED),
+            Arc(Position.ANALYSIS, Position.SPECIFICATIONS),
+        }
+    )
+    assert successeurs_effectifs(graphe, Position.ANALYSIS) == frozenset(
+        {Position.SPECIFICATIONS}
+    )

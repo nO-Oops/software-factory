@@ -194,12 +194,18 @@ class FeatureWorkflow:
                 return "completed"
 
             prochaine = validation.get("prochaine_etape")
-            if not prochaine:  # successeur ambigu ou chaîne épuisée — §3.5, arbitrage humain
-                raise ApplicationError(
-                    f"aucun successeur effectif en « {position.value} » (§3.5) — "
-                    "configuration à arbitrer",
-                    non_retryable=True,
-                )
+            if not prochaine:
+                # Défense en profondeur — le graphe est validé au chargement (D48/ADR-048) ;
+                # aucun échec non rejouable ne laisse la fonctionnalité immobilisée dans une
+                # étape active : routage §8.4 (blocked + attente durable, arbitrage humain).
+                if await self._bloquer_et_attendre(
+                    slug,
+                    nom,
+                    position,
+                    "graphe sans successeur effectif — configuration à arbitrer (§3.5)",
+                ):
+                    return "cancelled"
+                continue
             # Graphe rechargé à la borne d'étape (§3.5/D20).
             await self._deplacer(slug, nom, Position(prochaine))
             position = Position(prochaine)

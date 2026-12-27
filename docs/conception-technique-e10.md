@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.24,
-  les décisions D45/D46/D47 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.25,
+  les décisions D45/D46/D47/D48 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.24) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.25) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D47** (`docs/adr/ADR-039-*.md` … `ADR-047-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 et D47 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D48** (`docs/adr/ADR-039-*.md` … `ADR-048-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46, D47 et D48 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.24) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.25) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-047 ; code livré 0.2.0 (`src/orchestrator/`, 795 tests passés + 1 skip documenté).
+  ADR-039 à ADR-048 ; code livré 0.2.0 (`src/orchestrator/`, 813 tests passés + 1 skip documenté).
 
 ---
 
@@ -155,7 +155,7 @@ docker-compose dédié (§7.5) ; aucun jalon filesystem ne l'exige (C1).
 
 ### 3.1 Racine d'un projet géré (§9.1, D33/D34, amendé D45/D46)
 
-Arbre fixé par la spécification (révision 0.24) : racine **close** réduite à `states/`,
+Arbre fixé par la spécification (révision 0.25) : racine **close** réduite à `states/`,
 `project.yaml` et `.orchestrator/`. Depuis **D45/ADR-045**, les douze dossiers de positions sont
 regroupés sous `states/` ; depuis **D46/ADR-046**, le dossier `recipes/` n'appartient plus à
 l'arbre projet (stock atelier unique, §9.1). Le dossier parent hébergeant les racines n'est
@@ -291,6 +291,26 @@ désactivée (compression des désactivations consécutives, §3.6) ; `blocked` 
 interdictions du §3.6 sont des **invariants code** : la validation de configuration rejette tout arc
 interdit (défense en profondeur — une config invalide bloque le démarrage, doctrine D7). L'arc
 `backlog → ready` est structurel (décision humaine explicite, D14, hors graphe configurable).
+
+**Invariants d'un graphe exécutable (D48/ADR-048 — spécification rév. 0.25)** : la validation
+ne s'arrête pas aux arcs interdits — le **graphe effectif** (compression des étapes désactivées
+comprise) doit être exécutable. Niveau arc (`motifs_validation_arcs`) : aucun arc sortant de
+`delivery` (seul `delivery → completed` existe, structurel, D17) ; tout arc vers une étape
+antérieure est refusé **sauf `correction → test`** (seul cycle exécutable : la boucle
+`test ↔ correction`, §3.3) — le retour vers une étape antérieure passe par la porte humaine
+(`blocked` → reprise autorisée, §8.4). Niveau graphe (`motifs_graphe_inexecutable`) : `delivery`
+obligatoirement activée (**G1**, couvre « toutes les étapes désactivées ») ; `ready` a exactement
+un successeur effectif (**G2**, contrôle auparavant tardif à l'élection) ; toute étape activée
+hors `test` et `delivery` a exactement un successeur effectif — ni impasse ni ambiguïté (**G3**) ;
+branche `test` cohérente — succès vers `delivery`, `correction` activée ⇔ `test` activée,
+`test → correction` et `correction → test` effectifs, sans `correction` un échec de `test` est
+routé vers `blocked` (§8.4) (**G4**) ; toute étape activée atteignable depuis `ready` (**G5**).
+Validation **au chargement** (`FactorySettings`, doctrine D7) sur le workflow résolu — défauts
+globaux puis chaque projet (global + surcharges), le motif nommant le niveau fautif. À
+l'exécution, `validate_step` dérive le successeur de succès de `test` du graphe effectif
+(`successeur_de_succes` — plus de `delivery` codé en dur, P1-02) ; en défense en profondeur, un
+succès sans successeur effectif route vers `blocked` + attente durable (`FeatureWorkflow`) au lieu
+d'une `ApplicationError` non rejouable qui immobilisait la fonctionnalité dans une étape active.
 
 ### 5.3 Schéma de la configuration (esquisse)
 
@@ -492,7 +512,7 @@ parenthèses) :
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
 | `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
 | `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), épinglage des critères/mode, événements critiques début/fin, `runs/<run-id>.json` | référence résolue et empreinte revérifiée au lancement (D29) ; escalade d'arrêt (§8.5) ; bornes C5 épinglées à la source du lanceur |
-| `validate_step` | contrôles déterministes du squelette §7.1 (D30) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») |
+| `validate_step` | contrôles déterministes du squelette §7.1 (D30) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; succès de `test` dérivé du graphe effectif (`successeur_de_succes` — D48) |
 | `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
 | `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
 
@@ -799,8 +819,13 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 795 tests passés + 1 skip documenté (796 collectés ; 33 modules de tests),
+- **État 0.2.0** : 813 tests passés + 1 skip documenté (814 collectés ; 34 modules de tests),
   `ruff check src tests scripts` et `mypy src` (48 fichiers) propres.
+- **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
+  `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
+  défauts + projets (`tests/test_configuration_v2.py`), routage du succès `test` et repli
+  `blocked` sans successeur effectif (`tests/test_workflows_activites.py`,
+  `tests/test_workflows_feature.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -853,7 +878,10 @@ attendus du scanner alignés) ; **D46/ADR-046** — §3.2, §5, §7.4, §9.1–�
 `task_queue` effective) ; **refonte d'interface du 2026-12-27** — §2.2, §6.3 (retour en backlog
 direct, `vers-ready`) ; **D47/ADR-047** — §2.2, §9.2 précisés (formulaires d'administration
 refondus avec sélection des Recipes par étape, publication par route dédiée sans formulaire
-navigateur — spécification rév. 0.24, amendement d'ADR-046 pts 3–4).
+navigateur — spécification rév. 0.24, amendement d'ADR-046 pts 3–4) ; **D48/ADR-048** — §5.2
+et §11 complétés (invariants d'un graphe exécutable — G1–G5, refus au chargement sur le workflow
+résolu, §3.5 amendé : pas d'arc arrière hors `correction → test` ; succès `test` dérivé du graphe,
+repli `blocked` au lieu d'un échec non rejouable — spécification rév. 0.25).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -879,6 +907,10 @@ navigateur — spécification rév. 0.24, amendement d'ADR-046 pts 3–4).
    empreinte d'exécution sur le manifeste canonique (Subrecipes couvertes), verrou de
    configuration, journalisation globale des changements (registre, intervalle, suppression),
    refus de suppression si workflows Temporal ouverts, tests de cohérence du stock livré.
+   **D48/ADR-048** — invariants d'un graphe exécutable validés au chargement (P1-01) et routage du
+   succès `test` dérivé du graphe effectif (P1-02) : `motifs_graphe_inexecutable`,
+   `motifs_validation_arcs` étendu, `successeur_de_succes`, repli `blocked` de `FeatureWorkflow` ;
+   spécification rév. 0.25.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

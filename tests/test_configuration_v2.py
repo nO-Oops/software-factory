@@ -11,6 +11,8 @@ par projet avec héritage dynamique (§3.4).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -185,23 +187,108 @@ def test_matrice_modes_par_defaut() -> None:
 
 
 def test_resolution_surcharges_remplacent_le_global() -> None:
+    # Surcharge cohérente au sens D48 : delivery reste active et les arcs nominaux,
+    # avec test/specifications/architecture/correction désactivées, se compriment en
+    # ready → analysis → development → delivery.
+    transitions = [
+        ["ready", "analysis"],
+        ["analysis", "specifications"],
+        ["specifications", "architecture"],
+        ["architecture", "development"],
+        ["development", "test"],
+        ["test", "delivery"],
+    ]
     factory = FactorySettings(
         projets={
             "demo": {
                 "root": REPO_ROOT / "projects" / "demo",
                 "surcharges": {
-                    "enabled_steps": ["analysis", "development"],
-                    # Arcs nominaux valides (§3.6) — la surcharge se remplace entière.
-                    "transitions": [["test", "delivery"], ["correction", "test"]],
+                    "enabled_steps": ["analysis", "development", "delivery"],
+                    # La surcharge se remplace entière (§3.4) — arcs nominaux valides (§3.6).
+                    "transitions": transitions,
                 },
             }
         }
     )
     resolu = resoudre_workflow(factory, "demo")
-    assert resolu.etapes_activees == frozenset({Position.ANALYSIS, Position.DEVELOPMENT})
+    assert resolu.etapes_activees == frozenset(
+        {Position.ANALYSIS, Position.DEVELOPMENT, Position.DELIVERY}
+    )
     # Remplacement intégral (§3.4) : les arcs par défaut ne subsistent pas.
     assert resolu.arcs == depuis_paires(
-        [(Position.TEST, Position.DELIVERY), (Position.CORRECTION, Position.TEST)]
+        [(Position(source), Position(cible)) for source, cible in transitions]
+    )
+
+
+# ---------------------------------------------------------------------------
+# D48/ADR-048 — invariants d'un graphe exécutable, validés au chargement
+# ---------------------------------------------------------------------------
+
+
+def test_graphe_non_executable_refuse_au_chargement() -> None:
+    # G1 — delivery désactivée : le chargement échoue (doctrine D7), nommant le niveau.
+    with pytest.raises(ValidationError, match="Graphe de transition non exécutable"):
+        FactorySettings(
+            workflow={
+                "enabled_steps": [
+                    str(etape) for etape in ETAPES_EXECUTION if etape is not Position.DELIVERY
+                ]
+            }
+        )
+
+
+def test_graphe_partiel_refuse_au_chargement() -> None:
+    # G2/G3 — transitions partielles : ready et étapes sans successeur effectif.
+    with pytest.raises(ValidationError, match="« ready »"):
+        FactorySettings(workflow={"transitions": []})
+    with pytest.raises(ValidationError, match="« analysis » : aucun successeur effectif"):
+        FactorySettings(workflow={"transitions": [["ready", "analysis"]]})
+
+
+def test_surcharge_projet_graphe_incoherent_refusee() -> None:
+    # L'invariant porte sur le workflow résolu (global + surcharges), pas sur la
+    # seule déclaration du projet : le motif nomme le projet fautif.
+    with pytest.raises(ValidationError, match="projet « demo »"):
+        FactorySettings(
+            projets={
+                "demo": {
+                    "root": REPO_ROOT / "projects" / "demo",
+                    "surcharges": {"transitions": [["ready", "analysis"]]},
+                }
+            }
+        )
+
+
+def test_load_settings_refuse_graphe_inexecutable(tmp_path: Path) -> None:
+    # Doctrine D7 — une configuration non exécutable bloque le démarrage (chargement).
+    chemin = tmp_path / "config.yaml"
+    chemin.write_text("factory:\n  workflow:\n    transitions: []\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match="Graphe de transition non exécutable"):
+        load_settings(chemin)
+
+
+def test_surcharge_projet_graphe_coherent_valide() -> None:
+    # Même surcharge que ci-dessus complétée : le graphe effectif redevient exécutable.
+    transitions = [
+        ["ready", "analysis"],
+        ["analysis", "specifications"],
+        ["specifications", "architecture"],
+        ["architecture", "development"],
+        ["development", "test"],
+        ["test", "delivery"],
+        ["test", "correction"],
+        ["correction", "test"],
+    ]
+    factory = FactorySettings(
+        projets={
+            "demo": {
+                "root": REPO_ROOT / "projects" / "demo",
+                "surcharges": {"transitions": transitions},
+            }
+        }
+    )
+    assert resoudre_workflow(factory, "demo").arcs == depuis_paires(
+        [(Position(source), Position(cible)) for source, cible in transitions]
     )
 
 

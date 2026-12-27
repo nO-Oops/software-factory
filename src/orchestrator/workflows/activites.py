@@ -38,7 +38,12 @@ from orchestrator.executors.goose import ExeciteurGoose
 from orchestrator.features.admission import FICHIER_CONTRAT
 from orchestrator.features.contract import FeatureYaml, decharger
 from orchestrator.features.criteres import criteres_effectifs, squelette_de
-from orchestrator.features.graph import Arc, construire_graphe_effectif, voisins
+from orchestrator.features.graph import (
+    Arc,
+    construire_graphe_effectif,
+    successeur_de_succes,
+    successeurs_effectifs,
+)
 from orchestrator.features.mouvements import (
     FonctionnaliteIntrouvableError,
     MouvementRefuseError,
@@ -426,17 +431,20 @@ async def validate_step(
                 motif_echec = "exigences gelées absentes (§4.3) — mesure impossible"
 
         graphe = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
-        cibles = voisins(graphe, etape_pos) - {Position.BLOCKED, Position.CANCELLED}
+        cibles = successeurs_effectifs(graphe, etape_pos)
         prochaine: Position | None = None
         if deterministe:
             if etape_pos is Position.DELIVERY:
                 prochaine = None  # D17 — verrou humain ; le workflow gère completed (§7.4)
             elif etape_pos is Position.TEST:
-                prochaine = Position.DELIVERY if Position.DELIVERY in cibles else None
+                # P1-02/D48 — la branche de succès suit le successeur effectif du graphe
+                # (unique hors correction, unicité garantie au chargement) : delivery par
+                # défaut, jamais codé en dur.
+                prochaine = successeur_de_succes(graphe, Position.TEST)
             elif len(cibles) == 1:
                 prochaine = next(iter(cibles))
-            # Sinon : successeur ambigu ou chaîne épuisée — None → le workflow échoue
-            # visiblement (configuration à arbitrer, §3.5).
+            # Sinon : succès sans successeur unique — défense en profondeur (graphe
+            # validé au chargement, D48) : None → le workflow route vers blocked (§8.4).
         elif etape_pos is Position.TEST and Position.CORRECTION in cibles:
             prochaine = Position.CORRECTION  # §3.3 — retour obligatoire en test (boucle sans borne)
 

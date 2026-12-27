@@ -5,7 +5,7 @@ fonctionnalité, sa position physique dans l'arbre du projet **est** son état m
 (§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
 fonctionnelle de référence est la spécification
 [`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
-(révision **0.24**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
+(révision **0.25**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
 (version courante **0.2.0**) ; les décisions dans [`DECISIONS.md`](DECISIONS.md) et
 [`docs/adr/`](docs/adr/).
 
@@ -91,7 +91,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (795 tests + 1 skip documenté)
+pytest -q                          # suite complète (813 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
@@ -158,6 +158,12 @@ factory:
 ```
 
 Le mode de `delivery` est **toujours humain** — ancre non supprimable (§7.4/D30).
+Le graphe résolu (défauts + surcharges de chaque projet) est validé au chargement
+(invariants d'un graphe exécutable — D48/ADR-048, spécification rév. 0.25) : `delivery`
+reste activée, successeur effectif unique pour `ready` et toute étape activée hors
+`test`, branche `test` cohérente (`test ↔ correction`), aucune étape activée
+inatteignable, aucun arc sortant de `delivery` ni arc arrière hors
+`correction → test` — une configuration non exécutable bloque le démarrage.
 
 ## Interface web de l'usine (`/usine`)
 
@@ -220,11 +226,11 @@ est réutilisé tel quel par l'assistant.
 ## Documentation
 
 - [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
-  cahier des charges fonctionnel V2 (référence unique, révision 0.24) ;
+  cahier des charges fonctionnel V2 (référence unique, révision 0.25) ;
 - [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
-  D45/D46/D47, limites connues) ;
+  D45/D46/D47/D48, limites connues) ;
 - [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
-- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D47 ;
+- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D48 ;
 - **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
   pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
   [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),

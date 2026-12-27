@@ -1,0 +1,2 @@
+380153bd222d0be47aa7f1800065e87c7e38754af5f7dce3f899ac5edc191409  software-factory-v2-e10.zip
+# construit le 2026-12-27T18:32:14Z — 228 fichiers, contenu trié (reproductibilité)

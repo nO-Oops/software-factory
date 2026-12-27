@@ -111,7 +111,10 @@ def motifs_validation_arcs(arcs: Iterable[Arc]) -> list[str]:
     Rejette : nœuds structurels en configuration (D44), arcs ciblant ``backlog`` ou
     ``ready`` hors arc de décision (D14), l'interdiction 1 (``correction → delivery``,
     jamais), les arcs ``X → X`` (invariant de conception — un mouvement vers soi-même
-    n'est pas une transition), les contournements d'étape (interdiction 4) et les
+    n'est pas une transition), les contournements d'étape (interdiction 4), les arcs
+    sortants de ``delivery`` (seul ``delivery → completed`` existe — verrou humain
+    structurel, D17), les arcs arrière formant un cycle autre que ``correction → test``
+    (D48/ADR-048 — seul cycle exécutable : ``test ↔ correction``, §3.3) et les
     doublons. Les motifs sont formulés pour le journal de démarrage (doctrine D7).
     """
     motifs: list[str] = []
@@ -160,6 +163,12 @@ def motifs_validation_arcs(arcs: Iterable[Arc]) -> list[str]:
                 "ou dépôt direct — aucun autre arc n'y cible (§3.6, D14)"
             )
 
+        if arc.source is Position.DELIVERY:
+            _ajouter(
+                f"arc {etiquette} : aucun arc sortant de delivery en configuration — seul "
+                "delivery → completed existe (verrou humain structurel, D17)"
+            )
+
         if arc == Arc(Position.CORRECTION, Position.DELIVERY):
             _ajouter(f"arc {etiquette} : interdiction 1 — correction → delivery jamais (§3.3)")
         elif (
@@ -170,6 +179,17 @@ def motifs_validation_arcs(arcs: Iterable[Arc]) -> list[str]:
             _ajouter(
                 f"arc {etiquette} : interdiction 4 — contournement d'étape ; le saut "
                 "n'existe que par désactivation (§3.4/§3.6)"
+            )
+
+        # D48/ADR-048 — un arc vers une étape antérieure crée un cycle ; seul le
+        # retour obligatoire correction → test (§3.3) est exécutable.
+        if (
+            _ORDRE[arc.cible] < _ORDRE[arc.source]
+            and arc != Arc(Position.CORRECTION, Position.TEST)
+        ):
+            _ajouter(
+                f"arc {etiquette} : arc arrière interdit — cycle non exécutable ; seul "
+                "cycle admis : test ↔ correction (§3.3, D48)"
             )
     return motifs
 
@@ -216,3 +236,142 @@ def construire_graphe_effectif(
 def voisins(graphe: Iterable[Arc], position: Position) -> frozenset[Position]:
     """Cibles des arcs sortants d'une position — helper pour les jalons E10.5+."""
     return frozenset(arc.cible for arc in graphe if arc.source is position)
+
+
+#: Positions fermantes hors enchaînement d'exécution — jamais des successeurs d'étape.
+_FERMETURES = frozenset({Position.BLOCKED, Position.CANCELLED})
+
+
+def successeurs_effectifs(graphe: Iterable[Arc], position: Position) -> frozenset[Position]:
+    """Successeurs d'une position dans le graphe effectif, hors ``blocked``/``cancelled``."""
+    return voisins(graphe, position) - _FERMETURES
+
+
+def successeur_de_succes(graphe: Iterable[Arc], etape: Position) -> Position | None:
+    """Unique successeur d'une étape en cas de validation réussie.
+
+    Pour ``test``, la branche « non concluant » (``test → correction``, §3.3) est
+    exclue : le succès suit l'unique autre successeur effectif du graphe (jamais un
+    codage en dur — P1-02/ADR-048). Retourne ``None`` si ce successeur est absent ou
+    non unique : une configuration exécutable garantit l'unicité
+    (``motifs_graphe_inexecutable``), ``None`` ne subsiste qu'en défense en profondeur.
+    """
+    cibles = successeurs_effectifs(graphe, etape)
+    if etape is Position.TEST:
+        cibles = cibles - {Position.CORRECTION}
+    return next(iter(cibles)) if len(cibles) == 1 else None
+
+
+def motifs_graphe_inexecutable(
+    etapes_activees: Iterable[Position], arcs: Iterable[Arc]
+) -> list[str]:
+    """Invariants d'un **graphe exécutable** (D48/ADR-048) — liste vide si conforme.
+
+    Contrôle le graphe **effectif** (``construire_graphe_effectif`` — compression des
+    étapes désactivées comprise) et non les seuls arcs déclarés :
+
+    - **G1** ancrage ``delivery`` : l'étape reste activée (§7.4/D30 — approbation humaine
+      finale obligatoire ; couvre « toutes les étapes désactivées ») ;
+    - **G2** ``ready`` possède exactement un successeur effectif (contrôle auparavant
+      tardif, à l'élection — §5.1/§6.3) ;
+    - **G3** toute étape activée hors ``test`` (branchement §3.3) et ``delivery`` (verrou
+      structurel D17) possède exactement un successeur effectif — ni impasse, ni
+      ambiguïté sans condition de routage (§3.6) ;
+    - **G4** branche ``test`` : le succès mène à ``delivery`` (unique successeur hors
+      correction) ; ``correction`` activée ⇔ ``test`` activée, avec ``test → correction``
+      et ``correction → test`` effectifs (§3.3) ;
+    - **G5** atteignabilité : toute étape activée est atteignable depuis ``ready``.
+
+    Ces invariants sont validés au **chargement de la configuration** (``config.py``,
+    doctrine D7) : une configuration non exécutable bloque le démarrage et n'est jamais
+    découverte à l'exécution.
+    """
+    actives = frozenset(etapes_activees)
+    motifs: list[str] = []
+
+    # G1 — ancrage delivery (et cas dégénéré : aucune étape activée).
+    if not actives:
+        motifs.append(
+            "aucune étape d'exécution activée — l'ancre « delivery » (§7.4/D30) est obligatoire"
+        )
+    elif Position.DELIVERY not in actives:
+        motifs.append(
+            "ancre §7.4/D30 : l'étape « delivery » ne peut pas être désactivée — "
+            "approbation humaine finale obligatoire"
+        )
+
+    effectif = construire_graphe_effectif(actives, arcs)
+
+    # G2 — ancrage d'entrée : successeur effectif unique de ready.
+    cibles_ready = successeurs_effectifs(effectif, Position.READY)
+    if len(cibles_ready) != 1:
+        motifs.append(
+            f"successeur effectif de « ready » non unique ({len(cibles_ready)} trouvé) — "
+            "configuration à arbitrer (§3.5)"
+        )
+
+    # G3 — successeur unique par étape (hors test et delivery).
+    for etape in ETAPES_EXECUTION:
+        if etape not in actives or etape in (Position.TEST, Position.DELIVERY):
+            continue
+        cibles = successeurs_effectifs(effectif, etape)
+        if len(cibles) == 0:
+            motifs.append(
+                f"étape « {etape.value} » : aucun successeur effectif (impasse) — "
+                "configuration à arbitrer (§3.5)"
+            )
+        elif len(cibles) > 1:
+            noms = ", ".join(sorted(cible.value for cible in cibles))
+            motifs.append(
+                f"étape « {etape.value} » : successeurs effectifs multiples ({noms}) — "
+                "condition de routage indéfinie (§3.6)"
+            )
+
+    # G4 — branche test (boucle de correction §3.3).
+    test_actif = Position.TEST in actives
+    correction_active = Position.CORRECTION in actives
+    if correction_active and not test_actif:
+        motifs.append(
+            "étape « correction » activée sans « test » — la boucle §3.3 est sans objet"
+        )
+    if test_actif:
+        cibles_test = successeurs_effectifs(effectif, Position.TEST)
+        succes = cibles_test - {Position.CORRECTION}
+        if len(succes) != 1:
+            noms = ", ".join(sorted(cible.value for cible in succes)) or "aucun"
+            motifs.append(
+                "branche « test » incohérente : successeur de succès non unique "
+                f"({noms}) — §3.3"
+            )
+        if Position.DELIVERY not in succes:
+            motifs.append(
+                "branche « test » incohérente : le succès doit mener à « delivery » (§3.3)"
+            )
+        if correction_active:
+            if Position.CORRECTION not in cibles_test:
+                motifs.append(
+                    "branche « test » incohérente : « test → correction » absent alors que "
+                    "l'étape « correction » est activée (§3.3)"
+                )
+            if Position.TEST not in successeurs_effectifs(effectif, Position.CORRECTION):
+                motifs.append(
+                    "branche « test » incohérente : « correction → test » obligatoire (§3.3)"
+                )
+
+    # G5 — atteignabilité depuis ready (parcours du graphe effectif).
+    atteignables: set[Position] = {Position.READY}
+    a_explorer = [Position.READY]
+    while a_explorer:
+        courant = a_explorer.pop()
+        for suivant in voisins(effectif, courant):
+            if suivant not in atteignables:
+                atteignables.add(suivant)
+                a_explorer.append(suivant)
+    for etape in ETAPES_EXECUTION:
+        if etape in actives and etape not in atteignables:
+            motifs.append(
+                f"étape « {etape.value} » activée mais inatteignable depuis « ready » — "
+                "configuration incohérente (§3.6)"
+            )
+
+    return motifs

@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.23  
-**Date :** 27 décembre 2026  
+**Version :** 0.25
+**Date :** 27 décembre 2026
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.25** (2026-12-27) — Invariants d'un graphe exécutable (décision D48, ADR-048 — amende le §3.5 et précise §3.4/§3.6) : le graphe effectif d'un projet est validé **au chargement de la configuration** (doctrine D7) — `delivery` reste obligatoirement activée (ancre §7.4/D30 ; couvre « toutes les étapes désactivées ») ; `ready` et toute étape activée hors `test` ont un successeur effectif unique ; la branche `test` exige le succès vers `delivery` et, si `correction` est activée, la boucle `test ↔ correction` complète ; toute étape activée est atteignable depuis `ready` ; aucun arc sortant de `delivery` ; tout arc arrière formant un cycle autre que `correction → test` est refusé. §3.5 amendé : un retour vers une étape antérieure passe par la porte humaine (refus/échec → `blocked` → reprise) et non par un arc arrière permanent. Aucune topologie, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
 - **0.24** (2026-12-27) — Formulaires d'administration refondus et publication par route dédiée (décision D47, ADR-047 — amende D46 / ADR-046, précision de la révision 0.23) : la création (`/usine/administration`) et la modification (`/usine/<slug>/modifier`) d'un projet sont des **formulaires miroir** incluant la **sélection des Recipes par étape** (boutons radio natifs, zéro JavaScript — D3 ; pré-cochage sur le défaut global en création, sur les valeurs effectuelles en modification ; seuls les écarts au défaut global sont persistés en `surcharges.recipes`, §3.4/D44 ; validation des motifs D42 et de la présence au stock avant tout effet de bord ; anomalies d'agencement du stock affichées telles quelles). La section « Déposer une Recipe » est retirée des formulaires : le dépôt passe par la **route dédiée `POST /usine/publication`** (write-once §9.2, oracles Goose, empreinte SHA-256, journal global `logs/config-changes.jsonl`) — **sans formulaire navigateur pour le moment** (limite connue de la version 0.2.0). §9.1 (paragraphe « Stock atelier de Recipes ») précisé en conséquence. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
 - **0.23** (2026-12-27) — Recipes au niveau de l'application (décision D46, ADR-046) : le dossier `recipes/` est retiré de l'arbre projet — la racine close ne conserve plus que `states/`, `project.yaml` et `.orchestrator/` (§9.1 amendé ; squelette, détection §10 et contrôle d'intégrité §11 alignés) ; les Recipes vivent dans un **stock atelier unique** au niveau de l'application (`storage.recipes_root`), une seule version disponible par étape, partagée par tous les projets — sélection §6.1 et résolution §6.2 amendées (référence `<bundle>@<libellé>[#<sha256>]` résolue depuis le stock ; épinglage au lancement D29 inchangé) ; publication write-once et empreintes SHA-256 (§9.2) inchangées, traçage au journal global `logs/config-changes.jsonl` (complétant D44) ; formulaire d'administration inchangé pour le moment. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
 - **0.22** (2026-12-26) — §9.1 amendé (décision D45, ADR-045) : les douze dossiers de positions du workflow sont regroupés sous `states/` à la racine du projet — racine allégée (`states/`, `recipes/`, `project.yaml`, `.orchestrator/`) ; arbre clos §5.1 et contrôle d'intégrité §11 inchangés ; la position métier reste dérivée du chemin physique (§9.2/D17) — le nom du répertoire porteur demeure l'un des douze noms du catalogue (§3.1) ; les racines plates antérieures à l'ADR-045 ne sont pas gérées (aucune migration — propriétaire confirmé le 2026-12-26) ; point d'assemblage centralisé des chemins de positions en conception technique. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touchés.
@@ -137,6 +138,8 @@ La configuration globale constitue la référence par défaut. Chaque projet peu
 
 Les surcharges sont dynamiques : une propriété non surchargée hérite automatiquement de la configuration globale.
 
+**Invariants d'un graphe exécutable.** La configuration (globale et surcharges de projet, une fois résolues) n'est admise que si le **graphe effectif** (§3.6) est exécutable. Sont refusés au chargement — une configuration non exécutable bloque le démarrage, doctrine D7 — : la désactivation de `delivery` (ancre de la validation humaine finale, §7.4) ou l'absence de toute étape activée ; un graphe où `ready` ou une étape activée hors `test` ne possède pas exactement un successeur effectif (impasse ou ambiguïté sans condition de routage) ; une branche `test` incohérente (le succès mène à `delivery` ; si `correction` est activée, `test → correction` et `correction → test` doivent exister ; `correction` ne s'active pas sans `test` ; sans `correction` activée, un échec de `test` est un échec fonctionnel routé vers `blocked`, §8.4) ; une étape activée inatteignable depuis `ready` ; tout arc sortant de `delivery` (seul `delivery → completed` existe, structurel, décision D17) ; tout arc arrière formant un cycle autre que la boucle `test ↔ correction` (§3.3). Décision D48 (ADR-048).
+
 ## 3.5. Modifications du workflow
 
 Les modifications de configuration s'appliquent immédiatement aux projets concernés.
@@ -147,7 +150,7 @@ Les règles sont les suivantes :
 - Les fonctionnalités déjà engagées sont concernées.
 - Une étape désactivée doit être abandonnée immédiatement.
 - Une étape réactivée doit être réintégrée dans les parcours concernés, y compris si elle avait déjà été dépassée.
-- Une modification du graphe (ajout ou retrait d'arcs) peut provoquer un retour vers une étape antérieure.
+- Une modification du graphe (ajout ou retrait d'arcs) peut modifier le graphe effectif (sauts par désactivation, réordonnancement) ; le retour vers une étape antérieure passe par la porte humaine (refus ou échec fonctionnel → `blocked` → reprise autorisée vers la position pré-blocage, §8.4) et non par un arc arrière permanent — seul le retour obligatoire `correction → test` forme un cycle exécutable (§3.3, décision D48/ADR-048).
 - Les livrables d'une nouvelle exécution remplacent les précédents.
 
 Une Recipe Goose déjà en cours termine néanmoins son exécution normalement avant l'application opérationnelle de la nouvelle configuration.
@@ -234,7 +237,7 @@ Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux
 **Interdictions.**
 
 1. `correction → delivery` : jamais (§3.3).
-2. Aucun retour arrière en cours de parcours : l'évolution d'un besoin passe par une nouvelle fonctionnalité dans `backlog` (§4.3, §3.5). Le « retour vers une étape antérieure » résultant d'une modification de configuration (§3.5) est une mutation du graphe, pas une transition d'exécution.
+2. Aucun retour arrière en cours de parcours : l'évolution d'un besoin passe par une nouvelle fonctionnalité dans `backlog` (§4.3, §3.5). Le « retour vers une étape antérieure » résultant d'une modification de configuration (§3.5) est une mutation du graphe, pas une transition d'exécution ; il ne peut résulter d'un arc arrière permanent (refusé — décision D48).
 3. `completed` est terminal : aucun arc sortant, aucune réouverture (§4.4).
 4. Aucun contournement d'étape à l'exécution : le saut n'existe que par désactivation (§3.4).
 5. Les retries d'erreurs techniques se font dans l'étape, sans mouvement (§8.1) : ils ne sont pas des transitions.
@@ -244,6 +247,8 @@ Aucune autre sortie de `blocked` n'existe : pas de transition directe entre deux
 **Boucle de correction.** La boucle `test ↔ correction` est laissée volontairement sans borne pour le moment : il n'existe pas de compteur métier de tentatives (§8.2) et aucune limite n'est introduite par cette spécification. Cette position est provisoire et pourra être revue.
 
 **Déplacements manuels.** Tout déplacement manuel hors des arcs définis ci-dessus est détecté par le scanner (§10) et traité comme une anomalie d'intégrité à enquêter (§11). Il n'est pas accepté silencieusement.
+
+**Graphe exécutable.** Seuls les graphes effectifs exécutables sont admis (décision D48/ADR-048, §3.4) : `delivery` reste activée ; aucun arc sortant de `delivery` (seul `delivery → completed` existe, structurel, décision D17) ; seul cycle admis : `test ↔ correction` (§3.3) — tout arc arrière formant un autre cycle est refusé ; successeur effectif unique pour `ready` et pour toute étape activée hors `test` ; cohérence de la branche `test` ; toute étape activée atteignable depuis `ready`. Ces invariants sont contrôlés au chargement sur le workflow résolu (global + surcharges de projet).
 
 Le schéma exact de représentation de ce graphe dans la configuration relève de la conception technique.
 
