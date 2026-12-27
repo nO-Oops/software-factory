@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.32,
-  les décisions D45 à D55 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.33,
+  les décisions D45 à D56 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.32) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.33) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D55** (`docs/adr/ADR-039-*.md` … `ADR-055-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D55 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D56** (`docs/adr/ADR-039-*.md` … `ADR-056-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D56 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.32) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.33) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-055 ; code livré 0.2.0 (`src/orchestrator/`, 910 tests passés + 1 skip documenté).
+  ADR-039 à ADR-056 ; code livré 0.2.0 (`src/orchestrator/`, 914 tests passés + 1 skip documenté).
 
 ---
 
@@ -30,8 +30,9 @@ surprise — **G2** (contrat d'invocation Goose, `docs/rapport-spike-g2.md`, D1 
 regroupées sous `states/`), **D46** (stock atelier unique de Recipes au niveau de l'application,
 journal global `logs/config-changes.jsonl`) et la refonte de l'interface de l'usine (§2.2) ;
 le durcissement issu de l'audit correctif E10 ajoute **D53** (arrêt effectif par annulation
-d'activité), **D54** (réconciliation des orphelins au démarrage) et **D55** (reprise d'une étape
-désactivée refusée aux deux chemins).
+d'activité), **D54** (réconciliation des orphelins au démarrage), **D55** (reprise d'une étape
+désactivée refusée aux deux chemins) et **D56** (intention de désactivation relue à la fin de la
+Recipe — notification, seule la dernière configuration effective compte).
 La livraison formelle (archive, empreinte hors archive, preuve en venv frais — sections E/F de la
 recette E10.11) reste à produire pour 0.2.0 (§16).
 
@@ -576,6 +577,13 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
   le motif dans « Refus et motifs » (`nature: reprise_refusee`, `etape_pre_blocage`) et reprend
   l'attente ou l'annulation ; la route de reprise refuse sans consigner d'autorisation et la
   carte bloquée affiche l'étape pré-blocage et la raison.
+- **Désactivation d'une étape — notification relue à la fin de la Recipe** (D56/ADR-056,
+  §3.5/D20/D21) : le signal `desactivation` n'est pas une décision irréversible ; la
+  configuration effective est relue à la fin de la Recipe (instantané `etapes_activees` du
+  résultat, seule la dernière configuration effective compte). Étape réactivée pendant la
+  Recipe → intention périmée ignorée, trace « intention périmée » (« Erreurs techniques et
+  fonctionnelles ») et poursuite selon le graphe courant ; étape toujours désactivée →
+  traitement D21 inchangé (`blocked` après la Recipe, attente durable, reprise D55).
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -586,7 +594,7 @@ parenthèses) :
 |---|---|---|
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
 | `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; sortie de `blocked` refusée si l'étape pré-blocage est désactivée (D55 : `etapes_activees` relues à la borne, refus avant toute trace → `ApplicationError(type="reprise_etape_desactivee", non_retryable=True)`) ; journal d'abord |
-| `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json`, **annulation d'activité par heartbeat (D53)**, garde de réconciliation mémoïsée (D54) | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; garde `assurer_reconcilie` avant toute exécution (D54, blocage → `ApplicationError` rejouable) ; cœur synchrone en thread + heartbeat 0,5 s, escalade d'arrêt réelle et confirmation avant propagation (D53, issue `forcée`) ; bornes C5 épinglées à la source du lanceur |
+| `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json`, **annulation d'activité par heartbeat (D53)**, garde de réconciliation mémoïsée (D54), **relecture de la configuration effective en fin de Recipe (D56 : `etapes_activees` dans le résultat)** | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; garde `assurer_reconcilie` avant toute exécution (D54, blocage → `ApplicationError` rejouable) ; cœur synchrone en thread + heartbeat 0,5 s, escalade d'arrêt réelle et confirmation avant propagation (D53, issue `forcée`) ; configuration relue à la fin de la Recipe, contexte épinglé inchangé (D56) ; bornes C5 épinglées à la source du lanceur |
 | `validate_step` | contrôles déterministes du **catalogue fermé** (D51 : `livrable_present`, `exigences_gelees_lisibles`) + appréciations `requires_human`, évalués critère par critère avec le **contexte épinglé D50** (5ᵉ paramètre obligatoire) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; plancher §3.1 distinct des critères ; contrôle inconnu/exception → `failed` motivé ; `not_applicable` non bloquant ; contexte absent/invalide/d'une autre étape → `ApplicationError` non rejouable ; routage par `prochaine_etape` (D49) |
 | `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
 | `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
@@ -687,6 +695,20 @@ une étape désactivée, constat persistant `reprise-etape-desactivee:<nom>` (pr
 `_PREFIXES_REFUS`) résolu à la réactivation ; `POST /usine/{slug}/{nom}/reprise` refuse sans
 consigner d'autorisation ; la carte d'une fonctionnalité bloquée affiche l'étape pré-blocage et
 la raison du blocage (`feature.yaml`).
+
+**Intention de désactivation relue à la fin de la Recipe (27 décembre 2026 — D56/ADR-056, audit
+P0-04)** : le signal `desactivation` est une notification de changement, pas une décision
+irréversible. `run_recipe` relit la configuration effective à la fin de la Recipe
+(`resoudre_workflow`, §3.5/D20) et retourne `etapes_activees` dans son résultat — instantané de la
+**dernière** configuration effective (désactivations, réactivations et réorganisations multiples
+sont réduites à cet état ; le contexte épinglé D50 reste inchangé ; aucune activité nouvelle, le
+catalogue §7.3 reste clos). Dans `FeatureWorkflow`, après la fin normale de la Recipe, si
+l'étape de la position courante est active dans l'instantané : intention périmée ignorée, trace
+technique « intention périmée » dans la catégorie existante « Erreurs techniques et
+fonctionnelles » (`nature`, `etape`, `motif` — D24/D31) et poursuite selon le graphe courant
+(validation puis arc suivant relu à la borne) ; si elle reste désactivée : traitement D21
+inchangé (`MoveFolder(blocked)`, `position_pre_blocage`, attente durable, reprise D55,
+annulation §4.5).
 
 ### 7.4 Structure de la tâche d'exécution (solde §6.2/D35)
 
@@ -1037,7 +1059,7 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 910 tests passés + 1 skip documenté (911 collectés ; 36 modules de tests),
+- **État 0.2.0** : 914 tests passés + 1 skip documenté (915 collectés ; 36 modules de tests),
   `ruff check src tests scripts` et `mypy src` (50 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
@@ -1097,6 +1119,13 @@ auparavant définies mais non consommées).
   réactivation (`tests/test_scanner_balayage.py`) ; interface — route de reprise refusée sans
   autorisation, autorisation consignée après réactivation, carte bloquée affichant pré-blocage
   et raison (`tests/test_web_usine.py`).
+- **Intention de désactivation relue (D56/ADR-056)** : désactivation puis réactivation pendant
+  la Recipe → aucun blocage, trace « intention périmée » (catégorie existante), poursuite vers
+  l'étape suivante ; étape toujours désactivée en fin de Recipe → blocage D21 sans validation,
+  puis rejeu complet après reprise ; désactivations/réactivations multiples → seule la dernière
+  configuration effective compte (`tests/test_workflows_feature.py`) ; `run_recipe` relit la
+  configuration effective en fin de Recipe (`etapes_activees`) sans modifier le contexte épinglé
+  (`tests/test_executeur_goose.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -1176,7 +1205,11 @@ spécification rév. 0.31) ; **D55/ADR-055** — §3.6, §6.2, §7.2, §7.3, §1
 `reprise_bloquee` puis revérifiée sous verrou juste avant le mouvement, refus typé
 `reprise_etape_desactivee` sur les deux chemins du workflow, constat
 `reprise-etape-desactivee:<nom>`, route de reprise refusée sans autorisation, carte bloquée
-enrichie — spécification rév. 0.32).
+enrichie — spécification rév. 0.32) ; **D56/ADR-056** — §3.5, §3.6, §7.2, §7.3, §13 et §14
+complétés (intention de désactivation relue à la fin de la Recipe : notification de changement,
+`etapes_activees` retourné par `run_recipe` relu en fin de Recipe, intention périmée ignorée avec
+trace « intention périmée », blocage D21 si l'étape reste désactivée, seule la dernière
+configuration effective compte — spécification rév. 0.33).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -1223,7 +1256,11 @@ enrichie — spécification rév. 0.32).
    consommation de l'intention et revérifiée juste avant le mouvement (`verifier_reprise_active`,
    `RepriseEtapeDesactiveeError`, `TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE`, `_tenter_reprise` /
    `_attendre_reprise`, constat `reprise-etape-desactivee:<nom>`, carte bloquée
-   pré-blocage + raison — P0-03 clos) ; spécification rév. 0.32.
+   pré-blocage + raison — P0-03 clos) ; spécification rév. 0.32. **D56/ADR-056** —
+   intention de désactivation relue à la fin de la Recipe (notification, `etapes_activees`
+   du résultat de `run_recipe` relu en fin de Recipe, intention périmée ignorée avec trace
+   « intention périmée », blocage D21 si l'étape reste désactivée, seule la dernière
+   configuration effective compte — P0-04 clos) ; spécification rév. 0.33.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

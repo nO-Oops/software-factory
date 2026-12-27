@@ -375,7 +375,12 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
     heartbeat) ; la demande déclenche l'escalade réelle sur le groupe de processus,
     la terminaison est confirmée (le thread d'exécution termine surveillance et
     journalisation) avant que l'annulation ne soit propagée — le workflow rejoue
-    ensuite l'étape exactement une fois."""
+    ensuite l'étape exactement une fois.
+
+    **Configuration effective en fin de Recipe (P0-04/D56)** : le résultat porte
+    ``etapes_activees`` relu à la fin de la Recipe (seule la dernière configuration
+    compte, §3.5/D20) — le workflow en déduit si une intention de désactivation reçue
+    pendant la Recipe est encore fondée."""
 
     etat: dict[str, Any] = {"executeur": None, "handle": None, "arret_demande": False}
     verrou = threading.Lock()
@@ -550,6 +555,14 @@ def _executer_recipe(
         # Erreur technique (§8.1) — rejeu de l'étape entière (§8.3), aucun état
         # partiel sauvé ; la borne n'est pas un comptateur de tentatives (§8.2).
         raise ApplicationError(f"échec technique de la Recipe : {resultat.motif}")
+    # P0-04/D56 — configuration effective relue **à la fin de la Recipe** (§3.5/D20) :
+    # l'intention de désactivation est une notification de changement, pas une
+    # décision irréversible — seule la dernière configuration compte (toutes les
+    # modifications intermédiaires sont réduites à cet instantané).
+    etapes_activees_fin = sorted(
+        etape_active.value
+        for etape_active in resoudre_workflow(_reglages_factory(), slug).etapes_activees
+    )
     return {
         "run_id": tache.run_id,
         "succes": resultat.succes,
@@ -558,6 +571,9 @@ def _executer_recipe(
         # D50/ADR-050 — contexte épinglé transporté par le workflow (durable dans
         # l'historique Temporal) et transmis tel quel à validate_step.
         "contexte": contexte.model_dump(mode="json"),
+        # D56/ADR-056 — instantané de fin de Recipe : étapes actives dans la
+        # configuration effective (le workflow décide du blocage D21 sur cette base).
+        "etapes_activees": etapes_activees_fin,
     }
 
 

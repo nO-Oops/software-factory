@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.32**).
+révision (actuellement **0.33**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -159,6 +159,20 @@ interface d'administration complète.
   `reprise-etape-desactivee:<nom>` (résolu à la réactivation) ; la route de
   reprise refuse sans consigner d'autorisation et la carte bloquée affiche
   l'étape pré-blocage et la raison du blocage.
+- Intention de désactivation relue à la fin de la Recipe (ADR-056/D56,
+  spécification rév. 0.33 — audit P0-04) : le signal `desactivation` est
+  traité comme une notification de changement, pas comme une décision
+  irréversible. `run_recipe` relit la configuration effective à la fin de la
+  Recipe (`resoudre_workflow`) et retourne `etapes_activees` dans son résultat
+  (instantané de la dernière configuration effective ; le contexte épinglé D50
+  reste inchangé ; aucune activité nouvelle). Dans `FeatureWorkflow`, après la
+  fin normale de la Recipe : étape de la position courante active dans
+  l'instantané → intention périmée ignorée, trace technique « intention
+  périmée » (catégorie existante « Erreurs techniques et fonctionnelles ») et
+  poursuite selon le graphe courant ; étape toujours désactivée → traitement
+  D21 inchangé (blocage après la Recipe, attente durable). Plusieurs
+  modifications pendant la Recipe (désactivation, réactivation, réorganisation)
+  sont réduites à la dernière configuration effective.
 
 ### Archivé
 
@@ -262,7 +276,16 @@ interface d'administration complète.
   refusée sans autorisation, autorisation consignée après réactivation,
   carte affichant l'étape pré-blocage et la raison
   (`test_web_usine.py`).
-- Suite de tests : 910 passés / 1 skip légitime ; ruff et mypy clean
+- Intention de désactivation périmée (D56/ADR-056) : désactivation puis
+  réactivation pendant la Recipe → aucun passage en `blocked`, trace
+  « intention périmée » consignée, poursuite vers l'étape suivante ; étape
+  toujours désactivée en fin de Recipe → blocage D21 puis rejeu complet après
+  reprise ; désactivations/réactivations multiples → seule la dernière
+  configuration effective compte (`test_workflows_feature.py`) ; `run_recipe`
+  relit la configuration effective à la fin de la Recipe
+  (`etapes_activees` du résultat) sans toucher au contexte épinglé
+  (`test_executeur_goose.py`).
+- Suite de tests : 914 passés / 1 skip légitime ; ruff et mypy clean
   (50 fichiers sourcés).
 
 ### Limites connues

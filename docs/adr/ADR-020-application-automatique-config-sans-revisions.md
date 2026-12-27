@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D20, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Complété par** : ADR-056 (décision D56 — intention de désactivation relue à la fin de la Recipe : seule la dernière configuration effective s'applique, une intention périmée est ignorée) — corps inchangé.
 
 ## Contexte
 

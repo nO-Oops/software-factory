@@ -38,7 +38,7 @@ from orchestrator.executors.contrat import (
     ResultatExecution,
 )
 from orchestrator.features.contract import FeatureYaml, serialiser
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.features.publication import empreinte_manifeste
 from orchestrator.workflows import activites
 
@@ -566,3 +566,49 @@ def test_run_recipe_erreur_amorcage_fonctionnelle(
     assert resultat["succes"] is False
     assert resultat["nature"] == NATURE_FONCTIONNELLE
     assert "Recipe introuvable" in resultat["motif"]
+
+
+def test_run_recipe_relit_la_configuration_effective_en_fin_de_recipe(
+    projet_goose: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0-04/D56 — ``etapes_activees`` du résultat est relu **à la fin** de la Recipe
+    (§3.5/D20) : une étape désactivée pendant l'exécution y figure absente, tandis que
+    le contexte épinglé du lancement (D50) reste inchangé."""
+    espace = projet_goose
+    racine = espace.racine
+    reglages = Settings(
+        storage=StorageSettings(recipes_root=espace.stock),
+        factory=FactorySettings(
+            workflow=WorkflowGlobal(recipes={Position.ANALYSIS: "recette-demo@v1"}),
+            execution=ExecutionReglages(moteur="goose"),
+            projets={"demo": ProjetInscrit(root=racine)},
+        ),
+    )
+    factory_fin = FactorySettings(
+        workflow=WorkflowGlobal(
+            enabled_steps=[
+                etape for etape in ETAPES_EXECUTION if etape is not Position.ANALYSIS
+            ],
+            recipes={Position.ANALYSIS: "recette-demo@v1"},
+        ),
+        execution=ExecutionReglages(moteur="goose"),
+        projets={"demo": ProjetInscrit(root=racine)},
+    )
+    etat: dict[str, Any] = {"factory": reglages.factory}
+
+    class _EspionQuiDesactive(_EspionGoose):
+        def surveiller(self, handle: str) -> ResultatExecution:
+            etat["factory"] = factory_fin  # configuration changée pendant la Recipe
+            return super().surveiller(handle)
+
+    monkeypatch.setattr(activites, "_reglages_factory", lambda: etat["factory"])
+    monkeypatch.setattr(activites, "load_settings", lambda: reglages)
+    monkeypatch.setattr(activites, "EXECUTEUR_GOOSE", _EspionQuiDesactive())
+
+    resultat = asyncio.run(activites.run_recipe("demo", "f", Position.ANALYSIS.value))
+
+    assert "analysis" not in resultat["etapes_activees"]
+    assert "development" in resultat["etapes_activees"]
+    # Contexte épinglé au lancement (D50) inchangé par la relecture de fin de Recipe.
+    assert resultat["contexte"]["etape"] == "analysis"
+    assert resultat["contexte"]["mode"] == "humain"

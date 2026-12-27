@@ -24,7 +24,12 @@ terminaison confirmée), puis rejeu unique de l'étape. Reprise (§8.4/D21/D55) 
 sortie de ``blocked`` n'est admise que si l'étape pré-blocage est active dans la
 configuration effective, vérifiée par la primitive de mouvement juste avant le rename ;
 sinon le dossier demeure en ``blocked``, le motif est consigné (« Refus et motifs ») et
-l'attente d'une nouvelle autorisation reprend.
+l'attente d'une nouvelle autorisation reprend. Désactivation (§3.5/D21, P0-04/D56) : le
+signal est une notification de changement, pas une décision irréversible — la
+configuration effective est relue à la fin de la Recipe (instantané ``etapes_activees``
+du résultat, seule la dernière configuration compte) : étape réactivée → intention
+périmée ignorée (trace « intention périmée »), poursuite selon le graphe courant ;
+étape toujours désactivée → ``blocked`` après la Recipe (D21).
 """
 
 from __future__ import annotations
@@ -247,13 +252,23 @@ class FeatureWorkflow:
                 self._arret = False
                 continue
 
-            if self._desactivation:  # §3.5/D21 — étape désactivée : blocage après la Recipe
+            if self._desactivation:
+                # P0-04/D56 — §3.5/D21 : le signal est une notification de changement,
+                # pas une décision irréversible. La configuration effective est relue à
+                # la fin de la Recipe (instantané du résultat, seule la dernière
+                # modification compte) : étape réactivée → intention périmée ignorée et
+                # poursuite selon le graphe courant ; étape toujours désactivée →
+                # blocage D21 après terminaison normale de la Recipe.
                 self._desactivation = None
-                if await self._bloquer_et_attendre(
-                    slug, nom, position, "étape désactivée (§3.5/D21)"
-                ):
-                    return "cancelled"
-                continue  # rejeu complet de l'étape rejouée (§8.3)
+                etapes_activees = resultat.get("etapes_activees")
+                if etapes_activees is not None and position.value in etapes_activees:
+                    await self._consigner_desactivation_perimee(slug, nom, position)
+                else:
+                    if await self._bloquer_et_attendre(
+                        slug, nom, position, "étape désactivée (§3.5/D21)"
+                    ):
+                        return "cancelled"
+                    continue  # rejeu complet de l'étape rejouée (§8.3)
 
             validation = await workflow.execute_activity(
                 validate_step,
@@ -368,6 +383,33 @@ class FeatureWorkflow:
             args=[slug, nom, cible.value, raison],  # multi-paramètres — forme SDK
             start_to_close_timeout=_TIMEOUT_COURT,
             retry_policy=_REESSAI_TECHNIQUE,  # dossier absent sous exécution : rejeu (§10.2)
+        )
+
+    async def _consigner_desactivation_perimee(
+        self, slug: str, nom: str, position: Position
+    ) -> None:
+        """§6.3, P0-04/D56 — intention de désactivation périmée : l'étape occupée a
+        été réactivée pendant la Recipe (seule la dernière configuration effective
+        compte, §3.5/D20). Simple trace technique « intention périmée » dans une
+        catégorie existante (D31) — aucune catégorie neuve ; la fonctionnalité poursuit
+        selon le graphe courant."""
+        await workflow.execute_activity(
+            journal_write,
+            args=[
+                slug,
+                CategorieJournal.ERREURS_TECHNIQUES_FONCTIONNELLES.value,
+                nom,
+                {
+                    "nature": "intention périmée",
+                    "motif": (
+                        f"étape « {position.value} » réactivée pendant la Recipe — "
+                        "désactivation ignorée (§3.5/D20)"
+                    ),
+                    "etape": position.value,
+                },
+            ],
+            start_to_close_timeout=_TIMEOUT_COURT,
+            retry_policy=_REESSAI_TECHNIQUE,
         )
 
     async def _bloquer_et_attendre(

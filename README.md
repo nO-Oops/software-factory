@@ -5,7 +5,7 @@ fonctionnalité, sa position physique dans l'arbre du projet **est** son état m
 (§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
 fonctionnelle de référence est la spécification
 [`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
-(révision **0.32**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
+(révision **0.33**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
 (version courante **0.2.0**) ; les décisions dans [`DECISIONS.md`](DECISIONS.md) et
 [`docs/adr/`](docs/adr/).
 
@@ -91,7 +91,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (910 tests + 1 skip documenté)
+pytest -q                          # suite complète (914 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
@@ -202,6 +202,14 @@ garde mémoïsée par projet avant toute nouvelle exécution : lecture stricte d
 groupe) → escalade complète et clôture forcée tracée ; PID réutilisé → aucun signal ; identité non
 établie → **blocage sûr** (constat persistant `reconciliation:<run-id>`, service non démarré,
 aucune nouvelle exécution) ; la persistance des métadonnées survient immédiatement après le `Popen`.
+L'**intention de désactivation est relue à la fin de la Recipe** (D56/ADR-056, spécification
+rév. 0.33) : le signal `desactivation` est une notification de changement, pas une décision
+irréversible ; `run_recipe` retourne les `etapes_activees` relues à la fin de la Recipe (seule la
+dernière configuration effective compte — désactivation, réactivation et réorganisation
+multiples sont réduites à cet état) ; si l'étape a été réactivée pendant la Recipe, l'intention
+périmée est ignorée (trace technique « intention périmée ») et la fonctionnalité poursuit selon
+le graphe courant ; si elle reste désactivée, le traitement D21 s'applique (blocage après
+terminaison normale de la Recipe, attente durable).
 La **reprise d'une étape désactivée est refusée** (D55/ADR-055, spécification rév. 0.32) : la
 position pré-blocage doit figurer dans la configuration effective — vérifiée à la consommation de
 l'autorisation (intention `REPRISE_BLOQUEE` rejetée avec motif clair, aucun signal, aucun
@@ -274,11 +282,11 @@ est réutilisé tel quel par l'assistant.
 ## Documentation
 
 - [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
-  cahier des charges fonctionnel V2 (référence unique, révision 0.32) ;
+  cahier des charges fonctionnel V2 (référence unique, révision 0.33) ;
 - [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
-  D45/D46/D47/D48/D49/D50/D51/D52/D53/D54/D55, limites connues) ;
+  D45/D46/D47/D48/D49/D50/D51/D52/D53/D54/D55/D56, limites connues) ;
 - [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
-- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D55 ;
+- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D56 ;
 - **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
   pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
   [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),

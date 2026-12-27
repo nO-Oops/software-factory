@@ -1,10 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.32
+**Version :** 0.33
 **Date :** 27 décembre 2026
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
+
+- **0.33** (2026-12-27) — Intention de désactivation relue à la fin de la Recipe (décision D56, ADR-056 — précise §3.5/§3.6/D20, complète D21) : le signal de désactivation est une **notification de changement**, pas une décision irréversible ; à la fin normale de la Recipe, la configuration effective est **relue** (§3.5 — seule la dernière configuration effective s'applique) et l'étape occupée y est vérifiée : si elle a été **réactivée** pendant la Recipe, l'intention périmée est ignorée (trace technique « intention périmée », catégorie existante) et la fonctionnalité poursuit selon le graphe courant ; si elle est **toujours désactivée**, le traitement D21 s'applique (mouvement vers `blocked` après terminaison normale de la Recipe, `position_pre_blocage` consignée, attente durable). Plusieurs modifications successives pendant une Recipe (désactivation, réactivation, réorganisation) sont réduites à la dernière configuration effective. Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
 
 - **0.32** (2026-12-27) — Reprise d'une étape désactivée (décision D55, ADR-055 — précise §3.6/§8.4, complète D21) : la garde du §3.6 (la position pré-blocage doit figurer dans le graphe effectif du projet) est vérifiée **à la consommation de l'autorisation de reprise** par le lanceur — l'intention `REPRISE_BLOQUEE` est rejetée avec un motif clair si l'étape est désactivée (aucun signal, aucun démarrage de workflow, aucun événement « Reprises » ; l'autorisation reste non soldée et la reprise redevient possible à la réactivation de l'étape, sans sortie automatique) — puis **revérifiée juste avant le mouvement** `blocked → position pré-blocage` (primitive de mouvement sous verrou, activité, workflow). En cas de refus, le dossier demeure en `blocked`, le motif est consigné (« Refus et motifs ») et affiché (constat persistant `reprise-etape-desactivee:<nom>`, carte de la fonctionnalité bloquée, route de reprise refusée sans autorisation consignée) ; les deux chemins sont couverts — workflow Temporal encore ouvert et redémarrage d'un workflow fermé. Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
 - **0.31** (2026-12-27) — Réconciliation des processus orphelins au démarrage (décision D54, ADR-054 — précise §8.5/D25, amende D43) : au démarrage du service, avant le scanner et le lanceur, et avant toute nouvelle exécution (garde mémoïsée par racine dans l'activité d'exécution), chaque exécution démarrée sans événement de fin est rapprochée de la réalité — lecture stricte du journal, suivi `runs/<run-id>.json` validé (lien symbolique refusé), inspection du groupe de processus, garde anti-réutilisation d'identifiant (identité établie seulement si pid/pgid cohérents **et** démarrage dans une fenêtre horodatée bornée). Groupe absent → clôture technique sans signal ; leader vérifié ou descendants orphelins du groupe → escalade complète (SIGTERM, délai borné, SIGKILL), groupe confirmé vide, fin forcée tracée avec les crans ; identifiant réutilisé par un processus sans rapport → aucun signal, clôture et signalement ; identité non établie → **blocage sûr** (constat persistant `reconciliation:<run-id>` dans une catégorie existante, exécution laissée ouverte, aucune nouvelle exécution autorisée et service non démarré tant que la condition n'est pas levée). Aucun signal n'est jamais émis sur la seule foi d'un identifiant potentiellement réutilisé ; la fenêtre entre création du processus et persistance de ses métadonnées est réduite (persistance immédiate). Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
@@ -164,7 +166,7 @@ Les règles sont les suivantes :
 
 Une Recipe Goose déjà en cours termine néanmoins son exécution normalement avant l'application opérationnelle de la nouvelle configuration.
 
-En cas de plusieurs modifications successives pendant une exécution, seule la dernière configuration effective est appliquée à la fin de la Recipe.
+En cas de plusieurs modifications successives pendant une exécution, seule la dernière configuration effective est appliquée à la fin de la Recipe. L'intention de désactivation d'une étape est une notification de changement, pas une décision irréversible : l'étape occupée est vérifiée dans la configuration effective relue **à la fin de la Recipe** — si elle a été réactivée pendant la Recipe, l'intention est périmée et ignorée (trace technique « intention périmée », la fonctionnalité poursuit selon le graphe courant) ; si elle demeure désactivée, l'étape est abandonnée vers `blocked` selon D21 (décision D56).
 
 La configuration actuelle est conservée. Les anciennes configurations ne sont pas maintenues comme versions restaurables.
 
@@ -223,7 +225,7 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 |---|---|---|
 | Échec fonctionnel hors `test` | Depuis l'étape courante (`analysis`, `specifications`, `architecture`, `development`, `correction`) | §8.1, §8.4 : aucune relance automatique |
 | Refus humain | `delivery → blocked` | §7.3 : motif enregistré, observations conservées |
-| Désactivation d'une étape | Depuis toute étape occupée | §3.4, §3.5 : le mouvement intervient après terminaison normale d'une Recipe Goose en cours ; fin de l'attente assurée par le §8.5 |
+| Désactivation d'une étape | Depuis toute étape occupée | §3.4, §3.5 : le mouvement intervient après terminaison normale d'une Recipe Goose en cours ; la configuration effective est relue à la fin de la Recipe — étape réactivée pendant la Recipe ⇒ intention périmée ignorée, poursuite selon le graphe courant (décision D56) ; fin de l'attente assurée par le §8.5 |
 
 Dans les trois cas, la position pré-blocage est enregistrée dans `feature.yaml` avant le mouvement (invariant de reprise, décision D21 ; contrat au §9.4).
 

@@ -12,7 +12,11 @@ Couverture cumulée :
   signal ``arret``, confirmation attendue avant le rejeu unique de l'étape ;
 - D55/ADR-055 — reprise d'une étape désactivée (§3.6/D21) : sortie de ``blocked``
   refusée par la primitive si l'étape pré-blocage n'est pas active, dossier maintenu
-  en ``blocked``, motif consigné, attente d'une nouvelle autorisation.
+  en ``blocked``, motif consigné, attente d'une nouvelle autorisation ;
+- D56/ADR-056 — intention de désactivation périmée (P0-04) : notification relue à la
+  fin de la Recipe (``etapes_activees`` du résultat) ; étape réactivée → aucun blocage
+  (trace « intention périmée ») ; étape toujours désactivée → ``blocked`` D21 ; seule
+  la dernière configuration effective compte.
 
 Test Tier 1 sans serveur Temporal : ``workflow.execute_activity``,
 ``workflow.start_activity`` et ``workflow.wait_condition`` sont simulés —
@@ -30,7 +34,7 @@ import pytest
 from temporalio import workflow as workflow_module
 from temporalio.exceptions import ApplicationError
 
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.workflows import feature as module_feature
 from orchestrator.workflows.activites import TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE
 from orchestrator.workflows.feature import FeatureWorkflow
@@ -812,3 +816,201 @@ def test_reprise_refusee_puis_annulation_depuis_blocked(
     cibles = [args[2] for nom, args in appels if nom == "move_folder"]
     assert cibles == ["analysis", "cancelled"]  # aucun déplacement hors blocked avant l'annulation
     assert [nom for nom, _ in appels].count("run_recipe") == 0
+
+
+# -- P0-04/D56 — intention de désactivation périmée (relue à la fin de la Recipe) ----
+
+
+def _actives(*exclues: Position) -> list[str]:
+    """Instantané ``etapes_activees`` du résultat de ``run_recipe`` (fin de Recipe)."""
+    return [etape.value for etape in ETAPES_EXECUTION if etape not in exclues]
+
+
+def test_desactivation_reactivation_pendant_recipe_sans_blocage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0-04/D56 — l'intention de désactivation est une notification de changement :
+    l'étape est réactivée pendant la Recipe (dernière configuration effective active en
+    fin de Recipe) → l'intention périmée est ignorée (trace « intention périmée » dans
+    une catégorie existante) et la fonctionnalité poursuit selon le graphe courant —
+    aucun mouvement vers ``blocked``."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+    etat = {"recipe": 0}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "journal_write":
+            return None
+        if nom == "run_recipe":
+            etat["recipe"] += 1
+            if etat["recipe"] == 1:
+                # Signal de désactivation reçu pendant la Recipe — étape réactivée
+                # avant la fin (la configuration effective de fin la contient).
+                wf_courant["wf"]._desactivation = "desac-1"
+                return {**_gate_run("r"), "etapes_activees": _actives()}
+            raise _ArretTest
+        if nom == "validate_step":
+            return {
+                "mode": "automatique",
+                "deterministe_valide": True,
+                "prochaine_etape": "development",
+                "criteres": [],
+            }
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return  # attente de la Recipe déjà satisfaite
+        raise AssertionError("aucune attente durable attendue : pas de blocage")
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    cibles = [args[2] for nom, args in appels if nom == "move_folder"]
+    assert cibles == ["analysis", "development"]  # jamais de blocked
+    assert [nom for nom, _ in appels].count("validate_step") == 1  # poursuite normale
+    traces = [args for nom, args in appels if nom == "journal_write"]
+    assert len(traces) == 1
+    assert traces[0][1] == "Erreurs techniques et fonctionnelles"  # catégorie existante
+    assert traces[0][3]["nature"] == "intention périmée"
+    assert traces[0][3]["etape"] == "analysis"
+    assert "réactivée" in traces[0][3]["motif"]
+
+
+def test_desactivation_maintenue_jusqua_la_fin_bloque_puis_reprise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0-04/D56 — étape toujours désactivée dans la dernière configuration effective
+    à la fin de la Recipe : traitement D21 — ``blocked`` après la Recipe (aucune
+    validation), attente durable puis rejeu complet de l'étape après autorisation."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+    etat = {"recipe": 0}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "journal_write":
+            return None
+        if nom == "run_recipe":
+            etat["recipe"] += 1
+            if etat["recipe"] == 1:
+                wf_courant["wf"]._desactivation = "desac-1"  # pendant la Recipe
+                return {**_gate_run("r"), "etapes_activees": _actives(Position.ANALYSIS)}
+            raise _ArretTest
+        if nom == "validate_step":
+            raise AssertionError("aucune validation avant le blocage D21")
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
+        wf_courant["wf"]._reprise = "reprise-1"  # autorisation humaine de reprise
+        assert predicate()
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    deplacements = [args for nom, args in appels if nom == "move_folder"]
+    assert [args[2] for args in deplacements] == ["analysis", "blocked", "analysis"]
+    assert "étape désactivée (§3.5/D21)" in str(deplacements[1][3])
+    assert [nom for nom, _ in appels].count("validate_step") == 0
+    assert [nom for nom, _ in appels].count("run_recipe") == 2  # rejeu complet après reprise
+    assert [args for nom, args in appels if nom == "journal_write"] == []  # pas de périmée
+
+
+def test_desactivations_reactivations_multiples_seule_la_derniere_compte(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0-04/D56 — plusieurs modifications pendant une Recipe (désactivation,
+    réactivation, réorganisation) sont réduites à la dernière configuration effective :
+    la première étape est active en fin de Recipe (aucun blocage) tandis que la seconde
+    reste désactivée en fin de Recipe (blocage D21)."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+    etat = {"recipe": 0}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "journal_write":
+            return None
+        if nom == "run_recipe":
+            etat["recipe"] += 1
+            if etat["recipe"] == 1:
+                # Analyse : désactivée puis réactivée (signaux multiples) — la dernière
+                # configuration effective la contient de nouveau.
+                wf_courant["wf"]._desactivation = "d1"
+                wf_courant["wf"]._desactivation = "d2"
+                return {**_gate_run("r"), "etapes_activees": _actives()}
+            if etat["recipe"] == 2:
+                # Development : réactivée puis désactivée de nouveau — la dernière
+                # configuration effective ne la contient plus.
+                wf_courant["wf"]._desactivation = "d3"
+                wf_courant["wf"]._desactivation = "d4"
+                return {**_gate_run("r"), "etapes_activees": _actives(Position.DEVELOPMENT)}
+            raise _ArretTest
+        if nom == "validate_step":
+            return {
+                "mode": "automatique",
+                "deterministe_valide": True,
+                "prochaine_etape": "development",
+                "criteres": [],
+            }
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
+        wf_courant["wf"]._reprise = "reprise-1"
+        assert predicate()
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    deplacements = [args for nom, args in appels if nom == "move_folder"]
+    # analysis → development (poursuite : périmée) → blocked (development désactivée)
+    # → development (reprise effective, rejeu de l'étape).
+    assert [args[2] for args in deplacements] == [
+        "analysis",
+        "development",
+        "blocked",
+        "development",
+    ]
+    assert [nom for nom, _ in appels].count("validate_step") == 1  # seule analysis validée
+    traces = [args for nom, args in appels if nom == "journal_write"]
+    assert len(traces) == 1
+    assert traces[0][3]["nature"] == "intention périmée"
+    assert traces[0][3]["etape"] == "analysis"

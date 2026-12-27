@@ -5,7 +5,7 @@
 - **Note de clôture** (2026-12-20) : la latence d'intervention citée comme ouverte (§14.12) a été bornée depuis par l'intervalle fixé au §10 (décision D26) ; le sort du workflow Temporal actif dont l'arc disparaît du graphe effectif reste diffré en conception technique ; corps inchangé, la spécification fait foi.
 - **Remplace** : ADR-011 (doctrine du drapeau)
 - **Amende** : ADR-018 (paragraphe « Surcouches » et interdiction 6 du §3.6)
-- **Complété par** : ADR-055 (décision D55 — garde de reprise : configuration effective vérifiée à la consommation et juste avant le mouvement) — corps inchangé.
+- **Complété par** : ADR-055 (décision D55 — garde de reprise : configuration effective vérifiée à la consommation et juste avant le mouvement) ; ADR-056 (décision D56 — entrée en `blocked` par désactivation : intention relue à la fin de la Recipe, une étape réactivée l'annule) — corps inchangé.
 
 ## Contexte
 
