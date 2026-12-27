@@ -9,11 +9,35 @@ exécutions » (§12/D25) et dans ``runs/<run-id>.json`` (suivi technique jetabl
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from orchestrator.config import ModeValidation
 from orchestrator.features.positions import Position
+
+
+class ContexteValidation(BaseModel):
+    """Contexte de validation épinglé au début de l'étape (D50/ADR-050, §7.1/D30).
+
+    Construit une seule fois par ``run_recipe`` avant le lancement, il est transporté
+    par le workflow (résultat d'activité — durable dans l'historique Temporal),
+    persisté dans ``runs/<run-id>.json`` et consommé tel quel par ``validate_step`` :
+    une modification de configuration intervenue pendant la Recipe ne change ni le
+    mode, ni la checklist, ni le squelette appliqués au verdict de l'étape ; elle
+    s'applique à l'étape suivante (D20). Seul le graphe de routage est relu à la borne.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    etape: Position
+    recipe_reference: str  # référence épinglée <bundle>@<libellé>[#<sha256>] (D29/D46)
+    empreinte_recipe: str | None = None  # SHA-256 du manifeste canonique (best effort)
+    mode: ModeValidation  # mode effectif épinglé (§7.2/D30)
+    criteres: list[str]  # checklist effective épinglée (§7.1) — configuration ou squelette
+    criteres_source: Literal["configuration", "squelette"]  # origine de la checklist
+    livrable_attendu: str  # squelette de l'étape (§3.1)
+    exigences_gelees_requises: bool  # squelette : types test/delivery (§4.3)
 
 
 class ExecutionTask(BaseModel):
@@ -37,6 +61,7 @@ class ExecutionTask(BaseModel):
     criteres: list[str]  # critères d'acceptation gelés (§4.3) — épinglés au lancement (D30)
     mode: ModeValidation  # épinglé au lancement (D30) — matrice §7.2
     executer: str  # identité de l'exécuteur (D38) — « factice » en E10.5
+    contexte_validation: ContexteValidation | None = None  # instantané D50/ADR-050 (§7.1)
     goose_version: str | None = None  # D38 — consignée à chaque lancement (exécuteur réel)
     pid: int | None = None  # §8.2 — exécuteur réel uniquement (garde anti-réutilisation)
     pgid: int | None = None  # §8.2 — groupe de processus (termination arbre, D25)
@@ -58,6 +83,7 @@ def nouvelle_tache(
     criteres: list[str],
     mode: ModeValidation,
     executer: str,
+    contexte_validation: ContexteValidation | None = None,
 ) -> ExecutionTask:
     """Fabrique une tâche — ``run_id`` uuid4, horodatages posés au démarrage/fin (D25)."""
     return ExecutionTask(
@@ -69,6 +95,7 @@ def nouvelle_tache(
         criteres=criteres,
         mode=mode,
         executer=executer,
+        contexte_validation=contexte_validation,
     )
 
 

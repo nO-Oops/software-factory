@@ -5,7 +5,7 @@ fonctionnalité, sa position physique dans l'arbre du projet **est** son état m
 (§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
 fonctionnelle de référence est la spécification
 [`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
-(révision **0.26**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
+(révision **0.27**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
 (version courante **0.2.0**) ; les décisions dans [`DECISIONS.md`](DECISIONS.md) et
 [`docs/adr/`](docs/adr/).
 
@@ -91,7 +91,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (826 tests + 1 skip documenté)
+pytest -q                          # suite complète (833 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
@@ -168,6 +168,12 @@ Le routage de `test` suit une règle métier unique (D49/ADR-049, spécification
 le test concluant suit l'unique successeur effectif hors `correction` (`test → delivery`
 par défaut, jamais codé en dur) ; un test non concluant suit `correction` si l'arc effectif
 existe, sinon `blocked` + reprise (§8.4).
+Au début de chaque étape, un **contexte de validation épinglé** (D50/ADR-050, spécification
+rév. 0.27) est résolu une seule fois par `run_recipe` — référence de Recipe, empreinte
+(meilleur effort), mode, checklist effective et source, livrable attendu, exigences
+gelées — puis transporté par le workflow et consommé tel quel par `validate_step` ;
+une modification de configuration pendant la Recipe s'applique à l'étape suivante, seul
+le graphe de routage étant relu à la borne.
 
 ## Interface web de l'usine (`/usine`)
 
@@ -230,11 +236,11 @@ est réutilisé tel quel par l'assistant.
 ## Documentation
 
 - [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
-  cahier des charges fonctionnel V2 (référence unique, révision 0.26) ;
+  cahier des charges fonctionnel V2 (référence unique, révision 0.27) ;
 - [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
-  D45/D46/D47/D48/D49, limites connues) ;
+  D45/D46/D47/D48/D49/D50, limites connues) ;
 - [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
-- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D49 ;
+- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D50 ;
 - **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
   pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
   [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),

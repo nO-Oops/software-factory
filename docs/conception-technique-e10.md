@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.26,
-  les décisions D45/D46/D47/D48/D49 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.27,
+  les décisions D45/D46/D47/D48/D49/D50 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.26) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.27) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D49** (`docs/adr/ADR-039-*.md` … `ADR-049-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D49 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D50** (`docs/adr/ADR-039-*.md` … `ADR-050-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D50 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.26) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.27) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-049 ; code livré 0.2.0 (`src/orchestrator/`, 826 tests passés + 1 skip documenté).
+  ADR-039 à ADR-050 ; code livré 0.2.0 (`src/orchestrator/`, 833 tests passés + 1 skip documenté).
 
 ---
 
@@ -517,6 +517,12 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
   seule — test concluant (verdict déterministe) → unique successeur effectif hors `correction`
   (`test → delivery` par défaut) ; test non concluant → `correction` si l'arc effectif existe,
   sinon `blocked` (§8.4) ; les portes humaines n'influent pas sur la cible.
+- **Contexte de validation épinglé** (D50/ADR-050, §7.1) : `run_recipe` résout une seule fois
+  un `ContexteValidation` immuable (référence, empreinte best effort, mode, checklist effective
+  et source, livrable attendu, exigences gelées) et le retourne au workflow qui le transmet
+  verbatim à `validate_step` ; le verdict utilise ce contexte même si la configuration change
+  pendant la Recipe, la nouvelle configuration s'appliquant à l'étape suivante (seul le graphe
+  de routage est relu à la borne, D20).
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -527,8 +533,8 @@ parenthèses) :
 |---|---|---|
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
 | `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
-| `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), épinglage des critères/mode, événements critiques début/fin, `runs/<run-id>.json` | référence résolue et empreinte revérifiée au lancement (D29) ; escalade d'arrêt (§8.5) ; bornes C5 épinglées à la source du lanceur |
-| `validate_step` | contrôles déterministes du squelette §7.1 (D30) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; routage par `prochaine_etape` (D49) : succès de `test` dérivé du graphe effectif, échec sans correction → `blocked` §8.4 |
+| `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json` | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; escalade d'arrêt (§8.5) ; bornes C5 épinglées à la source du lanceur |
+| `validate_step` | contrôles déterministes du squelette §7.1 (D30) avec le **contexte épinglé D50** (5ᵉ paramètre obligatoire — plus de relecture du mode/de la checklist) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; contexte absent/invalide/d'une autre étape → `ApplicationError` non rejouable ; routage par `prochaine_etape` (D49) : succès de `test` dérivé du graphe effectif relu à la borne, échec sans correction → `blocked` §8.4 |
 | `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
 | `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
 
@@ -553,7 +559,9 @@ Côté orchestrateur, un lancement est porté par une `ExecutionTask` (`workflow
 `run_id` (uuid4), `projet`, `fonctionnalite`, `etape`, **référence de Recipe épinglée**
 (`recipe_reference` — référence du mapping effectif, `<bundle>@<libellé>` D46, ou
 `<bundle>@<libellé>#<sha256>` si la configuration épingle l'empreinte, D29/D42), **critères et
-mode épinglés** (D30), `executer` (identité D38 : `factice` | `goose`), `goose_version`
+mode épinglés** (D30), **`contexte_validation`** (`ContexteValidation` immuable — référence,
+empreinte best effort, mode, checklist effective et source, livrable attendu, exigences gelées —
+D50/ADR-050), `executer` (identité D38 : `factice` | `goose`), `goose_version`
 (`goose --version` consigné à chaque lancement), `pid`/`pgid` (exécuteur réel), horodatages
 début/fin, type de terminaison. Elle est sérialisée dans les événements critiques « Démarrage et
 fin des exécutions » (§12/D25) et dans `runs/<run-id>.json` (suivi technique, D43). C'est la
@@ -835,7 +843,7 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 826 tests passés + 1 skip documenté (827 collectés ; 34 modules de tests),
+- **État 0.2.0** : 833 tests passés + 1 skip documenté (834 collectés ; 34 modules de tests),
   `ruff check src tests scripts` et `mypy src` (48 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
@@ -848,6 +856,12 @@ auparavant définies mais non consommées).
   réordonnancement au chargement (`tests/test_configuration_v2.py`) ; `validate_step` sans
   correction et blocage `blocked` d'un test non concluant (`tests/test_workflows_activites.py`,
   `tests/test_workflows_feature.py`).
+- **Contexte épinglé (D50/ADR-050)** : `ContexteValidation` gelé et persisté dans la tâche
+  (`tests/test_workflows_taches.py`) ; verdict rendu avec le mode et la checklist épinglés
+  malgré un changement de configuration pendant la Recipe, graphe relu à la borne et refus
+  des contextes absent/invalide/incohérent (`tests/test_workflows_activites.py`) ;
+  transmission verbatim par le workflow (`tests/test_workflows_feature.py`) ; empreinte du
+  manifeste au lancement et meilleur effort sans stock (`tests/test_executeur_goose.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -906,7 +920,9 @@ résolu, §3.5 amendé : pas d'arc arrière hors `correction → test` ; succès
 repli `blocked` au lieu d'un échec non rejouable — spécification rév. 0.25) ; **D49/ADR-049** —
 §5.2, §7.2 et §7.3 complétés (règle de routage de `test` : `prochaine_etape`, définitions « test
 concluant » / « correction nécessaire », portes humaines sans effet sur la cible, réordonnancement
-refusé — spécification rév. 0.26).
+refusé — spécification rév. 0.26) ; **D50/ADR-050** — §7.1, §7.2, §7.3 et §7.4 complétés
+(contexte de validation épinglé au début de l'étape : `ContexteValidation`, transport par le
+workflow, verdict figé, graphe relu à la borne, empreinte best effort — spécification rév. 0.27).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -936,7 +952,9 @@ refusé — spécification rév. 0.26).
    succès `test` dérivé du graphe effectif (P1-02) : `motifs_graphe_inexecutable`,
    `motifs_validation_arcs` étendu, `successeur_de_succes`, repli `blocked` de `FeatureWorkflow` ;
    spécification rév. 0.25. **D49/ADR-049** — règle de routage de `test` formalisée et unifiée
-   (`prochaine_etape`, P1-02 clos) ; spécification rév. 0.26.
+   (`prochaine_etape`, P1-02 clos) ; spécification rév. 0.26. **D50/ADR-050** — contexte de
+   validation épinglé au début de l'étape (`ContexteValidation`, `run_recipe` → `validate_step`,
+   P1-03 clos) ; spécification rév. 0.27.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

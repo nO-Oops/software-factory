@@ -494,6 +494,43 @@ def test_run_recipe_selectionne_goose_et_epigne_metadonnees(
     assert contenu["pid"] == 111 and contenu["pgid"] == 222
     assert contenu["goose_version"] == "goose 9.9.9"
     assert contenu["executer"] == "goose-espion"
+    # D50/ADR-050 — contexte épinglé retourné au workflow et persisté dans le run.
+    contexte = resultat["contexte"]
+    assert contexte["etape"] == "analysis"
+    assert contexte["recipe_reference"] == "recette-demo@v1"
+    assert (
+        contexte["empreinte_recipe"]
+        == empreinte_manifeste(espace.stock / "recette-demo" / "v1")[0]
+    )
+    assert contexte["mode"] == "humain"  # matrice §7.2 — analysis par défaut
+    assert contexte["criteres_source"] == "squelette"
+    assert contenu["contexte_validation"]["recipe_reference"] == "recette-demo@v1"
+    assert contenu["contexte_validation"]["empreinte_recipe"] == contexte["empreinte_recipe"]
+
+
+def test_run_recipe_empreinte_best_effort_sans_stock(
+    projet_goose: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D50 — référence non résoluble au stock : l'empreinte est None (best effort)
+    et le classement de l'échec d'amorçage reste celui de l'exécuteur."""
+    espace = projet_goose
+    reglages = Settings(
+        storage=StorageSettings(recipes_root=espace.stock),
+        factory=FactorySettings(
+            workflow=WorkflowGlobal(recipes={Position.ANALYSIS: "absente@v1"}),
+            execution=ExecutionReglages(moteur="goose"),
+            projets={"demo": ProjetInscrit(root=espace.racine)},
+        ),
+    )
+    monkeypatch.setattr(activites, "_reglages_factory", lambda: reglages.factory)
+    monkeypatch.setattr(activites, "load_settings", lambda: reglages)
+    monkeypatch.setattr(activites, "EXECUTEUR_GOOSE", _EspionGoose())
+
+    resultat = asyncio.run(activites.run_recipe("demo", "f", Position.ANALYSIS.value))
+
+    assert resultat["succes"] is True
+    assert resultat["contexte"]["recipe_reference"] == "absente@v1"
+    assert resultat["contexte"]["empreinte_recipe"] is None
 
 
 def test_run_recipe_erreur_amorcage_fonctionnelle(

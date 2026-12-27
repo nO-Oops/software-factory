@@ -144,7 +144,15 @@ class FeatureWorkflow:
 
             validation = await workflow.execute_activity(
                 validate_step,
-                args=[slug, nom, position.value, bool(resultat["succes"])],  # multi-paramètres
+                # D50/ADR-050 — contexte épinglé au lancement transmis tel quel ;
+                # un contexte absent est refusé par l'activité (application non rejouable).
+                args=[
+                    slug,
+                    nom,
+                    position.value,
+                    bool(resultat["succes"]),
+                    resultat.get("contexte"),
+                ],
                 start_to_close_timeout=_TIMEOUT_COURT,
                 retry_policy=RetryPolicy(
                     initial_interval=timedelta(seconds=1), maximum_attempts=5

@@ -34,10 +34,10 @@ from orchestrator.executors.contrat import (
     ResultatExecution,
 )
 from orchestrator.executors.factice import LIVRABLE_MARQUEUR, ExecuteurFactice
-from orchestrator.executors.goose import ExeciteurGoose
+from orchestrator.executors.goose import ExeciteurGoose, resoudre_reference
 from orchestrator.features.admission import FICHIER_CONTRAT
 from orchestrator.features.contract import FeatureYaml, decharger
-from orchestrator.features.criteres import criteres_effectifs, squelette_de
+from orchestrator.features.criteres import contexte_validation
 from orchestrator.features.graph import (
     Arc,
     construire_graphe_effectif,
@@ -62,7 +62,7 @@ from orchestrator.workflows.integrite import (
     remise_en_place,
     traces_positions,
 )
-from orchestrator.workflows.taches import ExecutionTask, nouvelle_tache
+from orchestrator.workflows.taches import ContexteValidation, ExecutionTask, nouvelle_tache
 
 #: Emplacement factice — défaut Tier 1 CI (D38) : scénarios testables sans Goose.
 #: Conservé tel quel pour l'injection déterministe des tests (monkeypatch).
@@ -119,6 +119,19 @@ def _contrat(racine: Path, position: Position, nom: str) -> Any:
         raise ApplicationError(
             "feature.yaml non conforme au contrat clos (§9.4) — erreur technique"
         ) from exc
+
+
+def _empreinte_recipe(reference: str, racine_recettes: Path) -> str | None:
+    """Empreinte du manifeste canonique au lancement — **best effort** (D50) : la
+    référence est résolue depuis le stock atelier (refus des liens symboliques,
+    revérification du ``#<sha256>`` éventuel, D42/D46) ; en cas de résolution
+    impossible (référence absente, exécuteur factice sans stock), ``None`` est
+    consigné et l'exécuteur conserve le classement fonctionnel/technique de l'échec."""
+    try:
+        _chemin, empreinte = resoudre_reference(reference, racine_recettes)
+    except ErreurExecution:
+        return None
+    return empreinte
 
 
 def _ecrire_run(racine: Path, tache: ExecutionTask) -> None:
@@ -292,6 +305,17 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
                 non_retryable=True,
             )
         mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
+        # D50/ADR-050 — instantané immuable épinglé au début de l'étape : référence,
+        # empreinte (best effort), mode, checklist effective et squelette (§7.1/D30).
+        contexte = contexte_validation(
+            etape_pos,
+            recipe_reference=reference,
+            empreinte_recipe=_empreinte_recipe(
+                reference, Path(load_settings().storage.recipes_root)
+            ),
+            mode=mode,
+            configure=workflow_resolu.criteres.get(etape_pos),
+        )
         try:
             position, dossier = localiser(racine, fonctionnalite)  # garde-fous §11.3
         except FonctionnaliteIntrouvableError as exc:  # disparition sous exécution — §10.2
@@ -309,6 +333,7 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
             criteres=list(contrat.criteres_acceptation or []),
             mode=mode,
             executer=executeur.nom,  # identité D38 — version Goose consignée par le réel (§8.2)
+            contexte_validation=contexte,
         )
         tache.debut = horodatage_courant()
         _ecrire_run(racine, tache)
@@ -318,6 +343,9 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
         ecrivain.consigner_demarrage_execution(
             tache.run_id, fonctionnalite=fonctionnalite, etape=etape,
             recipe_reference=reference, mode=mode.value,
+            empreinte_recipe=contexte.empreinte_recipe,
+            criteres_validation=contexte.criteres,
+            criteres_source=contexte.criteres_source,
         )
 
         # Cycle de vie réel (E10.7) — bornes C5 épinglées à la source du lanceur
@@ -365,6 +393,9 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
             "succes": resultat.succes,
             "nature": resultat.nature,
             "motif": resultat.motif,
+            # D50/ADR-050 — contexte épinglé transporté par le workflow (durable dans
+            # l'historique Temporal) et transmis tel quel à validate_step.
+            "contexte": contexte.model_dump(mode="json"),
         }
 
     return await asyncio.to_thread(_impl)
@@ -387,30 +418,48 @@ def _contrat_gele(dossier: Path) -> FeatureYaml | None:
 
 @activity.defn
 async def validate_step(
-    slug: str, fonctionnalite: str, etape: str, succes_recipe: bool
+    slug: str,
+    fonctionnalite: str,
+    etape: str,
+    succes_recipe: bool,
+    contexte: dict[str, Any],
 ) -> dict[str, Any]:
     """Squelette des critères de validation §7.1 (D30) — contrôles **jamais délégués à
     Goose** (« celui qui exécute le travail ne juge pas son résultat ») : plancher
     marqueur livrable de l'étape (§3.1) + rattachement aux exigences gelées pour les
     types concernés (test, delivery — §4.3 : sans elles la mesure est impossible →
-    échec fonctionnel §8.1, routage §8.4 existant). Checklist effective : contenu
-    configuré (§3.4/D44 pt 9), sinon structure du squelette ; prochaine étape issue du
-    **graphe effectif rechargé à la borne** (§3.5/D20).
+    échec fonctionnel §8.1, routage §8.4 existant).
+
+    **Contexte épinglé (D50/ADR-050)** : ``contexte`` est l'instantané immuable produit
+    par ``run_recipe`` au début de l'étape — mode, checklist effective, source de la
+    checklist et drapeaux du squelette n'est plus relu dans la configuration ici. Seul
+    le **graphe effectif** est rechargé à la borne (§3.5/D20) pour le routage : une
+    modification de configuration faite pendant la Recipe s'applique à l'étape suivante.
 
     Retourne le mode épinglé (le workflow attend les signaux humains pour ``humain`` et
     ``mixte``, matrice §7.2 — l'ancre humaine de ``delivery`` est non supprimable, D30)."""
 
     def _impl() -> dict[str, Any]:
         racine = _racine(slug)
-        workflow_resolu = resoudre_workflow(_reglages_factory(), slug)  # borne d'étape (§3.5/D20)
         try:
             etape_pos = Position(etape)
         except ValueError as exc:
             raise ApplicationError(
                 f"étape « {etape} » inconnue (§3.1)", non_retryable=True
             ) from exc
-        mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
-        squelette = squelette_de(etape_pos)
+        try:
+            ctx = ContexteValidation.model_validate(contexte)
+        except ValidationError as exc:
+            raise ApplicationError(
+                "contexte de validation absent ou non conforme (D50/ADR-050)",
+                non_retryable=True,
+            ) from exc
+        if ctx.etape is not etape_pos:
+            raise ApplicationError(
+                f"contexte de validation de « {ctx.etape.value} » incompatible avec "
+                f"l'étape « {etape} » (D50/ADR-050)",
+                non_retryable=True,
+            )
 
         # Contrôle déterministe — §7.1 « exécuteur et juge » : activité propriétaire de
         # la SF, jamais déléguée à Goose. Plancher (§3.1) : Recipe conclue + marqueur
@@ -418,17 +467,20 @@ async def validate_step(
         livrable = chemin_position(racine, etape_pos) / fonctionnalite / LIVRABLE_MARQUEUR
         deterministe = bool(succes_recipe) and livrable.is_file()
 
-        # Rattachement aux exigences gelées (§4.3/§7.1) — types concernés (test,
-        # delivery) : sans exigences gelées, la mesure au regard des critères est
-        # impossible → échec fonctionnel (§8.1) ; le routage §8.4 existant s'applique,
-        # aucun chemin neuf n'est créé (§7.2).
+        # Rattachement aux exigences gelées (§4.3/§7.1) — drapeau du squelette épinglé
+        # dans le contexte (types test, delivery) : sans exigences gelées, la mesure au
+        # regard des critères est impossible → échec fonctionnel (§8.1) ; le routage
+        # §8.4 existant s'applique, aucun chemin neuf n'est créé (§7.2).
         motif_echec: str | None = None
-        if deterministe and squelette.exigences_gelees:
+        if deterministe and ctx.exigences_gelees_requises:
             contrat = _contrat_gele(livrable.parent)
             if contrat is None or not contrat.criteres_acceptation:
                 deterministe = False
                 motif_echec = "exigences gelées absentes (§4.3) — mesure impossible"
 
+        # Seul le graphe de routage est relu à la borne (§3.5/D20) — la nouvelle
+        # configuration s'applique à l'étape suivante (D50/ADR-050).
+        workflow_resolu = resoudre_workflow(_reglages_factory(), slug)
         graphe = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
         # D49/ADR-049 (P1-02) — règle de routage unique et pure (features/graph.py) :
         # test concluant → successeur effectif hors correction ; test non concluant →
@@ -436,16 +488,17 @@ async def validate_step(
         # (ancre humaine D17, completed géré par le workflow). Jamais de codage en dur.
         prochaine: Position | None = prochaine_etape(etape_pos, deterministe, graphe)
 
-        # Checklist effective (§7.1/§3.4) — consignée au journal (mémoire §12/D24,
-        # visibilité interface E10.10) ; le motif d'échec trace la cause fonctionnelle.
-        criteres_appliques = criteres_effectifs(
-            etape_pos, workflow_resolu.criteres.get(etape_pos)
-        )
+        # Checklist épinglée (D50) — consignée au journal (mémoire §12/D24, visibilité
+        # interface E10.10) ; le motif d'échec trace la cause fonctionnelle.
+        criteres_appliques = list(ctx.criteres)
         donnees: dict[str, Any] = {
             "etape": etape,
-            "mode": mode.value,
+            "mode": ctx.mode.value,
             "deterministe_valide": deterministe,
             "criteres_appliques": criteres_appliques,
+            "criteres_source": ctx.criteres_source,
+            "recipe_reference": ctx.recipe_reference,
+            "empreinte_recipe": ctx.empreinte_recipe,
         }
         if motif_echec is not None:
             donnees["motif_echec"] = motif_echec
@@ -453,10 +506,11 @@ async def validate_step(
             CategorieJournal.RESULTATS_VALIDATIONS, fonctionnalite, **donnees
         )
         return {
-            "mode": mode.value,
+            "mode": ctx.mode.value,
             "deterministe_valide": deterministe,
             "prochaine_etape": prochaine.value if prochaine is not None else None,
             "criteres": criteres_appliques,  # checklist effective — interface E10.10
+            "criteres_source": ctx.criteres_source,
         }
 
     return await asyncio.to_thread(_impl)

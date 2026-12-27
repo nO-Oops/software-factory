@@ -28,8 +28,11 @@ mixte). Aucun compteur (§8.2) ; la question de la boucle infinie reste parkée 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
+from orchestrator.config import ModeValidation
 from orchestrator.features.positions import Position
+from orchestrator.workflows.taches import ContexteValidation
 
 
 @dataclass(frozen=True)
@@ -134,3 +137,31 @@ def criteres_effectifs(etape: Position, configure: list[str] | None) -> list[str
         return list(configure)
     squelette = CRITERES_PAR_TYPE[etape]
     return [*squelette.controles, *squelette.dimensions]
+
+
+def contexte_validation(
+    etape: Position,
+    *,
+    recipe_reference: str,
+    empreinte_recipe: str | None,
+    mode: ModeValidation,
+    configure: list[str] | None,
+) -> ContexteValidation:
+    """Instantané immuable épinglé au début de l'étape (D50/ADR-050, §7.1/D30) —
+    checklist effective, source de la checklist, livrable attendu et drapeau des
+    exigences gelées viennent du squelette et de la configuration résolue résolus au
+    lancement de la Recipe."""
+    squelette = squelette_de(etape)
+    source: Literal["configuration", "squelette"] = (
+        "configuration" if configure else "squelette"
+    )
+    return ContexteValidation(
+        etape=etape,
+        recipe_reference=recipe_reference,
+        empreinte_recipe=empreinte_recipe,
+        mode=mode,
+        criteres=criteres_effectifs(etape, configure),
+        criteres_source=source,
+        livrable_attendu=squelette.livrable_attendu,
+        exigences_gelees_requises=squelette.exigences_gelees,
+    )

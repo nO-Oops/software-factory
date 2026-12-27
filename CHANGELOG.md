@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.26**).
+révision (actuellement **0.27**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -66,6 +66,16 @@ interface d'administration complète.
   `correction` ; « correction nécessaire » → `correction` si l'arc effectif
   existe, sinon `blocked` (§8.4) ; portes humaines sans effet sur la cible ;
   réordonnancement refusé au chargement (option A de D48).
+- Contexte de validation épinglé au début de l'étape (ADR-050/D50, spécification
+  rév. 0.27) : `ContexteValidation` immuable (référence de Recipe, empreinte du
+  manifeste en **meilleur effort**, mode, checklist effective et sa source,
+  livrable attendu, rattachement aux exigences gelées) résolu une seule fois par
+  `run_recipe`, persisté dans `runs/<run-id>.json` (`contexte_validation`) et
+  tracé aux événements de démarrage et de validation ; transmis verbatim par
+  `FeatureWorkflow` à `validate_step` (5ᵉ paramètre obligatoire, contexte
+  absent/invalide/incohérent → `ApplicationError` non rejouable) ; `validate_step`
+  ne relit plus mode, checklist ni squelette — seul le graphe de routage est relu
+  à la borne (D20), la nouvelle configuration s'appliquant à l'étape suivante.
 
 ### Archivé
 
@@ -113,7 +123,14 @@ interface d'administration complète.
   chargement (`test_configuration_v2.py`) ; `validate_step` sans correction
   et blocage `blocked` d'un test non concluant
   (`test_workflows_activites.py`, `test_workflows_feature.py`).
-- Suite de tests : 826 passés / 1 skip légitime ; ruff et mypy clean
+- Contexte épinglé (D50/ADR-050) : `ContexteValidation` gelé et persistance dans
+  la tâche (`test_workflows_taches.py`) ; verdict rendu avec le mode et la
+  checklist épinglés malgré un changement de configuration pendant la Recipe,
+  graphe relu à la borne, refus des contextes absent/invalide/incohérent
+  (`test_workflows_activites.py`) ; transmission verbatim par le workflow
+  (`test_workflows_feature.py`) ; empreinte du manifeste au lancement et
+  meilleur effort sans stock (`test_executeur_goose.py`).
+- Suite de tests : 833 passés / 1 skip légitime ; ruff et mypy clean
   (48 fichiers sourcés).
 
 ### Limites connues

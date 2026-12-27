@@ -27,6 +27,13 @@ class _ArretTest(Exception):
     """Sentinel — interrompt la boucle après la reprise simulée."""
 
 
+_CONTEXTE: dict[str, Any] = {
+    "etape": "analysis",
+    "recipe_reference": "demo@v1",
+    "mode": "automatique",
+}
+
+
 def test_succes_sans_successeur_effectif_bloque_puis_reprend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -45,7 +52,13 @@ def test_succes_sans_successeur_effectif_bloque_puis_reprend(
             compteur["run_recipe"] += 1
             if compteur["run_recipe"] > 1:  # après la reprise simulée — fin du test
                 raise _ArretTest
-            return {"run_id": "r", "succes": True, "nature": None, "motif": None}
+            return {
+                "run_id": "r",
+                "succes": True,
+                "nature": None,
+                "motif": None,
+                "contexte": _CONTEXTE,
+            }
         if nom == "validate_step":
             # Succès déterministe sans successeur effectif — cas impossible après
             # validation D48, simulé ici en défense en profondeur.
@@ -82,6 +95,9 @@ def test_succes_sans_successeur_effectif_bloque_puis_reprend(
     assert [args[2] for args in deplacements] == ["analysis", "blocked", "analysis"]
     assert "graphe sans successeur effectif" in str(deplacements[1][3])
     assert [nom for nom, _ in appels].count("validate_step") == 1
+    # D50/ADR-050 — le contexte épinglé retourné par run_recipe est transmis verbatim.
+    (args_validation,) = [args for nom, args in appels if nom == "validate_step"]
+    assert args_validation[4] == _CONTEXTE
 
 
 def test_test_non_concluant_sans_correction_bloque_puis_reprend(
@@ -104,7 +120,13 @@ def test_test_non_concluant_sans_correction_bloque_puis_reprend(
             compteur["run_recipe"] += 1
             if compteur["run_recipe"] > 1:
                 raise _ArretTest
-            return {"run_id": "r", "succes": False, "nature": None, "motif": None}
+            return {
+                "run_id": "r",
+                "succes": False,
+                "nature": None,
+                "motif": None,
+                "contexte": _CONTEXTE,
+            }
         if nom == "validate_step":
             return {
                 "mode": "automatique",

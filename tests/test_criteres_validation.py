@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from orchestrator.config import (
+    MODES_PAR_DEFAUT,
     FactorySettings,
     ProjetInscrit,
     ReglesValidation,
@@ -25,6 +26,7 @@ from orchestrator.features.criteres import (
     CONTROLE_EXIGENCES_GELEES,
     CONTROLE_LIVRABLE,
     CRITERES_PAR_TYPE,
+    contexte_validation,
     criteres_effectifs,
 )
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
@@ -145,8 +147,22 @@ def _deposer(
     return dossier
 
 
+def _contexte(position: Position) -> dict[str, Any]:
+    """Contexte épinglé D50 — construit depuis la configuration courante du test."""
+    workflow = resoudre_workflow(activites._reglages_factory(), "demo")
+    return contexte_validation(
+        position,
+        recipe_reference=workflow.recipes.get(position, "demo@v1"),
+        empreinte_recipe=None,
+        mode=workflow.modes.get(position, MODES_PAR_DEFAUT[position]),
+        configure=workflow.criteres.get(position),
+    ).model_dump(mode="json")
+
+
 def _valider(racine: Path, nom: str, position: Position, succes: bool = True) -> dict[str, Any]:
-    return asyncio.run(activites.validate_step("demo", nom, position.value, succes))
+    return asyncio.run(
+        activites.validate_step("demo", nom, position.value, succes, _contexte(position))
+    )
 
 
 def _dernier_validation(racine: Path, nom: str) -> dict[str, Any]:

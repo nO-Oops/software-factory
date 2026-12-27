@@ -16,10 +16,33 @@ from typing import Any
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from orchestrator.config import FactorySettings, ProjetInscrit, Settings, SurchargesProjet
+from orchestrator.config import (
+    MODES_PAR_DEFAUT,
+    FactorySettings,
+    ModeValidation,
+    ProjetInscrit,
+    ReglesValidation,
+    Settings,
+    SurchargesProjet,
+    WorkflowGlobal,
+    resoudre_workflow,
+)
 from orchestrator.features.contract import FeatureYaml, serialiser
+from orchestrator.features.criteres import contexte_validation
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.workflows import activites
+
+
+def _contexte(factory: FactorySettings, etape: Position) -> dict[str, Any]:
+    """Contexte épinglé D50 — construit depuis la configuration du test."""
+    workflow = resoudre_workflow(factory, "demo")
+    return contexte_validation(
+        etape,
+        recipe_reference=workflow.recipes.get(etape, "demo@v1"),
+        empreinte_recipe=None,
+        mode=workflow.modes.get(etape, MODES_PAR_DEFAUT[etape]),
+        configure=workflow.criteres.get(etape),
+    ).model_dump(mode="json")
 
 
 @pytest.fixture()
@@ -153,11 +176,15 @@ def test_move_folder_sans_gel_hors_analysis(projet: tuple[Path, Settings]) -> No
 def test_validate_step_echec_fonctionnel_route_par_position(
     projet: tuple[Path, Settings], etape: Position, attendue: str | None
 ) -> None:
-    racine, _ = projet
+    racine, reglages = projet
     # la fonctionnalité à l'étape
     (racine / "states" / "ready" / "f").rename(racine / "states" / etape.value / "f")
 
-    resultat = asyncio.run(activites.validate_step("demo", "f", etape.value, False))
+    resultat = asyncio.run(
+        activites.validate_step(
+            "demo", "f", etape.value, False, _contexte(reglages.factory, etape)
+        )
+    )
 
     assert resultat["deterministe_valide"] is False  # §7.2 — échec = fonctionnel
     assert resultat["prochaine_etape"] == attendue
@@ -180,12 +207,16 @@ def test_validate_step_succes_route_par_position(
 ) -> None:
     # Succès déterministe = Recipe conclue + livrable marqueur présent (plancher §7 —
     # le squelette par type de tâche est le livrable d'E10.8).
-    racine, _ = projet
+    racine, reglages = projet
     (racine / "states" / "ready" / "f").rename(racine / "states" / etape.value / "f")
     dossier = racine / "states" / etape.value / "f"  # rebound après le déplacement
     (dossier / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
 
-    resultat = asyncio.run(activites.validate_step("demo", "f", etape.value, True))
+    resultat = asyncio.run(
+        activites.validate_step(
+            "demo", "f", etape.value, True, _contexte(reglages.factory, etape)
+        )
+    )
 
     assert resultat["deterministe_valide"] is True
     assert resultat["prochaine_etape"] == attendue
@@ -209,11 +240,152 @@ def test_validate_step_sans_correction_echec_test_sans_cible(
     (racine / "states" / "ready" / "f").rename(racine / "states" / "test" / "f")
     dossier = racine / "states" / "test" / "f"
 
-    echec = asyncio.run(activites.validate_step("demo", "f", Position.TEST.value, False))
+    contexte = _contexte(reglages.factory, Position.TEST)
+    echec = asyncio.run(
+        activites.validate_step("demo", "f", Position.TEST.value, False, contexte)
+    )
     assert echec["deterministe_valide"] is False
     assert echec["prochaine_etape"] is None  # plus de correction active → blocked
 
     (dossier / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
-    succes = asyncio.run(activites.validate_step("demo", "f", Position.TEST.value, True))
+    succes = asyncio.run(
+        activites.validate_step("demo", "f", Position.TEST.value, True, contexte)
+    )
     assert succes["deterministe_valide"] is True
     assert succes["prochaine_etape"] == Position.DELIVERY.value
+
+
+# -- Contexte épinglé (D50/ADR-050 — P1-03) -------------------------------------------
+
+
+def test_validate_step_utilise_le_contexte_epingle_malgre_changement_de_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-03/D50 — le verdict utilise le mode et la checklist épinglés au lancement,
+    même si la configuration change pendant la Recipe ; la nouvelle configuration
+    s'applique à l'étape suivante (D20)."""
+    racine = tmp_path / "demo"
+    for position in Position:
+        (racine / "states" / str(position)).mkdir(parents=True)
+    dossier = racine / "states" / "test" / "f"
+    dossier.mkdir()
+    (dossier / "feature.yaml").write_text(
+        serialiser(FeatureYaml(description="d", criteres_acceptation=["critère A"])),
+        encoding="utf-8",
+    )
+    (dossier / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
+    config_a = Settings(
+        factory=FactorySettings(
+            workflow=WorkflowGlobal(
+                validation={
+                    Position.TEST: ReglesValidation(
+                        criteres=["critère A"], mode=ModeValidation.MIXTE
+                    )
+                }
+            ),
+            projets={"demo": ProjetInscrit(root=racine)},
+        )
+    )
+    config_b = Settings(
+        factory=FactorySettings(
+            workflow=WorkflowGlobal(
+                validation={
+                    Position.TEST: ReglesValidation(
+                        criteres=["critère B"], mode=ModeValidation.AUTOMATIQUE
+                    )
+                }
+            ),
+            projets={"demo": ProjetInscrit(root=racine)},
+        )
+    )
+    courant = {"factory": config_a.factory}
+    monkeypatch.setattr(activites, "_reglages_factory", lambda: courant["factory"])
+    monkeypatch.setattr(activites, "_racine", lambda slug: racine)
+
+    contexte_epingle = _contexte(config_a.factory, Position.TEST)
+    # Modification de configuration pendant la Recipe (étape suivante : config B).
+    courant["factory"] = config_b.factory
+
+    resultat = asyncio.run(
+        activites.validate_step("demo", "f", Position.TEST.value, True, contexte_epingle)
+    )
+    assert resultat["mode"] == "mixte"  # mode épinglé — la config B ne s'applique pas
+    assert resultat["criteres"] == ["critère A"]  # checklist épinglée
+    assert resultat["criteres_source"] == "configuration"
+    evenement = [
+        e for e in _journal(racine)
+        if e["categorie"] == "Résultats des validations"
+    ][-1]
+    assert evenement["donnees"]["criteres_appliques"] == ["critère A"]
+    assert evenement["donnees"]["recipe_reference"] == "demo@v1"
+
+    # La nouvelle configuration s'applique à l'étape suivante (contexte re-résolu).
+    contexte_suivant = _contexte(config_b.factory, Position.TEST)
+    resultat_suivant = asyncio.run(
+        activites.validate_step("demo", "f", Position.TEST.value, True, contexte_suivant)
+    )
+    assert resultat_suivant["mode"] == "automatique"
+    assert resultat_suivant["criteres"] == ["critère B"]
+
+
+def test_validate_step_graphe_relu_a_la_borne_avec_contexte_epingle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D50/D20 — le verdict est épinglé, mais le graphe de routage est relu à la
+    borne : une désactivation de ``correction`` pendant la Recipe s'applique au routage."""
+    racine = tmp_path / "demo"
+    for position in Position:
+        (racine / "states" / str(position)).mkdir(parents=True)
+    dossier = racine / "states" / "test" / "f"
+    dossier.mkdir()
+    (dossier / "feature.yaml").write_text(
+        serialiser(FeatureYaml(description="d", criteres_acceptation=["critère A"])),
+        encoding="utf-8",
+    )
+    config_a = Settings(
+        factory=FactorySettings(projets={"demo": ProjetInscrit(root=racine)})
+    )
+    config_b = Settings(
+        factory=FactorySettings(
+            projets={
+                "demo": ProjetInscrit(
+                    root=racine,
+                    surcharges=SurchargesProjet(
+                        enabled_steps=[
+                            e for e in ETAPES_EXECUTION if e is not Position.CORRECTION
+                        ]
+                    ),
+                )
+            }
+        )
+    )
+    courant = {"factory": config_a.factory}
+    monkeypatch.setattr(activites, "_reglages_factory", lambda: courant["factory"])
+    monkeypatch.setattr(activites, "_racine", lambda slug: racine)
+    contexte_epingle = _contexte(config_a.factory, Position.TEST)
+    courant["factory"] = config_b.factory
+
+    resultat = asyncio.run(
+        activites.validate_step("demo", "f", Position.TEST.value, False, contexte_epingle)
+    )
+    assert resultat["deterministe_valide"] is False
+    assert resultat["prochaine_etape"] is None  # graphe relu : plus de correction active
+
+
+def test_validate_step_refuse_contexte_absent_invalide_ou_incoherent(
+    projet: tuple[Path, Settings],
+) -> None:
+    racine, reglages = projet
+    (racine / "states" / "ready" / "f").rename(racine / "states" / "test" / "f")
+    valide = _contexte(reglages.factory, Position.TEST)
+    mauvais_etape = {**valide, "etape": Position.ANALYSIS.value}
+
+    for contexte in (None, {"etape": "test"}, mauvais_etape):
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(
+                activites.validate_step(
+                    "demo", "f", Position.TEST.value, True, contexte  # type: ignore[arg-type]
+                )
+            )
+        assert excinfo.value.non_retryable  # erreur d'appel — jamais rejouée
+        assert "contexte de validation" in str(excinfo.value)

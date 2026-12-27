@@ -17,9 +17,15 @@ from orchestrator.executors.contrat import (
     ResultatExecution,
 )
 from orchestrator.executors.factice import LIVRABLE_MARQUEUR, ExecuteurFactice
+from orchestrator.features.criteres import CRITERES_PAR_TYPE, contexte_validation
 from orchestrator.features.positions import Position
 from orchestrator.workflows.identification import identifiant_workflow
-from orchestrator.workflows.taches import DonneesLancement, ExecutionTask, nouvelle_tache
+from orchestrator.workflows.taches import (
+    ContexteValidation,
+    DonneesLancement,
+    ExecutionTask,
+    nouvelle_tache,
+)
 
 # -- Identification (O1 — sonde serveur de dev du 2026-12-22, D39 pt 2) ------------
 
@@ -78,6 +84,56 @@ def test_tache_refuse_cle_inconnue() -> None:
                 "cle_inconnue": 1,
             }
         )
+
+
+# -- ContexteValidation (D50/ADR-050 — contexte épinglé au début de l'étape) ---------
+
+
+def test_contexte_validation_epingle_et_fige() -> None:
+    contexte = contexte_validation(
+        Position.TEST,
+        recipe_reference="recette-demo@v1#abc",
+        empreinte_recipe="abc",
+        mode=ModeValidation.MIXTE,
+        configure=["suite verte"],
+    )
+    assert contexte.criteres == ["suite verte"]
+    assert contexte.criteres_source == "configuration"
+    assert contexte.exigences_gelees_requises is True  # squelette test (§4.3)
+    assert contexte.livrable_attendu
+    with pytest.raises(ValidationError):  # gelé — immuable pour toute la durée de l'étape
+        contexte.mode = ModeValidation.AUTOMATIQUE  # type: ignore[misc]
+    with pytest.raises(ValidationError):  # contrat clos (D7)
+        ContexteValidation.model_validate(
+            {**contexte.model_dump(mode="json"), "cle_inconnue": 1}
+        )
+
+
+def test_contexte_validation_squelette_par_defaut() -> None:
+    contexte = contexte_validation(
+        Position.ANALYSIS,
+        recipe_reference="demo@v1",
+        empreinte_recipe=None,  # best effort — références non résolues au stock
+        mode=ModeValidation.AUTOMATIQUE,
+        configure=None,
+    )
+    squelette = CRITERES_PAR_TYPE[Position.ANALYSIS]
+    assert contexte.criteres == [*squelette.controles, *squelette.dimensions]
+    assert contexte.criteres_source == "squelette"
+    assert contexte.exigences_gelees_requises is False
+
+
+def test_tache_porte_le_contexte_de_validation() -> None:
+    contexte = contexte_validation(
+        Position.TEST,
+        recipe_reference="recette-demo@v1",
+        empreinte_recipe="e" * 64,
+        mode=ModeValidation.MIXTE,
+        configure=["suite verte"],
+    )
+    tache = _tache(contexte_validation=contexte)
+    copie = ExecutionTask.model_validate_json(tache.vers_runs_json())
+    assert copie.contexte_validation == contexte  # persistance runs/<run-id>.json (D50)
 
 
 # -- DonneesLancement (contrat d'entrée clos — D7) ------------------------------------
