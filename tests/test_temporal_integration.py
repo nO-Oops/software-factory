@@ -173,6 +173,25 @@ async def _attendre(condition: Callable[[], bool], *, timeout_s: float = 60.0) -
         await asyncio.sleep(0.2)
 
 
+async def _attendre_porte(
+    handle: Any, etape: str | None = None, *, timeout_s: float = 60.0
+) -> dict[str, str]:
+    """Attend la porte humaine ouverte (query ``porte_humaine``, D52/ADR-052)."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            porte = await handle.query("porte_humaine")
+        except Exception:  # workflow pas encore prêt ou fermé — on repolle
+            porte = None
+        if isinstance(porte, dict) and porte.get("id") and (
+            etape is None or porte.get("etape") == etape
+        ):
+            return porte
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"porte humaine non ouverte dans le délai (etape={etape})")
+        await asyncio.sleep(0.2)
+
+
 # -- Chaîne complète jusqu'à completed (C1 réel + ancre humaine delivery, D17) -----------
 
 
@@ -213,7 +232,10 @@ def test_election_chaine_complete_jusqu_a_completed(
                         e["donnees"].get("etape") == "delivery" for e in _validations(racine, nom)
                     )
                 )
-                await handle.signal("approbation", {})  # §7.4 — porte humaine de delivery
+                porte = await _attendre_porte(handle, "delivery")  # D52 — identité de porte
+                await handle.signal(
+                    "approbation", {"gate_id": porte["id"]}
+                )  # §7.4 — porte humaine de delivery
                 await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await handle.result() == "completed"  # D17 — clôture du workflow
             recettes = _evenements(racine, CategorieJournal.RESULTATS_RECETTES)
@@ -343,7 +365,10 @@ def test_refus_humain_bloque_puis_reprise(
                 assert resultat.statut == "consomme" and _position(racine, nom) is Position.ANALYSIS
                 # Porte humaine en analysis — refus (§7.4/D21) → blocked, pré-blocage consigné
                 await _attendre(lambda: len(_validations(racine, nom)) >= 1)
-                await handle.signal("refus", {})
+                porte_refus = await _attendre_porte(handle, "analysis")
+                await handle.signal(
+                    "refus", {"motif": "résultat insuffisant", "gate_id": porte_refus["id"]}
+                )
                 await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 document = decharger(
                     (
@@ -374,9 +399,51 @@ def test_refus_humain_bloque_puis_reprise(
                     ).read_text(encoding="utf-8")
                 )
                 assert document.position_pre_blocage is None  # nullifié après rename (D21)
-                await handle.signal("approbation", {})
+                porte_reprise = await _attendre_porte(handle, "analysis")
+                assert porte_reprise["id"] != porte_refus["id"]  # nouveau run → nouvelle porte
+                await handle.signal("approbation", {"gate_id": porte_reprise["id"]})
                 # Critère fondé sur le journal — la chaîne automatique peut avoir déjà avancé
                 await _attendre(lambda: _mouvement(racine, "analysis", "specifications"))
+        finally:
+            with contextlib.suppress(Exception):  # hygiène serveur — jamais bloquant
+                await client.get_workflow_handle(identifiant).terminate()
+
+    asyncio.run(scenario())
+
+
+def test_approbation_orpheline_sans_effet_puis_porte_reelle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, projet: tuple[Path, str]
+) -> None:
+    """P1-05/D52 — une approbation reçue pendant une Recipe (gate_id orphelin) ne satisfait
+    pas la porte de delivery ouverte plus tard : elle est consignée rejetée et la porte
+    reste en attente jusqu'à la décision portant son identifiant."""
+    racine, nom = projet
+    _deposer(racine, nom)
+    chemin = _intention_election(racine, nom)
+
+    async def scenario() -> None:
+        client = await construire_client()
+        identifiant = f"demo::{nom}"
+        try:
+            async with construire_worker(client):
+                handle = client.get_workflow_handle(identifiant)
+                resultat = await consommer_intention(
+                    chemin, load_settings(), LanceurTemporalReel(client)
+                )
+                assert resultat.statut == "consomme"
+                await handle.signal("approbation", {"gate_id": "analysis#orphelin"})
+                porte = await _attendre_porte(handle, "delivery")
+                await asyncio.sleep(0.5)  # l'approbation orpheline ne doit pas clôturer
+                assert (racine / "states" / "delivery" / nom).is_dir()
+                assert await handle.query("porte_humaine") == porte  # porte toujours ouverte
+                rejets = [
+                    e for e in _evenements(racine, CategorieJournal.DECISIONS_HUMAINES)
+                    if e["donnees"].get("decision") == "approbation_rejetee"
+                ]
+                assert rejets and rejets[0]["donnees"]["gate_id"] == "analysis#orphelin"
+                await handle.signal("approbation", {"gate_id": porte["id"]})
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
+                assert await handle.result() == "completed"
         finally:
             with contextlib.suppress(Exception):  # hygiène serveur — jamais bloquant
                 await client.get_workflow_handle(identifiant).terminate()

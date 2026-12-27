@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.28**).
+révision (actuellement **0.29**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -92,6 +92,22 @@ interface d'administration complète.
   validations » structuré (`criteres`, `controles_en_echec`, `motif_echec`) ;
   l'écran projet affiche les verdicts de l'étape courante avant la décision
   (statut francisé, preuve/motif, `requires_human` mis en évidence, zéro JS).
+- Portes humaines identifiées par étape et par run (ADR-052/D52, spécification
+  rév. 0.29 — audit P1-05) : modèle gelé `PorteHumaine`
+  (`id = "<étape>#<run_id>"`) posé après un verdict déterministe valide en
+  modes humain/mixte, fermé dès la décision consommée, remis à `None` au
+  blocage ou à l'annulation ; query Temporal `porte_humaine` et méthode
+  `porte_humaine` du lanceur (best effort → `None`) ; signaux `approbation` /
+  `refus` portant `gate_id` — toute décision orpheline (sans `gate_id`, porte
+  close/ancienne, doublon, arrivée hors porte) est sans effet et consignée
+  rejetée (`approbation_rejetee` / `refus_rejete`, `motif`, `gate_id`,
+  `etape_courante`, `porte_courante`) ; ordres globaux (annulation, arrêt,
+  désactivation) restent non liés à une porte ; l'écran projet n'affiche
+  approbation/refus que si la porte est ouverte (mention « porte ouverte —
+  étape · run », champ caché `gate_id`, sinon « Aucune porte humaine
+  ouverte ») ; les routes POST vérifient la porte (aucune porte, porte d'une
+  autre étape ou `gate_id` divergent → refus sans signal ni consignation) et
+  consignent `gate_id`, `etape`, `run_id`.
 
 ### Archivé
 
@@ -155,8 +171,17 @@ interface d'administration complète.
   `criteres`, contrôle inconnu ou non applicable, appréciation en mode
   automatique, checklist vide, doublons) ; dimensions du squelette absentes en
   mode automatique (`test_criteres_validation.py`, `test_workflows_taches.py`).
-- Suite de tests : 849 passés / 1 skip légitime ; ruff et mypy clean
-  (48 fichiers sourcés).
+- Portes humaines (D52/ADR-052) : `PorteHumaine` gelée et contrat clos
+  (`test_workflows_taches.py`) ; approbation pendant une Recipe sans effet,
+  deux portes successives exigent deux `gate_id` distincts, refus puis reprise
+  avec nouvelle porte, annulation sans `gate_id` (`test_workflows_feature.py`) ;
+  approbation sans porte ouverte / `gate_id` divergent / porte d'une autre
+  étape refusée sans signal ni journal, boutons conditionnels sur l'écran
+  projet (`test_web_usine.py`) ; approbation orpheline sans effet puis porte
+  réelle sur serveur Temporal réel (`test_temporal_integration.py`,
+  `test_reprises_integration.py`).
+- Suite de tests : 861 passés / 1 skip légitime ; ruff et mypy clean
+  (49 fichiers sourcés).
 
 ### Limites connues
 

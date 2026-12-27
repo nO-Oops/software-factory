@@ -24,6 +24,7 @@ from orchestrator.workflows.taches import (
     ContexteValidation,
     DonneesLancement,
     ExecutionTask,
+    PorteHumaine,
     nouvelle_tache,
 )
 
@@ -224,3 +225,27 @@ def test_resultat_execution_incoherent_refuse() -> None:
         ResultatExecution(succes=True, nature=NATURE_TECHNIQUE)
     with pytest.raises(ValueError):  # un échec est toujours classé (§8.1)
         ResultatExecution(succes=False, motif="sans nature")
+
+
+# -- PorteHumaine (D52/ADR-052) ------------------------------------------------------
+
+
+def test_porte_humaine_identite_et_contrat_clos() -> None:
+    porte = PorteHumaine(
+        id="delivery#run-1", etape="delivery", run_id="run-1", mode="humain"
+    )
+    assert porte.model_dump(mode="json") == {
+        "id": "delivery#run-1",
+        "etape": "delivery",
+        "run_id": "run-1",
+        "mode": "humain",
+    }
+    with pytest.raises(ValidationError):
+        PorteHumaine(
+            id="delivery#run-1", etape="delivery", run_id="run-1", mode="humain",
+            extra="inconnu",
+        )
+    with pytest.raises(ValidationError):
+        PorteHumaine(
+            id="delivery#run-1", etape="delivery", run_id="run-1", mode="automatique"
+        )

@@ -5,7 +5,7 @@ fonctionnalité, sa position physique dans l'arbre du projet **est** son état m
 (§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
 fonctionnelle de référence est la spécification
 [`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
-(révision **0.28**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
+(révision **0.29**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
 (version courante **0.2.0**) ; les décisions dans [`DECISIONS.md`](DECISIONS.md) et
 [`docs/adr/`](docs/adr/).
 
@@ -91,7 +91,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (849 tests + 1 skip documenté)
+pytest -q                          # suite complète (861 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
@@ -181,6 +181,13 @@ avec preuve ou motif, et dimensions d'appréciation au verdict toujours `require
 configurés par `controles` / `appreciations` (la clé `criteres` est refusée) ; le plancher
 §3.1 (Recipe conclue + `livrable.md`) conditionne le verdict global sans rendre aucun
 critère satisfait ; chaque verdict est journalisé et affiché à la porte humaine.
+Les **portes humaines sont identifiées par étape et par run** (D52/ADR-052, spécification
+rév. 0.29) : la porte ouverte porte un identifiant `id = "<étape>#<run_id>"` (le `run_id` de la
+Recipe dont le résultat a été validé), exposé par la query Temporal `porte_humaine` ; les signaux
+`approbation` / `refus` portent ce `gate_id` et toute décision orpheline (arrivée hors porte,
+porte close/ancienne, doublon) est sans effet et consignée rejetée au journal — les ordres
+globaux (annulation, arrêt, désactivation) restent non liés à une porte ; l'interface n'affiche
+approbation/refus que si la porte est ouverte, avec la mention « porte ouverte — étape · run ».
 
 ## Interface web de l'usine (`/usine`)
 
@@ -193,7 +200,8 @@ critère satisfait ; chaque verdict est journalisé et affiché à la porte huma
 - **Fiche projet** (`/usine/<slug>/journal`, URL historique conservée) : liste des états
   par position (fonctionnalités de `states/`), motifs de non-admission recalculés
   (§4.2/D27), constats persistants (D31), historique des modifications ; actions
-  humaines par formulaires explicites uniquement — approbation/refus (§7.3),
+  humaines par formulaires explicites uniquement — approbation/refus (§7.3, proposés
+  seulement si une porte humaine identifiée est ouverte — D52),
   autorisation de reprise (§8.4), arrêt (§8.5), annulation (§4.5), retour en backlog
   des non-admis, décision explicite `backlog → ready` (§4.2/D14). Chaque décision est
   tracée **sans identité d'acteur** (D16).
@@ -243,11 +251,11 @@ est réutilisé tel quel par l'assistant.
 ## Documentation
 
 - [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
-  cahier des charges fonctionnel V2 (référence unique, révision 0.28) ;
+  cahier des charges fonctionnel V2 (référence unique, révision 0.29) ;
 - [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
-  D45/D46/D47/D48/D49/D50/D51, limites connues) ;
+  D45/D46/D47/D48/D49/D50/D51/D52, limites connues) ;
 - [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
-- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D51 ;
+- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D52 ;
 - **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
   pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
   [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),

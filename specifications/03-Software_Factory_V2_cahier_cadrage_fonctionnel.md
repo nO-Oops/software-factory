@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.28
+**Version :** 0.29
 **Date :** 27 décembre 2026
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.29** (2026-12-27) — Portes humaines identifiées par étape et par run (décision D52, ADR-052 — précise §7.3/§7.4/D30, complète D39 et D47) : une porte humaine est un objet identifié `id = <étape>#<run_id>` (run de la Recipe validée), ouvert après verdict déterministe valide en modes `humain`/`mixte`, fermé à la décision consommée ou au blocage, interrogeable par l'interface (query Temporal `porte_humaine`) ; les signaux `approbation`/`refus` portent le `gate_id` de la porte et ne sont consommés que par elle — toute décision orpheline (sans `gate_id`, d'une porte close/ancienne, reçue pendant une Recipe, un blocage ou une étape automatique) est sans effet et consignée rejetée dans la catégorie « Décisions humaines » (§12) ; les boutons approbation/refus ne sont affichés que si la porte est ouverte pour l'étape courante, et les routes les refusent sans signal ni consignation sinon ; les décisions consignées portent la référence de porte (`gate_id`, `etape`, `run_id`) ; les ordres globaux (annulation, arrêt, désactivation) restent non liés à une porte. Aucune catégorie de journaux nouvelle, aucun compteur métier, aucun contrat §9.4 ou graphe modifié.
 - **0.28** (2026-12-27) — Critères de validation structurés et évalués critère par critère (décision D51, ADR-051 — précise §7.1/D30, complète D50) : deux natures formalisées (contrôles déterministes exécutables du **catalogue fermé** `livrable_present` / `exigences_gelees_lisibles`, évalués sur des faits observables avec preuve ; dimensions d'appréciation au verdict toujours `requires_human`), verdict par critère (`passed` / `failed` / `not_applicable` / `requires_human`, preuve ou motif), plancher §3.1 (Recipe conclue + marqueur livrable) distinct des critères, configuration `controles` + `appreciations` en remplacement de `criteres` (bloc configuré pris en entier ; appréciations en mode automatique refusées au chargement ; dimensions du squelette « le cas échéant » — modes humain/mixte seulement), événement « Résultats des validations » structuré (§12, catégorie inchangée) et affichage des verdicts à la porte humaine. Aucun critère métier nouveau n'est inventé ; aucun changement de graphe, de contrat §9.4 ou de catégorie §12.
 - **0.27** (2026-12-27) — Contexte de validation épinglé au début de l'étape (décision D50, ADR-050 — précise §7.1) : au lancement de chaque étape, la Software Factory résout un **instantané immuable** — référence de Recipe, empreinte du manifeste (meilleur effort), mode, checklist effective (contenu configuré ou squelette, avec sa source), livrable attendu et drapeau des exigences gelées — transporté par le workflow et consommé tel quel par la validation ; une modification de configuration intervenue pendant la Recipe ne change ni le mode ni les critères appliqués au verdict de l'étape, la nouvelle configuration s'appliquant à l'étape suivante (D20) ; seul le graphe de routage est relu à la borne ; le contexte est persisté dans le suivi technique du run et les critères réellement utilisés sont tracés à l'événement de validation (§12, catégories existantes). Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
 - **0.26** (2026-12-27) — Règle de routage de l'étape `test` (décision D49, ADR-049 — précise §3.3 et §3.6) : « test concluant » et « correction nécessaire » sont définis par le **verdict déterministe** de `validate_step` (§7.1, D30 — Recipe conclue, livrable présent, exigences gelées disponibles, puis critères structurés) ; le test concluant suit l'**unique successeur effectif hors `correction`** du graphe (`test → delivery` dans le graphe par défaut — plus de destination codée en dur) ; le test non concluant suit `correction` lorsque l'arc effectif existe (§3.3), sinon l'échec fonctionnel suit le §8.4 (`blocked` + reprise) ; les portes humaines (mode humain/mixte) s'appliquent après le contrôle automatique et ne changent pas la cible. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
@@ -462,6 +463,8 @@ Lorsqu'une approbation humaine est requise, elle porte sur le résultat global d
 
 L'utilisateur peut approuver ou refuser.
 
+**Porte humaine (décision D52, ADR-052).** Une porte humaine est ouverte pour une étape et une exécution de Recipe données : elle est identifiée par `id = <étape>#<run_id>`, le `run_id` étant celui de la Recipe dont le résultat a été validé. Elle n'existe qu'après un verdict déterministe valide, uniquement en mode `humain` ou `mixte` ; elle est fermée dès la décision consommée, au blocage et à l'annulation. L'interface l'interroge (query Temporal `porte_humaine`) et n'affiche approbation/refus que si une porte est ouverte pour l'étape où se trouve la fonctionnalité ; la décision porte le `gate_id` de cette porte. Une décision reçue hors de sa porte (sans `gate_id`, d'une porte close ou ancienne, ou reçue pendant une Recipe, un blocage ou une étape automatique) est **sans effet** et consignée rejetée ; elle ne peut jamais satisfaire une porte ultérieure. Les ordres globaux — annulation (§4.5), arrêt (§8.5), désactivation (§3.5) — ne sont pas liés à une porte ; l'autorisation de reprise (§8.4) reste portée par son intention.
+
 En cas d'approbation, le workflow poursuit son parcours.
 
 En cas de refus :
@@ -770,6 +773,8 @@ Ils comprennent notamment :
 - Transitions.
 - Déplacements de dossiers.
 - Modifications de configuration.
+
+Les décisions humaines consignent la référence de la porte concernée (`gate_id`, `etape`, `run_id`) ; une décision rejetée (porte absente ou obsolète) est consignée dans la même catégorie avec la mention de rejet.
 
 La conservation des journaux doit rester indépendante du remplacement des livrables.
 

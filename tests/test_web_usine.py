@@ -15,6 +15,7 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
 import yaml
@@ -27,11 +28,12 @@ from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
 
 
-class FauxLanceurUsine:  # LanceurTemporal déterministe — enregistre les signaux
+class FauxLanceurUsine:  # LanceurTemporal déterministe — enregistre signaux et portes
     def __init__(self, *, workflow_ouvert: bool = False) -> None:
         self.workflow_ouvert = workflow_ouvert
         self.signaux: list[tuple[str, str, str, dict[str, str]]] = []
         self.workflows_ouverts_par_slug: dict[str, list[str]] = {}
+        self.portes: dict[tuple[str, str], dict[str, str]] = {}
 
     async def signaler(
         self, slug: str, nom: str, signal_name: str, payload: dict[str, str]
@@ -39,8 +41,32 @@ class FauxLanceurUsine:  # LanceurTemporal déterministe — enregistre les sign
         self.signaux.append((slug, nom, signal_name, payload))
         return self.workflow_ouvert
 
+    async def porte_humaine(self, slug: str, nom: str) -> dict[str, str] | None:
+        porte = self.portes.get((slug, nom))
+        return dict(porte) if porte is not None else None
+
     async def workflows_ouverts(self, slug: str) -> list[str]:
         return list(self.workflows_ouverts_par_slug.get(slug, []))
+
+
+def _ouvrir_porte(
+    usine: SimpleNamespace,
+    nom: str,
+    etape: Position = Position.ANALYSIS,
+    *,
+    run_id: str = "run-1",
+    mode: str = "humain",
+) -> str:
+    """Ouvre une porte humaine déterministe (D52/ADR-052) et retourne son gate_id."""
+    identifiant = f"{etape.value}#{run_id}"
+    usine.lanceur.portes[("demo", nom)] = {
+        "id": identifiant,
+        "etape": etape.value,
+        "run_id": run_id,
+        "mode": mode,
+    }
+    usine.lanceur.workflow_ouvert = True
+    return identifiant
 
 
 def _deposer(racine: Path, nom: str, position: Position, *, contrat: bool = True) -> None:
@@ -147,20 +173,26 @@ def test_retour_backlog_propose_seulement_aux_non_admis(usine: SimpleNamespace) 
 
 
 def test_approbation_signale(usine: SimpleNamespace) -> None:
-    usine.lanceur.workflow_ouvert = True  # porte humaine §7.2 — workflow ouvert
     _deposer(usine.racine, "f", Position.ANALYSIS)
+    porte_id = _ouvrir_porte(usine, "f")  # porte ouverte (D52) — workflow ouvert
 
-    reponse = usine.client.post("/usine/demo/f/approbation", follow_redirects=False)
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": porte_id}, follow_redirects=False
+    )
 
     assert reponse.status_code == 303 and "/usine/demo/journal?info=" in reponse.headers["location"]
-    assert usine.lanceur.signaux == [("demo", "f", "approbation", {})]  # §7.3 — D16
+    assert usine.lanceur.signaux == [
+        ("demo", "f", "approbation", {"gate_id": porte_id})
+    ]  # §7.3 — D16/D52 : décision rattachée à la porte
 
 
 def test_approbation_consigne_decision_humaine(usine: SimpleNamespace) -> None:
-    usine.lanceur.workflow_ouvert = True  # porte humaine §7.2 — workflow ouvert
     _deposer(usine.racine, "f", Position.ANALYSIS)
+    porte_id = _ouvrir_porte(usine, "f")
 
-    reponse = usine.client.post("/usine/demo/f/approbation", follow_redirects=False)
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": porte_id}, follow_redirects=False
+    )
 
     assert reponse.status_code == 303 and "/usine/demo/journal?info=" in reponse.headers["location"]
     decisions = [
@@ -169,31 +201,102 @@ def test_approbation_consigne_decision_humaine(usine: SimpleNamespace) -> None:
         if e.categorie is CategorieJournal.DECISIONS_HUMAINES
     ]
     assert len(decisions) == 1
-    # §12 — la décision humaine est consignée ; D16 : aucune identité d'acteur.
-    assert decisions[0].donnees == {"decision": "approbation"}
+    # §12 — décision humaine consignée avec la référence de porte (D52) ; D16 sans acteur.
+    assert decisions[0].donnees == {
+        "decision": "approbation",
+        "gate_id": porte_id,
+        "etape": "analysis",
+        "run_id": "run-1",
+    }
 
 
-def test_approbation_sans_workflow_ouvert_bandeau_honnete(usine: SimpleNamespace) -> None:
-    _deposer(usine.racine, "f", Position.ANALYSIS)  # lanceur : aucun workflow ouvert
+def test_approbation_sans_porte_ouverte_refusee_sans_signal_ni_journal(
+    usine: SimpleNamespace,
+) -> None:
+    _deposer(usine.racine, "f", Position.ANALYSIS)  # aucune porte ouverte (D52)
 
-    reponse = usine.client.post("/usine/demo/f/approbation", follow_redirects=False)
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": "analysis#ancien"}, follow_redirects=False
+    )
 
     assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
-    assert usine.lanceur.signaux  # le signal a été tenté — bandeau « rien à approuver »
+    assert "aucune porte humaine ouverte" in unquote(reponse.headers["location"])
+    assert usine.lanceur.signaux == []  # D52 — aucun signal sans porte correspondante
+    assert [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.DECISIONS_HUMAINES
+    ] == []  # aucune entrée fantôme
+
+
+def test_approbation_gate_id_divergent_refusee(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+    _ouvrir_porte(usine, "f", run_id="run-courant")
+
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": "analysis#run-ancien"},
+        follow_redirects=False,
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert "décision orpheline" in unquote(reponse.headers["location"])
+    assert usine.lanceur.signaux == []
+    assert [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.DECISIONS_HUMAINES
+    ] == []
+
+
+def test_approbation_porte_dune_autre_etape_refusee(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+    porte_id = _ouvrir_porte(usine, "f", etape=Position.DELIVERY, run_id="run-2")
+
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": porte_id}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    message = unquote(reponse.headers["location"])
+    assert "porte ouverte pour l" in message and "delivery" in message
+    assert usine.lanceur.signaux == []
+
+
+def test_approbation_porte_fermee_entre_temps_sans_consignation(
+    usine: SimpleNamespace,
+) -> None:
+    """Course query/signal : le signal n'est pas délivré → aucune décision consignée."""
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+    porte_id = _ouvrir_porte(usine, "f")
+    usine.lanceur.workflow_ouvert = False  # workflow fermé entre la query et le signal
+
+    reponse = usine.client.post(
+        "/usine/demo/f/approbation", data={"gate_id": porte_id}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert usine.lanceur.signaux  # signal tenté
+    assert [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.DECISIONS_HUMAINES
+    ] == []
 
 
 def test_refus_journalise_motif_et_signale(usine: SimpleNamespace) -> None:
-    usine.lanceur.workflow_ouvert = True
     _deposer(usine.racine, "f", Position.TEST)
+    porte_id = _ouvrir_porte(usine, "f", etape=Position.TEST, run_id="run-t")
 
     reponse = usine.client.post(
         "/usine/demo/f/refus",
-        data={"motif": "suite rouge", "observations": "anomalie A-1"},
+        data={"motif": "suite rouge", "observations": "anomalie A-1", "gate_id": porte_id},
         follow_redirects=False,
     )
 
     assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
-    assert usine.lanceur.signaux == [("demo", "f", "refus", {"motif": "suite rouge"})]
+    assert usine.lanceur.signaux == [
+        ("demo", "f", "refus", {"motif": "suite rouge", "gate_id": porte_id})
+    ]
     refus = [
         e
         for e in EcrivainJournal(usine.racine).lire_evenements()
@@ -202,18 +305,68 @@ def test_refus_journalise_motif_et_signale(usine: SimpleNamespace) -> None:
     assert len(refus) == 1
     assert refus[0].donnees["motif"] == "suite rouge"  # §7.3 — motif consigné
     assert refus[0].donnees["observations"] == "anomalie A-1"  # observations conservées
+    assert refus[0].donnees["gate_id"] == porte_id  # D52 — référence de porte
+    assert refus[0].donnees["etape"] == "test" and refus[0].donnees["run_id"] == "run-t"
+
+
+def test_refus_sans_porte_ouverte_refuse_sans_signal(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f", Position.TEST)  # aucune porte ouverte
+
+    reponse = usine.client.post(
+        "/usine/demo/f/refus",
+        data={"motif": "suite rouge", "gate_id": "test#run-x"},
+        follow_redirects=False,
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert usine.lanceur.signaux == []
+    assert [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.REFUS_ET_MOTIFS
+    ] == []
 
 
 def test_refus_sans_motif_jamais_signale(usine: SimpleNamespace) -> None:
-    usine.lanceur.workflow_ouvert = True
     _deposer(usine.racine, "f", Position.TEST)
+    porte_id = _ouvrir_porte(usine, "f", etape=Position.TEST)
 
     reponse = usine.client.post(
-        "/usine/demo/f/refus", data={"motif": "  "}, follow_redirects=False
+        "/usine/demo/f/refus", data={"motif": "  ", "gate_id": porte_id},
+        follow_redirects=False,
     )
 
     assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
     assert usine.lanceur.signaux == []  # §7.3 — motif exigé, rien n'est fait
+
+
+def test_ecran_projet_boutons_de_porte_seulement_si_porte_ouverte(
+    usine: SimpleNamespace,
+) -> None:
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+
+    sans_porte = usine.client.get("/usine/demo/journal").text
+    assert 'action="/usine/demo/f/approbation"' not in sans_porte  # D52 — pas de porte
+    assert 'action="/usine/demo/f/refus"' not in sans_porte
+    assert "Aucune porte humaine ouverte" in sans_porte
+    assert 'action="/usine/demo/f/arret"' in sans_porte  # ordre global — toujours proposé
+
+    porte_id = _ouvrir_porte(usine, "f", mode="mixte")
+    avec_porte = usine.client.get("/usine/demo/journal").text
+    assert 'action="/usine/demo/f/approbation"' in avec_porte
+    assert 'action="/usine/demo/f/refus"' in avec_porte
+    assert 'name="gate_id" value="' + porte_id + '"' in avec_porte  # champ caché (D52)
+    assert "porte ouverte — analysis" in avec_porte
+
+
+def test_ecran_projet_porte_dune_autre_etape_non_affichee(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+    _ouvrir_porte(usine, "f", etape=Position.DELIVERY)  # porte incohérente avec la position
+
+    corps = usine.client.get("/usine/demo/journal").text
+
+    assert 'action="/usine/demo/f/approbation"' not in corps
+    assert "Aucune porte humaine ouverte" in corps
 
 
 # -- Reprise autorisée (§8.4) -----------------------------------------------------------------
@@ -386,6 +539,7 @@ def test_ecran_projet_toutes_les_actions_portent_le_slug_complet(usine: SimpleNa
     donc un 404 au clic, sur TOUTES les actions de l'écran projet."""
     _deposer(usine.racine, "f-backlog", Position.BACKLOG)
     _deposer(usine.racine, "f-etape", Position.ANALYSIS)
+    _ouvrir_porte(usine, "f-etape")  # porte ouverte — le formulaire d'approbation est rendu
 
     corps = usine.client.get("/usine/demo/journal").text
 

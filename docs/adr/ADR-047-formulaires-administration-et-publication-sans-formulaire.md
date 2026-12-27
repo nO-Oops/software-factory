@@ -3,6 +3,7 @@
 - **Date** : 2026-12-27
 - **Statut** : accepté (décision D47 ; refonte des formulaires réalisée par le propriétaire le 2026-12-27 — amende D46 / ADR-046, points 3 et 4)
 - **Amende** : ADR-046 (demande point 3 et décision point 4 — interface de publication)
+- **Amendement** : ADR-052 (décision D52, 2026-12-27) — l'écran projet n'affiche approbation/refus que si une porte humaine est ouverte pour l'étape courante (query `porte_humaine`, champ caché `gate_id`), refuse les décisions sans porte correspondante, et consigne la référence de porte (`gate_id`, `etape`, `run_id`) dans les décisions humaines — spécification rév. 0.29. Corps inchangé.
 
 ## Contexte
 

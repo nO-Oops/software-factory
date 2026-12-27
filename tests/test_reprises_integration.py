@@ -228,6 +228,37 @@ async def _attendre(condition: Callable[[], bool], *, timeout_s: float = 60.0) -
         await asyncio.sleep(0.2)
 
 
+async def _attendre_porte(
+    handle: Any, etape: str | None = None, *, timeout_s: float = 60.0
+) -> dict[str, str]:
+    """Attend la porte humaine ouverte (query ``porte_humaine``, D52/ADR-052)."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            porte = await handle.query("porte_humaine")
+        except Exception:  # workflow pas encore prêt ou fermé — on repolle
+            porte = None
+        if isinstance(porte, dict) and porte.get("id") and (
+            etape is None or porte.get("etape") == etape
+        ):
+            return porte
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"porte humaine non ouverte dans le délai (etape={etape})")
+        await asyncio.sleep(0.2)
+
+
+async def _decision(
+    client: Any, identifiant: str, signal_name: str, *, motif: str | None = None
+) -> None:
+    """Signale une décision humaine avec le ``gate_id`` de la porte ouverte (D52)."""
+    handle = client.get_workflow_handle(identifiant)
+    porte = await _attendre_porte(handle)
+    payload: dict[str, str] = {"gate_id": porte["id"]}
+    if motif is not None:
+        payload["motif"] = motif
+    await handle.signal(signal_name, payload)
+
+
 class _ExecuteurEchecCible:
     """Exécuteur factice déterministe — échecs **fonctionnels** ciblés (§8.1) et
     livrables versionnés (§8.3).
@@ -317,7 +348,7 @@ def test_echec_fonctionnel_analysis_bloque_puis_reprise_chaine_complete(
                 assert len(reprises) == 1 and reprises[0]["donnees"]["nature"] == "deblocage"
                 # La chaîne reprend — porte de delivery (ancre humaine D30), puis approbation.
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
-                await client.get_workflow_handle(identifiant).signal("approbation", {})
+                await _decision(client, identifiant, "approbation")
                 await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"  # D17
                 recettes = [
@@ -366,9 +397,9 @@ def test_boucle_correction_obligatoire_sans_porte_humaine(
                 # automatiques **précèdent** l'approbation humaine ; sur résultat valide la
                 # porte s'ouvre). Approbation en test, puis ancre humaine de delivery.
                 await _attendre(lambda: _nb_validations(racine, nom, Position.TEST) >= 2)
-                await client.get_workflow_handle(identifiant).signal("approbation", {})
+                await _decision(client, identifiant, "approbation")
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
-                await client.get_workflow_handle(identifiant).signal("approbation", {})
+                await _decision(client, identifiant, "approbation")
                 await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
                 # Séquence exacte — boucle une seule fois, retour obligatoire respecté.
@@ -427,7 +458,7 @@ def test_echec_fonctionnel_correction_bloque_puis_reprise_obligatoire(
                 # Retour en correction, rejeu (vert), puis retour obligatoire en test (§3.3).
                 await _attendre(lambda: ("correction", "test") in _deplacements(racine, nom))
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
-                await client.get_workflow_handle(identifiant).signal("approbation", {})
+                await _decision(client, identifiant, "approbation")
                 await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
         finally:
@@ -459,7 +490,7 @@ def test_circuit_reprise_delivery_approbation_puis_completed(
                 await _un_cycle(client)
                 # Chaîne jusqu'à la porte de delivery (ancre humaine D30), puis refus (§7.3).
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
-                await client.get_workflow_handle(identifiant).signal("refus", {})
+                await _decision(client, identifiant, "refus", motif="refus humain (§7.3)")
                 await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 contrat = _contrat_bloque(racine, nom)
                 assert contrat.position_pre_blocage is Position.DELIVERY  # ligne de table delivery
@@ -470,7 +501,7 @@ def test_circuit_reprise_delivery_approbation_puis_completed(
                 await _attendre(lambda: (racine / "states" / "delivery" / nom).is_dir())
                 assert ("blocked", "delivery") in _deplacements(racine, nom)  # D21 — inverse
                 # La porte rouvre — approbation → completed (D17 : le mouvement précède).
-                await client.get_workflow_handle(identifiant).signal("approbation", {})
+                await _decision(client, identifiant, "approbation")
                 await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
         finally:
@@ -510,7 +541,7 @@ def test_refus_en_test_bloque_arbitrage_73_et_livrables_remplaces(
                 # Suite verte en test (porte mixte — §7.2 : contrôles précèdent l'approbation).
                 await _attendre(lambda: _validation_pour(racine, nom, Position.TEST))
                 assert livrable.read_text(encoding="utf-8") == "# Livrable v1\n"  # v1 initial
-                await client.get_workflow_handle(identifiant).signal("refus", {})  # §7.3
+                await _decision(client, identifiant, "refus", motif="refus humain (§7.3)")  # §7.3
                 await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 contrat = _contrat_bloque(racine, nom)
                 # Arbitrage §7.3 — la position consignée est test, pas correction.
@@ -524,9 +555,9 @@ def test_refus_en_test_bloque_arbitrage_73_et_livrables_remplaces(
                 assert livrable.read_text(encoding="utf-8") == "# Livrable v2\n"  # remplacé
                 assert _nb_validations(racine, nom, Position.TEST) == 2  # journaux conservés (§8.3)
                 # La porte rouvre — approbation → delivery (ancre humaine), puis completed.
-                await client.get_workflow_handle(identifiant).signal("approbation", {})  # porte
+                await _decision(client, identifiant, "approbation")  # porte
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
-                await client.get_workflow_handle(identifiant).signal("approbation", {})  # ancre
+                await _decision(client, identifiant, "approbation")  # ancre
                 await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
         finally:
@@ -574,7 +605,7 @@ def test_absence_de_comptateur_deux_cycles_echec_bloque_reprise(
                 assert NatureIntention.REPRISE_BLOQUEE in [i.kind for i in _tick(racine)]
                 await _un_cycle(client)  # cycle 3 — second signal de reprise (même workflow)
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
-                await client.get_workflow_handle(identifiant).signal("approbation", {})
+                await _decision(client, identifiant, "approbation")
                 await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
                 # Séquence exacte — deux cycles complets, aucun comptateur nulle part (§8.2).
@@ -642,7 +673,7 @@ def test_blocage_global_jusqu_a_completion_puis_election(
                 # Cycle 1 — redémarrage défensif de f (aucun workflow ouvert).
                 await _un_cycle(client)
                 await _attendre(lambda: _validation_pour(racine, nom_f, Position.DELIVERY))
-                await client.get_workflow_handle(identifiant_f).signal("approbation", {})
+                await _decision(client, identifiant_f, "approbation")
                 await _attendre(lambda: (racine / "states" / "completed" / nom_f).is_dir())
                 # Projet libéré — le tick 2 élit g (§5.1 : seulement après f completed).
                 intentions = _tick(racine)

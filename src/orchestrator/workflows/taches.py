@@ -41,6 +41,23 @@ class ContexteValidation(BaseModel):
     exigences_gelees_requises: bool  # squelette : types test/delivery (§4.3)
 
 
+class PorteHumaine(BaseModel):
+    """Porte humaine ouverte à une étape (D52/ADR-052 — audit P1-05).
+
+    Identifiée par ``<étape>#<run_id>`` : le ``run_id`` est celui de la Recipe dont le
+    résultat a été validé (durable dans l'historique Temporal, identique au rejeu).
+    Une décision approbation/refus n'est consommée qu'à la porte ouverte dont l'``id``
+    correspond ; toute décision orpheline est sans effet et consignée rejetée.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str  # f"{etape}#{run_id}" — identifiant unique de la fenêtre de décision
+    etape: str  # Position.value
+    run_id: str
+    mode: Literal["humain", "mixte"]
+
+
 class ExecutionTask(BaseModel):
     """Un lancement porté par l'orchestrateur — §7.4/D39 pt 5.
 

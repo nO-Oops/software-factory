@@ -108,6 +108,11 @@ class LanceurTemporal(Protocol):
         """Adresse un signal au workflow ouvert ; ``False`` si aucun n'est ouvert."""
         ...
 
+    async def porte_humaine(self, slug: str, nom: str) -> dict[str, str] | None:
+        """Porte humaine actuellement ouverte (query Temporal — D52/ADR-052) ; ``None``
+        hors attente, si le workflow est fermé/inconnu ou si Temporal est injoignable."""
+        ...
+
     async def workflows_ouverts(self, slug: str) -> list[str]:
         """Identifiants des workflows encore ouverts pour ce projet — contrôle best
         effort avant une suppression de projet (visibilité Temporal, D39 pt 2)."""
@@ -152,6 +157,22 @@ class LanceurTemporalReel:
                 "signal « %s » non délivré sur %s (%s)", signal_name, nom, type(exc).__name__
             )
             return False
+
+    async def porte_humaine(self, slug: str, nom: str) -> dict[str, str] | None:
+        handle = self._client.get_workflow_handle(identifiant_workflow(slug, nom))
+        try:
+            resultat = await handle.query("porte_humaine")
+        except Exception as exc:  # fermé/inconnu/injoignable — pas de porte ouverte
+            logger.debug(
+                "query « porte_humaine » indisponible sur %s (%s)", nom, type(exc).__name__
+            )
+            return None
+        if not isinstance(resultat, dict):
+            return None
+        identifiant, etape = resultat.get("id"), resultat.get("etape")
+        if not isinstance(identifiant, str) or not isinstance(etape, str):
+            return None  # réponse inattendue — best effort, jamais un crash d'écran
+        return {str(cle): str(valeur) for cle, valeur in resultat.items()}
 
     async def workflows_ouverts(self, slug: str) -> list[str]:
         """Workflows Temporal encore ouverts pour ce projet (``<slug>::…``) — lecture de

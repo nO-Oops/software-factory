@@ -252,9 +252,10 @@ def _retour(
 
 
 async def _lanceur(request: Request) -> LanceurTemporal:
-    """Lanceur des signaux — injecté (tests via ``app.state.usine_lanceur``) ou Temporal
-    réel construit paresseusement. Les vues ne touchent jamais Temporal : seule une action
-    humaine (§7.3/§8.5) le fait, et un serveur injoignable produit un bandeau honnête —
+    """Lanceur injecté (tests via ``app.state.usine_lanceur``) ou Temporal réel construit
+    paresseusement. Seule la consultation des portes humaines (query ``porte_humaine``,
+    D52/ADR-052) et les actions humaines (§7.3/§8.5) le sollicitent, toujours en best
+    effort : un serveur injoignable produit un bandeau honnête ou aucune porte affichée —
     l'écran usine continue de fonctionner."""
     lanceur = getattr(request.app.state, "usine_lanceur", None)
     if lanceur is not None:
@@ -279,6 +280,80 @@ async def _delivre_signal(
     except Exception as exc:  # serveur injoignable — bandeau honnête, jamais un crash
         return False, f"Temporal injoignable — {type(exc).__name__} : {exc}"
     return delivered, None
+
+
+async def _porte_ouverte(
+    request: Request, slug: str, nom: str
+) -> dict[str, str] | None:
+    """Porte humaine actuellement ouverte pour une fonctionnalité (query Temporal,
+    D52/ADR-052) — best effort : ``None`` si aucun workflow, hors attente, lanceur sans
+    capacité de query ou Temporal injoignable. Jamais un crash de l'écran usine."""
+    try:
+        lanceur = await _lanceur(request)
+    except Exception as exc:
+        logger.debug("lanceur indisponible (%s)", type(exc).__name__)
+        return None
+    methode = getattr(lanceur, "porte_humaine", None)
+    if methode is None:
+        return None
+    try:
+        resultat = await methode(slug, nom)
+    except Exception as exc:
+        logger.debug("query de porte indisponible pour %s (%s)", nom, type(exc).__name__)
+        return None
+    if not isinstance(resultat, dict):
+        return None
+    identifiant, etape = resultat.get("id"), resultat.get("etape")
+    if not isinstance(identifiant, str) or not isinstance(etape, str):
+        return None
+    return {
+        "id": identifiant,
+        "etape": etape,
+        "run_id": str(resultat.get("run_id") or ""),
+        "mode": str(resultat.get("mode") or ""),
+    }
+
+
+async def _portes_ouvertes(
+    request: Request, slug: str, racine: Path
+) -> dict[str, dict[str, str]]:
+    """Portes humaines ouvertes des fonctionnalités en étapes d'exécution (D52)."""
+    portes: dict[str, dict[str, str]] = {}
+    for position in ETAPES_EXECUTION:
+        dossier = chemin_position(racine, position)
+        if not dossier.is_dir() or dossier.is_symlink():  # §11.3 — jamais suivi
+            continue
+        for chemin in sorted(dossier.iterdir(), key=lambda e: e.name):
+            if not chemin.is_dir() or chemin.is_symlink():
+                continue
+            porte = await _porte_ouverte(request, slug, chemin.name)
+            if porte is not None:
+                portes[chemin.name] = porte
+    return portes
+
+
+async def _verifier_porte(
+    request: Request, slug: str, racine: Path, nom: str, gate_id: str
+) -> tuple[dict[str, str] | None, str | None]:
+    """(porte, message d'erreur) — une décision n'est recevable que pour la porte
+    ouverte de l'étape où se trouve la fonctionnalité, avec son ``gate_id`` (D52)."""
+    try:
+        position, _ = localiser(racine, nom)
+    except FonctionnaliteIntrouvableError:
+        return None, f"« {nom} » introuvable dans toute position connue (§10.2)."
+    porte = await _porte_ouverte(request, slug, nom)
+    if porte is None:
+        return None, f"« {nom} » — aucune porte humaine ouverte, décision sans objet (D52)."
+    if porte.get("etape") != position.value:
+        return None, (
+            f"« {nom} » — porte ouverte pour l'étape « {porte.get('etape')} » mais "
+            f"fonctionnalité en « {position.value} » (D52)."
+        )
+    if not gate_id or gate_id != porte.get("id"):
+        return None, (
+            f"« {nom} » — décision orpheline : porte attendue « {porte.get('id')} » (D52)."
+        )
+    return porte, None
 
 
 async def _workflows_ouverts(request: Request, slug: str) -> list[str]:
@@ -374,7 +449,9 @@ def _derniers_verdicts(racine: Path) -> dict[tuple[str, str], list[dict[str, str
     return verdicts
 
 
-def _donnees_projet(racine: Path) -> dict[str, Any]:
+def _donnees_projet(
+    racine: Path, portes: dict[str, dict[str, str]] | None = None
+) -> dict[str, Any]:
     """État courant d'un projet lu depuis le filesystem (§9.1 — le filesystem fait
     autorité) : groupes par position avec leurs membres (verdicts READY recalculés D27,
     jamais stockés), totaux et constats persistants (D31). Partagé par l'écran usine
@@ -397,6 +474,9 @@ def _donnees_projet(racine: Path) -> dict[str, Any]:
                 if not verdict.admis:
                     motifs = list(verdict.motifs)
                     retournable = True  # §4.2/D14 — les non-admis sont retournables
+            porte = (portes or {}).get(nom)
+            if porte is not None and porte.get("etape") != position.value:
+                porte = None  # porte d'une autre étape — jamais proposée sur cette ligne
             membres.append(
                 {
                     "nom": nom,
@@ -404,8 +484,11 @@ def _donnees_projet(racine: Path) -> dict[str, Any]:
                     # D51/ADR-051 — verdicts de la dernière validation de l'étape
                     # courante (contrôles exécutés + appréciations à recueillir).
                     "criteres": verdicts.get((nom, position.value), []),
-                    # §7.2 — portes humaines : approbation/refus/arrêt proposés sur les
-                    # étapes d'exécution ; feedback honnête si aucun workflow n'est ouvert.
+                    # D52/ADR-052 — porte humaine ouverte (query Temporal) : seule
+                    # condition d'affichage des décisions approbation/refus.
+                    "porte": porte,
+                    # §7.2/§8.5 — arrêt proposé sur les étapes d'exécution (ordre global,
+                    # non lié à une porte).
                     "en_etape": position in ETAPES_EXECUTION,
                     "bloquee": position is Position.BLOCKED,  # §8.4 — reprise
                     "retournable": retournable,
@@ -475,7 +558,7 @@ def usine_tableau(request: Request) -> HTMLResponse:
 
 
 @router.get("/usine/{slug}/journal", response_model=None)  # union — doctrine V1
-def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectResponse:
+async def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectResponse:
     """Écran projet — plusieurs informations réunies sur une seule page : liste des
     états par position (portes humaines §7.2/§8.4 incluses), constats persistants
     (D31) et historique des modifications du projet (§12/D24 — mémoire indépendante,
@@ -501,12 +584,13 @@ def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectResponse
         }
         for evenement in reversed(evenements[-100:])  # les plus récents d'abord
     ]
+    portes = await _portes_ouvertes(request, slug, racine)
     return templates.TemplateResponse(
         request,
         "usine/projet.html",
         {
             "slug": slug,
-            "projet": _donnees_projet(racine),
+            "projet": _donnees_projet(racine, portes),
             "lignes": lignes,
             # Bandeaux après 303 (pattern V1 — formulaires utilisables sans JavaScript).
             "info": request.query_params.get("info"),
@@ -519,53 +603,68 @@ def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectResponse
 
 
 @router.post("/usine/{slug}/{nom}/approbation")
-async def approbation(request: Request, slug: str, nom: str) -> RedirectResponse:
-    """§7.3 — approbation du résultat global de la tâche : signal au workflow ouvert,
-    puis décision consignée aux journaux (§12 — D16 : aucune identité d'acteur).
-
-    Le signal précède la consignation (miroir du refus) : une approbation ne s'applique
-    qu'à une porte ouverte — sans workflow ouvert, aucune entrée fantôme n'est écrite."""
+async def approbation(
+    request: Request, slug: str, nom: str, gate_id: str = Form("")
+) -> RedirectResponse:
+    """§7.3 — approbation du résultat global d'une porte ouverte (D52/ADR-052) : la
+    décision doit porter le ``gate_id`` de la porte courante (étape + run) ; sans porte
+    ouverte ou avec un identifiant divergent, aucun signal n'est émis et rien n'est
+    consigné. Signal au workflow, puis décision consignée (§12 — D16 sans acteur)."""
 
     def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
         """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
         return _retour(message, erreur=erreur, projet=slug)
 
-    delivered, erreur = await _delivre_signal(request, slug, nom, "approbation", {})
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour_projet(
+            f"« {nom} » non approuvée — projet « {slug} » absent du registre (D44).",
+            erreur=True,
+        )
+    porte, motif_refus = await _verifier_porte(request, slug, racine, nom, gate_id)
+    if porte is None:
+        return _retour_projet(motif_refus or "décision sans porte ouverte (D52).", erreur=True)
+    delivered, erreur = await _delivre_signal(
+        request, slug, nom, "approbation", {"gate_id": porte["id"]}
+    )
     if erreur is not None:
         return _retour_projet(f"approbation de « {nom} » impossible — {erreur}", erreur=True)
     if not delivered:
         return _retour_projet(
-            f"« {nom} » — aucun workflow ouvert, rien à approuver (§6.3 d).", erreur=True
-        )
-    reglages = _reglages_factory()
-    racine = _racine_projet(reglages, slug)
-    if racine is None:  # registre modifié entre-temps — traçabilité impossible, bandeau honnête
-        return _retour_projet(
-            f"« {nom} » approuvé mais journal inaccessible (projet absent du registre).",
-            erreur=True,
+            f"« {nom} » — porte fermée entre-temps, rien à approuver (§6.3 d).", erreur=True
         )
     try:
         EcrivainJournal(racine).consigner(
-            CategorieJournal.DECISIONS_HUMAINES, nom, decision="approbation"
+            CategorieJournal.DECISIONS_HUMAINES,
+            nom,
+            decision="approbation",
+            gate_id=porte["id"],
+            etape=porte["etape"],
+            run_id=porte["run_id"],
         )  # clé distincte de « deblocage » — détection passe 6 du scanner inchangée
     except (OSError, StorageError) as exc:
         return _retour_projet(
             f"« {nom} » approuvé mais décision non consignée — journal : {exc}", erreur=True
         )
     return _retour_projet(
-        f"« {nom} » approuvé — décision consignée (§7.3/§12), le workflow continue."
+        f"« {nom} » approuvé — porte {porte['id']} (D52), le workflow continue."
     )
 
 
 @router.post("/usine/{slug}/{nom}/refus")
 async def refus(
-    request: Request, slug: str, nom: str, motif: str = Form(...), observations: str = Form("")
+    request: Request,
+    slug: str,
+    nom: str,
+    motif: str = Form(...),
+    observations: str = Form(""),
+    gate_id: str = Form(""),
 ) -> RedirectResponse:
-    """§7.3 — refus : motif consigné aux journaux et observations conservées (D24/D16),
-    puis signal au workflow → ``blocked`` avec position pré-blocage (D21).
-
-    Le signal précède la consignation : un refus ne s'applique qu'à une porte ouverte —
-    sans workflow ouvert, aucune entrée fantôme n'est écrite (bandeau honnête)."""
+    """§7.3 — refus d'une porte ouverte (D52/ADR-052) : le ``gate_id`` doit correspondre
+    à la porte ouverte de l'étape courante ; sinon aucun signal et aucune consignation.
+    Motif consigné et observations conservées (D24/D16), puis signal → ``blocked``
+    avec position pré-blocage (D21)."""
 
     def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
         """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
@@ -573,21 +672,27 @@ async def refus(
 
     if not motif.strip():
         return _retour_projet("refus sans motif — le §7.3 exige un motif consigné.", erreur=True)
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour_projet(
+            f"« {nom} » non refusée — projet « {slug} » absent du registre (D44).", erreur=True
+        )
+    porte, motif_refus = await _verifier_porte(request, slug, racine, nom, gate_id)
+    if porte is None:
+        return _retour_projet(motif_refus or "décision sans porte ouverte (D52).", erreur=True)
     delivered, erreur = await _delivre_signal(
-        request, slug, nom, "refus", {"motif": motif.strip()}
+        request,
+        slug,
+        nom,
+        "refus",
+        {"motif": motif.strip(), "gate_id": porte["id"]},
     )
     if erreur is not None:
         return _retour_projet(f"refus de « {nom} » impossible — {erreur}", erreur=True)
     if not delivered:
         return _retour_projet(
-            f"« {nom} » — aucun workflow ouvert, rien à refuser (§6.3 d).", erreur=True
-        )
-    reglages = _reglages_factory()
-    racine = _racine_projet(reglages, slug)
-    if racine is None:  # registre modifié entre-temps — tracé impossible, bandeau honnête
-        return _retour_projet(
-            f"« {nom} » refusé mais journal inaccessible (projet absent du registre).",
-            erreur=True,
+            f"« {nom} » — porte fermée entre-temps, rien à refuser (§6.3 d).", erreur=True
         )
     try:
         EcrivainJournal(racine).consigner(
@@ -595,12 +700,18 @@ async def refus(
             nom,
             motif=motif.strip(),
             observations=observations.strip() or None,  # D16 — aucune identité d'acteur
+            gate_id=porte["id"],
+            etape=porte["etape"],
+            run_id=porte["run_id"],
         )
     except (OSError, StorageError) as exc:
         return _retour_projet(
             f"« {nom} » refusé mais motif non consigné — journal : {exc}", erreur=True
         )
-    return _retour_projet(f"« {nom} » refusé — motif consigné (§7.3), workflow en blocked (D21).")
+    return _retour_projet(
+        f"« {nom} » refusé — porte {porte['id']} (D52), motif consigné (§7.3), "
+        "workflow en blocked (D21)."
+    )
 
 
 @router.post("/usine/{slug}/{nom}/arret")

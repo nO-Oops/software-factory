@@ -24,6 +24,7 @@ la fonctionnalité était en ``blocked``.
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -31,8 +32,14 @@ from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from orchestrator.features.positions import Position
-    from orchestrator.workflows.activites import move_folder, run_recipe, validate_step
-    from orchestrator.workflows.taches import DonneesLancement
+    from orchestrator.journal.evenements import CategorieJournal
+    from orchestrator.workflows.activites import (
+        journal_write,
+        move_folder,
+        run_recipe,
+        validate_step,
+    )
+    from orchestrator.workflows.taches import DonneesLancement, PorteHumaine
 
 # Rejeu technique (§8.1 — « retry Temporal dans l'étape ») : la borne n'est pas un
 # comptateur de tentatives (§8.2 — aucun compteur métier), les erreurs non rejouables
@@ -53,8 +60,8 @@ class FeatureWorkflow:
     abandonnée après terminaison normale d'une Recipe en cours)."""
 
     def __init__(self) -> None:
-        self._approbation = False
-        self._refus = False
+        self._porte: PorteHumaine | None = None  # porte humaine ouverte (D52/ADR-052)
+        self._decisions: list[dict[str, str]] = []  # signaux de porte reçus — jamais appliqués
         self._reprise: str | None = None  # intent_id — consumé à l'attente bloquée
         self._annulation = False
         self._arret = False
@@ -64,11 +71,23 @@ class FeatureWorkflow:
 
     @workflow.signal
     async def approbation(self, payload: dict[str, str] | None = None) -> None:
-        self._approbation = True
+        # D52/ADR-052 — une décision est rattachée à une porte par son gate_id ; elle
+        # n'est jamais appliquée au seul motif qu'un signal est arrivé.
+        donnees = payload or {}
+        self._decisions.append(
+            {"decision": "approbation", "gate_id": donnees.get("gate_id", "")}
+        )
 
     @workflow.signal
     async def refus(self, payload: dict[str, str] | None = None) -> None:
-        self._refus = True
+        donnees = payload or {}
+        self._decisions.append(
+            {
+                "decision": "refus",
+                "gate_id": donnees.get("gate_id", ""),
+                "motif": donnees.get("motif", ""),
+            }
+        )
 
     @workflow.signal
     async def reprise(self, payload: dict[str, str] | None = None) -> None:
@@ -85,6 +104,55 @@ class FeatureWorkflow:
     @workflow.signal
     async def desactivation(self, payload: dict[str, str] | None = None) -> None:
         self._desactivation = (payload or {}).get("intent_id") or "sans-intent"
+
+    # -- Porte humaine : interrogation, rejets (D52/ADR-052) -----------------------
+
+    @workflow.query
+    def porte_humaine(self) -> dict[str, str] | None:
+        """Porte humaine actuellement ouverte (query Temporal) — ``None`` hors attente.
+
+        L'interface n'affiche approbation/refus que si cette porte est ouverte et
+        transmet son ``id`` en ``gate_id`` du signal."""
+        return self._porte.model_dump(mode="json") if self._porte is not None else None
+
+    def _decision_porte(self) -> dict[str, str] | None:
+        if self._porte is None:
+            return None
+        for decision in self._decisions:
+            if decision.get("gate_id") == self._porte.id:
+                return decision
+        return None
+
+    def _decisions_hors_porte(self) -> list[dict[str, str]]:
+        """Extrait les décisions qui ne visent pas la porte ouverte (ou aucune porte)."""
+        if self._porte is None:
+            rejets = list(self._decisions)
+            self._decisions.clear()
+            return rejets
+        rejets = [d for d in self._decisions if d.get("gate_id") != self._porte.id]
+        self._decisions = [d for d in self._decisions if d.get("gate_id") == self._porte.id]
+        return rejets
+
+    async def _consigner_rejets(
+        self, slug: str, nom: str, rejets: list[dict[str, str]]
+    ) -> None:
+        """Décisions orphelines — sans effet, consignées rejetées (D24/D52, §12)."""
+        for rejet in rejets:
+            donnees: dict[str, Any] = {
+                "decision": f"{rejet.get('decision', 'decision')}_rejetee",
+                "motif": "porte absente ou obsolète (D52)",
+                "gate_id": rejet.get("gate_id", ""),
+                "etape_courante": self._porte.etape if self._porte is not None else "",
+                "porte_courante": self._porte.id if self._porte is not None else "",
+            }
+            if rejet.get("motif"):
+                donnees["motif_refus"] = rejet["motif"]
+            await workflow.execute_activity(
+                journal_write,
+                args=[slug, CategorieJournal.DECISIONS_HUMAINES.value, nom, donnees],
+                start_to_close_timeout=_TIMEOUT_COURT,
+                retry_policy=_REESSAI_TECHNIQUE,
+            )
 
     # -- Déroulé -----------------------------------------------------------------
 
@@ -122,6 +190,10 @@ class FeatureWorkflow:
             if self._arret:  # §8.5 — arrêt demandé : rejeu complet de l'étape (interdiction 5)
                 self._arret = False
                 continue
+
+            # D52/ADR-052 — décisions reçues hors porte (pendant une Recipe, un blocage
+            # ou une étape automatique) : sans effet, consignées rejetées.
+            await self._consigner_rejets(slug, nom, self._decisions_hors_porte())
 
             resultat = await workflow.execute_activity(
                 run_recipe,
@@ -179,23 +251,50 @@ class FeatureWorkflow:
 
             # Portes humaines (matrice §7.2 — l'ancre de delivery est humaine, D30) :
             # sur résultat valide uniquement (§7.2/§7.3 — l'appréciation porte sur le
-            # résultat global) ; attente durable sur signaux, l'annulation interrompt.
+            # résultat global). D52/ADR-052 — la porte est identifiée par étape#run_id ;
+            # seules les décisions portant son gate_id sont consommées, les autres sont
+            # rejetées et consignées.
             if validation["mode"] in ("humain", "mixte"):
-                await workflow.wait_condition(
-                    lambda: self._approbation or self._refus or self._annulation
+                self._porte = PorteHumaine(
+                    id=f"{position.value}#{resultat['run_id']}",
+                    etape=position.value,
+                    run_id=str(resultat["run_id"]),
+                    mode=validation["mode"],
                 )
+                await self._consigner_rejets(slug, nom, self._decisions_hors_porte())
+                while self._decision_porte() is None and not self._annulation:
+                    await workflow.wait_condition(
+                        lambda: self._annulation or bool(self._decisions)
+                    )
+                    if self._annulation:
+                        break
+                    if self._decision_porte() is None:
+                        await self._consigner_rejets(
+                            slug, nom, self._decisions_hors_porte()
+                        )
                 if self._annulation:  # §4.5 — annulation depuis la porte humaine
+                    self._porte = None
+                    self._decisions.clear()
                     await self._deplacer(slug, nom, Position.CANCELLED)
                     return "cancelled"
-
-            if self._refus:  # §7.3/§7.4 — refus humain → blocked (ORIGINES_BLOCAGE, D21)
-                self._refus = False
-                self._approbation = False
-                if await self._bloquer_et_attendre(slug, nom, position, "refus humain (§7.4)"):
-                    return "cancelled"
-                continue
-
-            self._approbation = False  # porte consommée — la suivante repart proprement
+                decision = self._decision_porte()
+                if decision is None:  # défense — la boucle ne sort que sur décision/annulation
+                    raise ApplicationError(
+                        "attente de porte humaine terminée sans décision (D52)",
+                        non_retryable=True,
+                    )
+                self._decisions.remove(decision)
+                self._porte = None
+                # Doublons de la même porte / décisions orphelines arrivés pendant
+                # l'attente : rejetés et consignés (jamais reportés sur la porte suivante).
+                await self._consigner_rejets(slug, nom, list(self._decisions))
+                self._decisions.clear()
+                if decision["decision"] == "refus":  # §7.3/§7.4 — refus humain → blocked (D21)
+                    if await self._bloquer_et_attendre(
+                        slug, nom, position, "refus humain (§7.4)"
+                    ):
+                        return "cancelled"
+                    continue
 
             if position is Position.DELIVERY:  # D17/§7.4 — le mouvement précède la clôture
                 await self._deplacer(slug, nom, Position.COMPLETED)  # ancre humaine (D30)
@@ -242,7 +341,10 @@ class FeatureWorkflow:
         émise que depuis cette position, §8.4) — ne peut plus être avalé par la
         fenêtre d'entrée dans l'attente durable."""
         self._reprise = None  # signaux antérieurs au blocage périmés (D21)
+        self._porte = None  # aucune porte ouverte en blocked (D52)
         await self._deplacer(slug, nom, Position.BLOCKED, raison=raison)
+        # Décisions de porte reçues pendant le mouvement : sans effet, consignées rejetées.
+        await self._consigner_rejets(slug, nom, self._decisions_hors_porte())
         await workflow.wait_condition(lambda: self._reprise is not None or self._annulation)
         if self._annulation:  # §4.5 — annulation depuis blocked : l'arrêt global est levé
             await self._deplacer(slug, nom, Position.CANCELLED)

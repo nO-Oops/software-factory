@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.28,
-  les décisions D45/D46/D47/D48/D49/D50/D51 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.29,
+  les décisions D45/D46/D47/D48/D49/D50/D51/D52 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.28) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.29) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D51** (`docs/adr/ADR-039-*.md` … `ADR-051-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D51 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D52** (`docs/adr/ADR-039-*.md` … `ADR-052-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D52 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.28) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.29) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-051 ; code livré 0.2.0 (`src/orchestrator/`, 849 tests passés + 1 skip documenté).
+  ADR-039 à ADR-052 ; code livré 0.2.0 (`src/orchestrator/`, 861 tests passés + 1 skip documenté).
 
 ---
 
@@ -495,6 +495,15 @@ métier (les portes humaines ne sont pas bornées ; seule l'attente d'une Recipe
   production) ; les tests d'intégration isolent leur simulation sur une file propre
   (`software-factory-it-*`). La séquentialité par projet (§5.1) est structurelle (règle d'élection
   filesystem §6.2.7 + garde au lancement), pas portée par les files.
+- **Portes humaines identifiées par étape et par run** (D52/ADR-052, §7.3) : la porte ouverte
+  porte un identifiant `id = "<étape>#<run_id>"` (run de la Recipe dont le résultat a été validé)
+  et un modèle gelé `PorteHumaine` (`id`, `etape`, `run_id`, `mode`), exposé aux interfaces par la
+  query Temporal `porte_humaine` (méthode `porte_humaine` du lanceur, best effort → `None`). Les
+  signaux `approbation` et `refus` portent `gate_id` et ne sont consommés que s'il égale la porte
+  ouverte ; toute décision orpheline (sans `gate_id`, porte close/ancienne, doublon, arrivée hors
+  porte) est sans effet et consignée rejetée (`journal_write`, catégorie Décisions humaines,
+  `motif` = porte absente ou obsolète). Les ordres globaux — `annulation`, `arret`,
+  `desactivation` — restent non liés à une porte (`reprise` reste portée par son `intent_id`).
 
 ### 7.2 Déroulé nominal d'un workflow
 
@@ -536,6 +545,13 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
   appréciations incompatibles avec le mode automatique refusées au chargement) ; dimensions du
   squelette retenues pour les seuls modes humain/mixte ; verdicts journalisés (`criteres`,
   `controles_en_echec`, `motif_echec`) et affichés à la porte humaine de l'écran projet.
+- **Portes humaines identifiées par étape et par run** (D52/ADR-052, §7.3) : la porte est posée
+  après un verdict déterministe valide en modes `humain`/`mixte` et porte
+  `id = "<étape>#<run_id>"` ; elle est fermée dès la décision consommée, avant tout mouvement, et
+  remise à `None` au blocage ou à l'annulation ; les signaux `approbation` / `refus` portent
+  `gate_id` — une décision orpheline (sans `gate_id`, porte close/ancienne, doublon) est sans
+  effet et consignée rejetée ; `annulation` interrompt l'attente de porte sans `gate_id` ;
+  l'écran projet n'affiche approbation/refus que si la porte est ouverte.
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -583,6 +599,22 @@ preuve/motif, `requires_human` mis en évidence, zéro JS). Aucun critère méti
 catalogue initial formalise les deux contrôles existants (`livrable_present`,
 `exigences_gelees_lisibles`) ; tout ajout est une décision propriétaire (moteur dédié).
 
+**Portes humaines identifiées par étape et par run (27 décembre 2026 — D52/ADR-052, audit
+P1-05)** : la porte humaine est un modèle gelé `PorteHumaine` (`id = "<étape>#<run_id>"`,
+`etape`, `run_id`, `mode`) porté par `FeatureWorkflow` après un verdict déterministe valide,
+uniquement en modes `humain` et `mixte` ; consommée, elle est fermée avant tout mouvement et
+systématiquement remise à `None` au blocage et à l'annulation. Le lanceur expose
+`porte_humaine(slug, nom)` (query Temporal `porte_humaine`, `None` best effort hors porte) ; les
+routes `POST approbation` / `refus` vérifient la porte et le `gate_id` soumis avant d'émettre le
+signal (aucune porte, porte d'une autre étape ou `gate_id` divergent → refus sans signal ni
+consignation) et consignent la décision avec `gate_id`, `etape` et `run_id` (`DECISIONS_HUMAINES` ;
+`REFUS_ET_MOTIFS` pour un refus). Toute décision orpheline reçue par le workflow est sans effet
+et consignée rejetée (`approbation_rejetee` / `refus_rejete`, `motif`, `gate_id`,
+`etape_courante`, `porte_courante`) par `journal_write` — journal d'abord (D24). L'écran projet
+rend approbation/refus seulement si la porte est ouverte, avec la mention « porte ouverte —
+étape · run », le champ caché `gate_id` et « Aucune porte humaine ouverte » sinon (l'arrêt
+reste proposé sur les étapes d'exécution).
+
 ### 7.4 Structure de la tâche d'exécution (solde §6.2/D35)
 
 Côté orchestrateur, un lancement est porté par une `ExecutionTask` (`workflows/taches.py`) :
@@ -596,7 +628,10 @@ exigences gelées — D50/ADR-050, D51/ADR-051), `executer` (identité D38 : `fa
 début/fin, type de terminaison. Elle est sérialisée dans les événements critiques « Démarrage et
 fin des exécutions » (§12/D25) et dans `runs/<run-id>.json` (suivi technique, D43). C'est la
 structure que le §6.2 renvoyait à la conception technique ; elle ne touche pas au contrat
-`feature.yaml` (liste close, D23).
+`feature.yaml` (liste close, D23). L'état de workflow associé aux portes humaines est un
+`PorteHumaine` gelé (D52/ADR-052) : `id = "<étape>#<run_id>"`, `etape`, `run_id`, `mode`
+(`humain` | `mixte`) — identité dérivée du `run_id` de la Recipe validée, donc stable au rejeu
+Temporal et distincte à chaque réexécution de l'étape.
 
 L'exécuteur reçoit de `run_recipe` les paramètres : `reference`, `racine_recettes` (stock
 atelier, D46 — épinglé au lancement), `borne_execution_s`, `grace_period_s`. Le faux-exécuteur
@@ -873,8 +908,8 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 849 tests passés + 1 skip documenté (850 collectés ; 34 modules de tests),
-  `ruff check src tests scripts` et `mypy src` (48 fichiers) propres.
+- **État 0.2.0** : 861 tests passés + 1 skip documenté (862 collectés ; 34 modules de tests),
+  `ruff check src tests scripts` et `mypy src` (49 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
   défauts + projets (`tests/test_configuration_v2.py`), routage du succès `test` et repli
@@ -900,6 +935,13 @@ auparavant définies mais non consommées).
   des contextes absent/invalide/incohérent (`tests/test_workflows_activites.py`) ;
   transmission verbatim par le workflow (`tests/test_workflows_feature.py`) ; empreinte du
   manifeste au lancement et meilleur effort sans stock (`tests/test_executeur_goose.py`).
+- **Portes humaines (D52/ADR-052)** : `PorteHumaine` gelée et contrat clos
+  (`tests/test_workflows_taches.py`) ; approbation pendant une Recipe sans effet, deux portes
+  successives à `gate_id` distincts, refus puis reprise avec nouvelle porte, annulation sans
+  `gate_id` (`tests/test_workflows_feature.py`) ; approbation sans porte ouverte / `gate_id`
+  divergent / porte d'une autre étape refusée sans signal ni journal, affichage conditionnel
+  (`tests/test_web_usine.py`) ; approbation orpheline sans effet puis porte réelle sur serveur
+  Temporal réel (`tests/test_temporal_integration.py`, `tests/test_reprises_integration.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -964,7 +1006,10 @@ workflow, verdict figé, graphe relu à la borne, empreinte best effort — spé
 **D51/ADR-051** — §7.1, §7.2, §7.3 et §7.4 complétés (critères structurés en deux natures,
 catalogue fermé des contrôles déterministes avec preuves, verdict par critère, plancher distinct
 des critères, configuration `controles`/`appreciations`, journal structuré et affichage à la porte
-humaine — spécification rév. 0.28).
+humaine — spécification rév. 0.28) ; **D52/ADR-052** — §7.1, §7.2, §7.3 et §7.4 complétés (portes
+humaines identifiées par étape et par run : `PorteHumaine`, query `porte_humaine`, `gate_id` dans
+les signaux, décisions orphelines rejetées et consignées, ordres globaux inchangés, interface
+conditionnelle — spécification rév. 0.29).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -999,7 +1044,9 @@ humaine — spécification rév. 0.28).
    P1-03 clos) ; spécification rév. 0.27. **D51/ADR-051** — critères de validation structurés et
    évalués critère par critère (catalogue fermé des contrôles, appréciations `requires_human`,
    verdicts motivés avec preuve, configuration `controles`/`appreciations`, P1-04 clos) ;
-   spécification rév. 0.28.
+   spécification rév. 0.28. **D52/ADR-052** — portes humaines identifiées par étape et par run
+   (`PorteHumaine`, query `porte_humaine`, `gate_id` dans les signaux, décisions orphelines
+   rejetées et consignées, interface conditionnelle, P1-05 clos) ; spécification rév. 0.29.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran
