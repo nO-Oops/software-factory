@@ -13,6 +13,7 @@ instructions: |
   ## Paramètres d'entrée
 
   Contexte du projet : {{ project_context }}
+  Dépôt de l'application : {{ repository_path }}
   Périmètre demandé : {{ scope }}
   Livrables des étapes précédentes : {{ upstream_artifacts }}
 
@@ -49,17 +50,21 @@ prompt: |
 parameters:
 - key: repository_path
   input_type: string
-  requirement: required
+  requirement: optional
+  default: ""
   description: Chemin du dépôt ou de l'espace de travail de l'application.
 - key: project_context
   input_type: string
   requirement: optional
+  default: ""
   description: Objectifs, utilisateurs, périmètre et contexte du projet.
 - key: scope
   input_type: string
   requirement: optional
+  default: ""
   description: Travail précis ou limites de cette sous-tâche.
 - key: upstream_artifacts
   input_type: string
   requirement: optional
+  default: ""
   description: Décisions et livrables utiles des étapes précédentes.

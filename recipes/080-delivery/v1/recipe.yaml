@@ -99,17 +99,11 @@ parameters:
   requirement: optional
   default: ""
   description: Décisions et livrables utiles des étapes précédentes.
-- key: constraints
+- key: repository_path
   input_type: string
   requirement: optional
   default: ""
-  description: Contraintes technologiques, de sécurité, réglementaires, budgétaires ou opérationnelles.
-- key: execution_mode
-  input_type: string
-  requirement: optional
-  default: ""
-  description: Utiliser « guidé » pour demander une validation entre les étapes ou « autonome » pour les
-    tâches autorisées ; les autorisations de sécurité restent obligatoires.
+  description: Chemin du dépôt ou de l'espace de travail de l'application.
 
 activities:
   - message - **Étape DELIVERY** - Préparer une version vérifiée et exploitable, puis transmettre l'application et les connaissances nécessaires à son exploitation.'

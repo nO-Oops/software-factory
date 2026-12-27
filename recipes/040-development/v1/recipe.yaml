@@ -88,6 +88,11 @@ parameters:
   requirement: optional
   default: ""
   description: Décisions et livrables utiles des étapes précédentes.
+- key: repository_path
+  input_type: string
+  requirement: optional
+  default: ""
+  description: Chemin du dépôt ou de l'espace de travail de l'application.
 
 activities:
   - message - **Étape DEVELOPMENT** - Implémenter les spécifications et l'architecture approuvées par incréments

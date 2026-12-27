@@ -47,12 +47,15 @@ parameters:
 - key: project_context
   input_type: string
   requirement: optional
+  default: ""
   description: Objectifs, utilisateurs, périmètre et contexte du projet.
 - key: scope
   input_type: string
   requirement: optional
+  default: ""
   description: Travail précis ou limites de cette sous-tâche.
 - key: upstream_artifacts
   input_type: string
   requirement: optional
+  default: ""
   description: Décisions et livrables utiles des étapes précédentes.
