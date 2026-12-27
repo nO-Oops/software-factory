@@ -68,6 +68,11 @@
               {% if f.motifs %}
               <ul class="motifs">{% for m in f.motifs %}<li>{{ m }}</li>{% endfor %}</ul>
               {% endif %}
+              {#- Motif du blocage (D21/D55/ADR-055) — étape pré-blocage et raison visible
+                  sur la carte de la fonctionnalité bloquée. -#}
+              {% if f.bloquee and (f.pre_blocage or f.raison_blocage) %}
+              <span class="text-xs text-orange">{% if f.pre_blocage %}pré-blocage : {{ f.pre_blocage }}{% if f.raison_blocage %} — {% endif %}{% endif %}{{ f.raison_blocage }}</span>
+              {% endif %}
               {#- Verdicts de validation critère par critère (D51/ADR-051) — les
                   appréciations humaines (requires_human) sont signalées avant décision. -#}
               {% if f.criteres %}

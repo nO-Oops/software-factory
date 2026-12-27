@@ -28,6 +28,7 @@ from orchestrator.features.graph import (
 from orchestrator.features.mouvements import (
     FonctionnaliteIntrouvableError,
     MouvementRefuseError,
+    RepriseEtapeDesactiveeError,
     VerrouIndisponibleError,
     deplacer_vers,
     localiser,
@@ -226,6 +227,40 @@ def test_sortie_blocked_contrat_invalide_refuse(tmp_path: Path) -> None:
     (dossier / FICHIER_CONTRAT).write_text("description: [non fermé\n", encoding="utf-8")
     with pytest.raises(MouvementRefuseError, match="illisible ou non conforme"):
         deplacer_vers(racine, "casse", Position.TEST, ARCS_DEFAUT)
+
+
+# -- D55/ADR-055 — sortie de blocked refusée si l'étape pré-blocage est désactivée ----------
+
+
+def test_sortie_blocked_etape_pre_blocage_desactivee_refusee(tmp_path: Path) -> None:
+    # §3.6/D21 : la position cible doit figurer dans le graphe effectif ; désactivée
+    # ⇒ aucun mouvement, le dossier demeure en blocked avec sa position consignée intacte.
+    racine = _racine(tmp_path)
+    dossier = _bloquer(racine, "fonctionnalite", Position.TEST)
+    actives = frozenset(ETAPES_EXECUTION) - {Position.TEST}
+
+    with pytest.raises(RepriseEtapeDesactiveeError, match="désactivée"):
+        deplacer_vers(
+            racine, "fonctionnalite", Position.TEST, ARCS_DEFAUT, etapes_activees=actives
+        )
+
+    assert dossier.is_dir()  # rien n'a bougé — aucun déplacement hors de blocked
+    document = decharger((dossier / FICHIER_CONTRAT).read_text(encoding="utf-8"))
+    assert document.position_pre_blocage is Position.TEST  # consignée, non consommée
+
+
+def test_sortie_blocked_etape_pre_blocage_active_permise(tmp_path: Path) -> None:
+    racine = _racine(tmp_path)
+    _bloquer(racine, "fonctionnalite", Position.TEST)
+
+    assert deplacer_vers(
+        racine,
+        "fonctionnalite",
+        Position.TEST,
+        ARCS_DEFAUT,
+        etapes_activees=frozenset(ETAPES_EXECUTION),  # étape réactivée
+    ) is Position.TEST
+    assert (racine / "states" / "test" / "fonctionnalite").is_dir()
 
 
 # ---------------------------------------------------------------------------

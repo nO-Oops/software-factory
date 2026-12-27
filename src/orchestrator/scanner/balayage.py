@@ -173,7 +173,12 @@ def _ecrire_curseur(racine: Path, octets: int, tick_id: str) -> None:
 # Constats — catégories §12 (ensemble clos, D31 point 5) et écriture
 # ---------------------------------------------------------------------------
 
-_PREFIXES_REFUS = ("nom-invalide:", "jumeaux:", "non-admis:")
+_PREFIXES_REFUS = (
+    "nom-invalide:",
+    "jumeaux:",
+    "non-admis:",
+    "reprise-etape-desactivee:",  # D55/ADR-055 — reprise non admise, motif au journal
+)
 _PREFIXES_DEPLACEMENTS = ("deplacement-manuel:",)
 
 #: Constats de la réconciliation au redémarrage (D54/ADR-054) : posés et résolus par
@@ -497,6 +502,20 @@ def balayer_projet(
         document, _ = _lire_contrat(bloques[nom])
         if document is None or document.position_pre_blocage is None:
             continue  # invariants §9.4 déjà constatés (passe 4) — pas de reprise sans position
+        if document.position_pre_blocage not in workflow.etapes_activees:
+            # D55/ADR-055 (§3.6/D21) — étape pré-blocage désactivée : reprise non admise,
+            # aucune intention n'est émise ; l'autorisation reste non soldée et la
+            # reprise sera émise à la réactivation de l'étape. Le motif est affiché
+            # (constat persistant D31, résolu automatiquement à la réactivation).
+            constater(
+                f"reprise-etape-desactivee:{nom}",
+                nom,
+                "autorisation de reprise en attente — étape pré-blocage "
+                f"« {document.position_pre_blocage.value} » désactivée dans la "
+                "configuration effective : reprise non admise (§3.6/D21), "
+                "dossier maintenu en blocked",
+            )
+            continue
         emettre_intention(
             nouvelle_intention(
                 projet_id,

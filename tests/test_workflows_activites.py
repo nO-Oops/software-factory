@@ -153,6 +153,63 @@ def test_move_folder_sans_gel_hors_analysis(projet: tuple[Path, Settings]) -> No
     assert gels == []  # aucun gel hors analysis (D41)
 
 
+# -- D55/ADR-055 — sortie de blocked : configuration effective relue à la borne ---------
+
+
+def _bloquer_f(racine: Path, pre_blocage: Position) -> Path:
+    dossier = racine / "states" / "blocked" / "f"
+    (racine / "states" / "ready" / "f").rename(dossier)
+    (dossier / "feature.yaml").write_text(
+        serialiser(
+            FeatureYaml(
+                description="d",
+                criteres_acceptation=["c"],
+                position_pre_blocage=pre_blocage,
+            )
+        ),
+        encoding="utf-8",
+    )
+    return dossier
+
+
+def test_move_folder_sortie_blocked_etape_desactivee_refusee(
+    projet: tuple[Path, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # P0-03 — l'étape pré-blocage est désactivée dans la configuration effective :
+    # le mouvement est refusé (type dédié, non rejouable) avant tout rename, le
+    # dossier reste en blocked et aucun déplacement n'est consigné.
+    racine, _ = projet
+    dossier = _bloquer_f(racine, Position.ANALYSIS)
+    surcharges = SurchargesProjet(
+        enabled_steps=[e for e in ETAPES_EXECUTION if e is not Position.ANALYSIS]
+    )
+    reglages = Settings(
+        factory=FactorySettings(
+            projets={"demo": ProjetInscrit(root=racine, surcharges=surcharges)}
+        )
+    )
+    monkeypatch.setattr(activites, "_reglages_factory", lambda: reglages.factory)
+
+    with pytest.raises(ApplicationError) as excinfo:
+        asyncio.run(activites.move_folder("demo", "f", Position.ANALYSIS.value))
+
+    assert excinfo.value.type == activites.TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE
+    assert excinfo.value.non_retryable is True
+    assert "désactivée" in excinfo.value.message and "analysis" in excinfo.value.message
+    assert dossier.is_dir()  # aucun déplacement hors de blocked
+    assert [e for e in _journal(racine) if e["categorie"] == "Déplacements de dossiers"] == []
+
+
+def test_move_folder_sortie_blocked_etape_active_permise(projet: tuple[Path, Settings]) -> None:
+    racine, _ = projet
+    _bloquer_f(racine, Position.ANALYSIS)
+
+    resultat = asyncio.run(activites.move_folder("demo", "f", Position.ANALYSIS.value))
+
+    assert resultat == {"source": "blocked", "cible": "analysis"}
+    assert (racine / "states" / "analysis" / "f").is_dir()
+
+
 # -- ValidateStep — table du §8.4 cellule par cellule : routage de l'échec (§7.2) -----
 #
 # §7.2 — « un échec de contrôle automatique est un échec fonctionnel » : le routage

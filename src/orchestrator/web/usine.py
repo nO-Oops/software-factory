@@ -477,10 +477,27 @@ def _donnees_projet(
             porte = (portes or {}).get(nom)
             if porte is not None and porte.get("etape") != position.value:
                 porte = None  # porte d'une autre étape — jamais proposée sur cette ligne
+            raison_blocage = ""
+            pre_blocage = ""
+            if position is Position.BLOCKED:  # §8.4/D21/D55 — motif clair affiché
+                try:
+                    document_bloque = decharger(
+                        (chemin / FICHIER_CONTRAT).read_text(encoding="utf-8")
+                    )
+                except (OSError, UnicodeDecodeError, ValueError, yaml.YAMLError):
+                    document_bloque = None  # contrat illisible — signalé par ailleurs (D31)
+                if document_bloque is not None:
+                    raison_blocage = document_bloque.raison_blocage or ""
+                    if document_bloque.position_pre_blocage is not None:
+                        pre_blocage = document_bloque.position_pre_blocage.value
             membres.append(
                 {
                     "nom": nom,
                     "motifs": motifs,
+                    # D55/ADR-055 — étape pré-blocage et raison du blocage (D21), affichées
+                    # sur la carte de la fonctionnalité bloquée (« motif clair »).
+                    "raison_blocage": raison_blocage,
+                    "pre_blocage": pre_blocage,
                     # D51/ADR-051 — verdicts de la dernière validation de l'étape
                     # courante (contrôles exécutés + appréciations à recueillir).
                     "criteres": verdicts.get((nom, position.value), []),
@@ -749,8 +766,9 @@ async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
     directement par l'interface**.
 
     Conditions miroir de la passe 6 : dossier en ``blocked/`` + contrat lisible portant
-    une position pré-blocage consignée (D21). Aucun compteur (§8.2) ; blocage global
-    §5.3 appliqué jusqu'à la reprise effective."""
+    une position pré-blocage consignée (D21) **et activée dans la configuration effective**
+    (§3.6/D21, D55/ADR-055 — sinon refus motivé, aucune autorisation consignée). Aucun
+    compteur (§8.2) ; blocage global §5.3 appliqué jusqu'à la reprise effective."""
 
     def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
         """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
@@ -780,6 +798,16 @@ async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
     if document.position_pre_blocage is None:
         return _retour_projet(
             f"« {nom} » bloquée sans position pré-blocage consignée (D21) — reprise impossible.",
+            erreur=True,
+        )
+    workflow_resolu = resoudre_workflow(reglages, slug)  # §3.5/D20 — relue à chaque appel
+    if document.position_pre_blocage not in workflow_resolu.etapes_activees:
+        # D55/ADR-055 — §3.6/D21 : reprise non admise vers une étape désactivée ; aucune
+        # autorisation n'est consignée (elle n'est pas consommée comme une reprise).
+        return _retour_projet(
+            f"reprise de « {nom} » refusée — étape pré-blocage "
+            f"« {document.position_pre_blocage.value} » désactivée dans la configuration "
+            "effective (§3.6/D21) : réactivez l'étape ou annulez la fonctionnalité.",
             erreur=True,
         )
     try:

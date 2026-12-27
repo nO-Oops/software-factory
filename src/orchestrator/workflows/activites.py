@@ -47,9 +47,11 @@ from orchestrator.features.graph import (
 from orchestrator.features.mouvements import (
     FonctionnaliteIntrouvableError,
     MouvementRefuseError,
+    RepriseEtapeDesactiveeError,
     VerrouIndisponibleError,
     deplacer_vers,
     localiser,
+    verifier_reprise_active,
 )
 from orchestrator.features.positions import Position, chemin_position
 from orchestrator.journal.ecrivain import EcrivainJournal
@@ -185,6 +187,13 @@ async def journal_write(
 # -- MoveFolder ------------------------------------------------------------------
 
 
+#: Type de l'``ApplicationError`` signalant qu'une sortie de ``blocked`` est refusée
+#: parce que l'étape pré-blocage est désactivée dans la configuration effective
+#: (D55/ADR-055) — contrat activité ↔ workflow : le workflow maintient le dossier en
+#: ``blocked``, consigne le motif et poursuit l'attente d'une nouvelle autorisation.
+TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE = "reprise_etape_desactivee"
+
+
 def deplacer_fonctionnalite(
     racine: Path,
     fonctionnalite: str,
@@ -192,6 +201,7 @@ def deplacer_fonctionnalite(
     arcs: frozenset[Arc],
     *,
     raison: str | None = None,
+    etapes_activees: frozenset[Position] | None = None,
 ) -> dict[str, Any]:
     """Primitive de mouvement **journal d'abord** (D24) avec gel D41 — partagée par
     l'activité MoveFolder et le lanceur (correctif §5.1 : mouvement synchrone avant
@@ -205,6 +215,11 @@ def deplacer_fonctionnalite(
     source, _ = localiser(racine, fonctionnalite)  # garde-fous §11.3 — autorité à l'exécution
     if source is cible:
         return {"source": source.value, "cible": cible.value}  # idempotence — aucun mouvement
+    if source is Position.BLOCKED:
+        # D55/ADR-055 — refus AVANT toute trace de mouvement (D24 : aucun événement
+        # « Déplacements de dossiers » pour un rename qui n'aura pas lieu) ; la garde
+        # est revérifiée sous verrou dans ``deplacer_vers``, juste avant le rename.
+        verifier_reprise_active(cible, etapes_activees)
     ecrivain = EcrivainJournal(racine)
     # Journal d'abord (D24) — charge utile source/cible (convention de rejeu E10.4).
     ecrivain.consigner(
@@ -234,7 +249,14 @@ def deplacer_fonctionnalite(
         ecrivain.consigner(
             CategorieJournal.LIVRAISONS, fonctionnalite, source=source.value, cible=cible.value
         )
-    nouvelle = deplacer_vers(racine, fonctionnalite, cible, arcs, raison_blocage=raison)
+    nouvelle = deplacer_vers(
+        racine,
+        fonctionnalite,
+        cible,
+        arcs,
+        raison_blocage=raison,
+        etapes_activees=etapes_activees,  # D55/ADR-055 — garde de sortie de blocked
+    )
     return {"source": source.value, "cible": nouvelle.value}
 
 
@@ -260,7 +282,14 @@ async def move_folder(
             ) from exc
         try:
             return deplacer_fonctionnalite(
-                racine, fonctionnalite, position_cible, arcs, raison=raison
+                racine,
+                fonctionnalite,
+                position_cible,
+                arcs,
+                raison=raison,
+                # D55/ADR-055 — configuration effective relue à la borne : la sortie de
+                # blocked est refusée si l'étape pré-blocage est désactivée.
+                etapes_activees=workflow_resolu.etapes_activees,
             )
         except FonctionnaliteIntrouvableError as exc:  # disparition sous exécution — technique
             raise ApplicationError(
@@ -269,6 +298,12 @@ async def move_folder(
         except VerrouIndisponibleError as exc:  # contention transitoire — technique, rejeu
             raise ApplicationError(
                 "verrou projet indisponible — erreur technique (§8.1)"
+            ) from exc
+        except RepriseEtapeDesactiveeError as exc:  # D55/ADR-055 — reprise non admise
+            raise ApplicationError(
+                f"reprise refusée — {exc}",
+                type=TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE,
+                non_retryable=True,
             ) from exc
         except MouvementRefuseError as exc:  # refus légitime — non rejouable (§8.4, E10.6+)
             raise ApplicationError(f"mouvement refusé : {exc}", non_retryable=True) from exc

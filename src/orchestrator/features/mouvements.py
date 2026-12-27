@@ -73,6 +73,28 @@ class MouvementRefuseError(DomainError):
     """Déplacement contrôlé refusé par les règles du workflow (§3.6, §4)."""
 
 
+class RepriseEtapeDesactiveeError(MouvementRefuseError):
+    """Sortie de ``blocked`` refusée : l'étape pré-blocage est désactivée dans la
+    configuration effective du projet (D55/ADR-055 — garde dérivée de §3.4/D21)."""
+
+
+def verifier_reprise_active(
+    cible: Position, etapes_activees: frozenset[Position] | None
+) -> None:
+    """D55/ADR-055 — sortie de ``blocked`` vers ``cible`` : lève
+    :class:`RepriseEtapeDesactiveeError` si l'étape pré-blocage n'est pas activée dans
+    la configuration effective fournie par l'appelant (garde dérivée de §3.4/D21).
+
+    Appelée avant toute trace de mouvement (D24 — aucun événement « Déplacements de
+    dossiers » pour un rename qui n'aura pas lieu), puis revérifiée sous verrou dans
+    :func:`deplacer_vers` juste avant le rename."""
+    if etapes_activees is not None and cible not in etapes_activees:
+        raise RepriseEtapeDesactiveeError(
+            f"étape pré-blocage « {cible.value} » désactivée dans la configuration "
+            "effective — reprise non admise (§3.6, D21)"
+        )
+
+
 class FonctionnaliteIntrouvableError(DomainError):
     """Dossier introuvable dans toute position connue (§10/§11 — détection scanner)."""
 
@@ -234,6 +256,7 @@ def deplacer_vers(
     raison_blocage: str | None = None,
     attente_verrou_s: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
     correction_integrite: bool = False,
+    etapes_activees: frozenset[Position] | None = None,
 ) -> Position:
     """Déplace le dossier de fonctionnalité vers ``cible`` sous contrôle total.
 
@@ -243,7 +266,10 @@ def deplacer_vers(
     - entrée en ``blocked`` — depuis les sept étapes d'exécution (§3.6) ; la
       position pré-blocage est écrite **avant** le mouvement (D21) ;
     - sortie de ``blocked`` — vers la position pré-blocage consignée uniquement,
-      champs remis à ``null`` après le mouvement (invariant §9.4) ;
+      champs remis à ``null`` après le mouvement (invariant §9.4) ; l'étape
+      pré-blocage doit être **activée dans la configuration effective** fournie par
+      l'appelant (``etapes_activees`` — D55/ADR-055) : sinon ``RepriseEtapeDesactiveeError``
+      avant tout rename, le dossier reste en ``blocked`` ;
     - ``delivery → completed`` — verrou humain (D17), hors graphe configurable ;
     - ``backlog → ready`` — arc de décision structurel (D14), hors graphe ;
     - tout autre mouvement — l'arc doit exister dans le graphe effectif fourni ;
@@ -306,6 +332,11 @@ def deplacer_vers(
                     "sortie de blocked uniquement vers la position consignée « "
                     f"{contrat.position_pre_blocage} » (§3.6, D21)"
                 )
+            # D55/ADR-055 — §3.6 : la position cible doit figurer dans le graphe
+            # effectif ; étape désactivée ⇒ reprise non admise, dossier maintenu en
+            # blocked (aucun signal arbitraire, aucune sortie) — sous verrou, juste
+            # avant le rename.
+            verifier_reprise_active(cible, etapes_activees)
             contrat_sortant = contrat  # nullification après le mouvement (position d'abord, §9.2)
         elif cible is Position.COMPLETED:
             if source is not Position.DELIVERY:  # verrou humain D17 — hors graphe configurable

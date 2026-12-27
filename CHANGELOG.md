@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.31**).
+révision (actuellement **0.32**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -138,6 +138,27 @@ interface d'administration complète.
   existante, run laissé ouvert), constat ignoré par la boucle de résolution du
   scanner ; métadonnées `pid`/`pgid` persistées immédiatement après le `Popen`
   via `sur_metadonnees` (`ecrire_suivi_run`, atomique, partagée).
+- Reprise d'une étape désactivée (ADR-055/D55, spécification rév. 0.32 — audit
+  P0-03) : la garde du §3.6/D21 (la position pré-blocage doit figurer dans le
+  graphe effectif) est effective aux deux chemins de reprise. À la consommation
+  de l'autorisation, le lanceur rejette l'intention `REPRISE_BLOQUEE` si
+  l'étape pré-blocage est désactivée (motif clair « désactivée dans la
+  configuration effective — reprise non admise », aucun signal, aucun
+  démarrage de workflow, aucun événement « Reprises », autorisation non soldée
+  — reprise possible dès la réactivation) ; la primitive
+  `deplacer_vers` revérifie la garde sous verrou juste avant le rename
+  (`RepriseEtapeDesactiveeError`, sous-classe de `MouvementRefuseError`) et
+  `deplacer_fonctionnalite` refuse avant toute trace (D24) ; l'activité
+  `move_folder` transmet `workflow_resolu.etapes_activees` et traduit le refus
+  en `ApplicationError(type="reprise_etape_desactivee", non_retryable=True)` ;
+  `FeatureWorkflow` (`_tenter_reprise` / `_attendre_reprise`) consigne le
+  motif dans « Refus et motifs » (`nature: reprise_refusee`,
+  `etape_pre_blocage`) et maintient le dossier en `blocked`, sur le chemin de
+  redémarrage comme sur la reprise d'un workflow ouvert ; le scanner n'émet
+  plus l'intention et consigne le constat persistant
+  `reprise-etape-desactivee:<nom>` (résolu à la réactivation) ; la route de
+  reprise refuse sans consigner d'autorisation et la carte bloquée affiche
+  l'étape pré-blocage et la raison du blocage.
 
 ### Archivé
 
@@ -226,7 +247,22 @@ interface d'administration complète.
   `run_recipe` refusé tant que la réconciliation est bloquée, `servir()` qui
   refuse de démarrer, scanner qui ne résout pas les constats `reconciliation:`
   (`test_reconciliation.py`, inspecteur de processus injecté).
-- Suite de tests : 894 passés / 1 skip légitime ; ruff et mypy clean
+- Reprise d'une étape désactivée (D55/ADR-055) : lanceur — intention
+  `REPRISE_BLOQUEE` rejetée avec motif, aucun signal ni « Reprises »,
+  autorisation non soldée, réactivation admise et reprise sans workflow
+  rouvrant vers la pré-blocage (`test_workflows_lancement.py`) ; primitive —
+  `RepriseEtapeDesactiveeError` sous verrou, dossier intact, étape active
+  permise (`test_features_mouvements.py`) ; activité `move_folder` —
+  `ApplicationError` typée non rejouable sans événement « Déplacements de
+  dossiers » (`test_workflows_activites.py`) ; workflow — redémarrage bloqué
+  avec étape désactivée (refus tracé puis reprise effective, ou annulation)
+  (`test_workflows_feature.py`) ; scanner — constat
+  `reprise-etape-desactivee:<nom>` sans intention puis résolution à la
+  réactivation (`test_scanner_balayage.py`) ; interface — route de reprise
+  refusée sans autorisation, autorisation consignée après réactivation,
+  carte affichant l'étape pré-blocage et la raison
+  (`test_web_usine.py`).
+- Suite de tests : 910 passés / 1 skip légitime ; ruff et mypy clean
   (50 fichiers sourcés).
 
 ### Limites connues

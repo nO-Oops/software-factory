@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 
 from orchestrator.api.main import create_app
 from orchestrator.features.contract import FeatureYaml, serialiser
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
 
@@ -407,6 +407,85 @@ def test_reprise_sans_pre_blocage_refusee(usine: SimpleNamespace) -> None:
         for e in EcrivainJournal(usine.racine).lire_evenements()
         if e.donnees.get("autorisation") == "deblocage"
     ]  # D21 — aucune autorisation sans position pré-blocage
+
+
+def _configurer_sans_etape(usine: SimpleNamespace, *exclues: Position) -> None:
+    """Réécrit la configuration : étapes activées = toutes sauf ``exclues`` (D44)."""
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    configuration["factory"]["projets"]["demo"]["surcharges"] = {
+        "enabled_steps": [
+            etape.value for etape in ETAPES_EXECUTION if etape not in exclues
+        ]
+    }
+    usine.chemin_config.write_text(yaml.safe_dump(configuration), encoding="utf-8")
+
+
+def _deposer_bloquee(usine: SimpleNamespace, nom: str, pre_blocage: Position) -> None:
+    _deposer(usine.racine, nom, Position.BLOCKED, contrat=False)
+    (usine.racine / "states" / "blocked" / nom / "feature.yaml").write_text(
+        serialiser(
+            FeatureYaml(
+                description="d", criteres_acceptation=["c"], position_pre_blocage=pre_blocage
+            )
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_reprise_etape_desactivee_refusee_sans_autorisation(usine: SimpleNamespace) -> None:
+    # P0-03/D55/ADR-055 — §3.6/D21 : l'étape pré-blocage est désactivée dans la
+    # configuration effective : la route refuse avec un motif clair et ne consigne
+    # aucune autorisation (elle n'est pas consommée comme une reprise).
+    _deposer_bloquee(usine, "f", Position.ANALYSIS)
+    _configurer_sans_etape(usine, Position.ANALYSIS)
+
+    reponse = usine.client.post("/usine/demo/f/reprise", follow_redirects=False)
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    message = unquote(reponse.headers["location"])
+    assert "désactivée" in message and "analysis" in message
+    assert not [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.donnees.get("autorisation") == "deblocage"
+    ]
+    assert (usine.racine / "states" / "blocked" / "f").is_dir()  # dossier maintenu en blocked
+
+
+def test_reprise_etape_reactivee_autorisation_consignee(usine: SimpleNamespace) -> None:
+    # Miroir : étape active dans la configuration effective → autorisation consignée.
+    _deposer_bloquee(usine, "f", Position.ANALYSIS)
+
+    reponse = usine.client.post("/usine/demo/f/reprise", follow_redirects=False)
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    assert [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.donnees.get("autorisation") == "deblocage"
+    ]
+
+
+def test_carte_bloquee_affiche_motif_et_pre_blocage(usine: SimpleNamespace) -> None:
+    # D55/ADR-055 — « afficher un motif clair » : la carte de la fonctionnalité bloquée
+    # porte l'étape pré-blocage et la raison du blocage (D21).
+    _deposer(usine.racine, "f", Position.BLOCKED, contrat=False)
+    (usine.racine / "states" / "blocked" / "f" / "feature.yaml").write_text(
+        serialiser(
+            FeatureYaml(
+                description="d",
+                criteres_acceptation=["c"],
+                position_pre_blocage=Position.DEVELOPMENT,
+                raison_blocage="échec fonctionnel en « development » (§8.4)",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    corps = usine.client.get("/usine/demo/journal").text
+
+    assert "pré-blocage : development" in corps
+    assert "échec fonctionnel en « development » (§8.4)" in corps
 
 
 # -- Arrêt (§8.5) et annulation (§4.5/D22) ----------------------------------------------------

@@ -334,6 +334,15 @@ def _valider_toctou(
                 "blocked sans position pré-blocage consignée (D21) — intention périmée",
                 {},
             )
+        if document.position_pre_blocage not in workflow_resolu.etapes_activees:
+            # D55/ADR-055 — §3.6/D21 : la position cible doit figurer dans le graphe
+            # effectif ; étape désactivée ⇒ reprise non admise, l'intention est rejetée
+            # sans signal ni événement « Reprises » (l'autorisation n'est pas soldée —
+            # la reprise redeviendra possible à la réactivation de l'étape).
+            return (
+                f"étape pré-blocage « {document.position_pre_blocage.value} » désactivée "
+                "dans la configuration effective — reprise non admise (§3.6/D21)"
+            ), {}
         return None, {"pre_blocage": document.position_pre_blocage}
 
     if intention.kind is NatureIntention.DESACTIVATION_ETAPE:

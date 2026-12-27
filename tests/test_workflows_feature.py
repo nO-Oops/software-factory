@@ -9,7 +9,10 @@ Couverture cumulée :
   rejetées et consignées ;
 - D53/ADR-053 — arrêt effectif (§8.5) : ``run_recipe`` est lancé par
   ``workflow.start_activity`` (heartbeat + ``WAIT_CANCELLATION_COMPLETED``), annulé sur
-  signal ``arret``, confirmation attendue avant le rejeu unique de l'étape.
+  signal ``arret``, confirmation attendue avant le rejeu unique de l'étape ;
+- D55/ADR-055 — reprise d'une étape désactivée (§3.6/D21) : sortie de ``blocked``
+  refusée par la primitive si l'étape pré-blocage n'est pas active, dossier maintenu
+  en ``blocked``, motif consigné, attente d'une nouvelle autorisation.
 
 Test Tier 1 sans serveur Temporal : ``workflow.execute_activity``,
 ``workflow.start_activity`` et ``workflow.wait_condition`` sont simulés —
@@ -25,9 +28,11 @@ from typing import Any
 
 import pytest
 from temporalio import workflow as workflow_module
+from temporalio.exceptions import ApplicationError
 
 from orchestrator.features.positions import Position
 from orchestrator.workflows import feature as module_feature
+from orchestrator.workflows.activites import TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE
 from orchestrator.workflows.feature import FeatureWorkflow
 from orchestrator.workflows.taches import DonneesLancement
 
@@ -628,3 +633,182 @@ def test_arret_arrive_avec_la_fin_de_recipe_rejoue_sans_annuler(
     assert handles and handles[0].annulee is False
     assert [nom for nom, _ in appels].count("run_recipe") == 2  # signal consommé
     assert not [nom for nom, _ in appels if nom == "validate_step"]
+
+
+# -- D55/ADR-055 — reprise d'une étape désactivée (§3.6/D21, audit P0-03) ----------------
+
+
+def _refus_reprise() -> ApplicationError:
+    """Refus émis par l'activité ``move_folder`` quand l'étape pré-blocage est désactivée."""
+    return ApplicationError(
+        "reprise refusée — étape pré-blocage « analysis » désactivée dans la configuration "
+        "effective — reprise non admise (§3.6, D21)",
+        type=TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE,
+        non_retryable=True,
+    )
+
+
+def test_redemarrage_blocked_etape_desactivee_reste_en_blocked_puis_reprise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0-03 — au redémarrage depuis blocked, la sortie est refusée si l'étape
+    pré-blocage est désactivée : dossier maintenu en blocked, motif consigné
+    (« Refus et motifs »), attente d'une nouvelle autorisation — la reprise n'a lieu
+    qu'à la tentative suivante, une fois l'étape active."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+    etat = {"tentatives": 0}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            cible = (args or [None, None, None])[2]
+            if cible == "analysis":
+                etat["tentatives"] += 1
+                if etat["tentatives"] == 1:
+                    raise _refus_reprise()  # étape désactivée à la première tentative
+            return {"source": "x", "cible": cible}
+        if nom == "journal_write":
+            return None
+        if nom == "run_recipe":
+            raise _ArretTest
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
+        wf_courant["wf"]._reprise = "reprise-test"  # nouvelle autorisation humaine
+        assert predicate()
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.BLOCKED,
+        pre_blocage=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    assert etat["tentatives"] == 2  # refus puis reprise effective
+    refus = [args for nom, args in appels if nom == "journal_write"]
+    assert len(refus) == 1  # une seule tentative refusée — signal consommé
+    assert refus[0][1] == "Refus et motifs"  # catégorie existante (§12/D31)
+    assert refus[0][2] == "f"
+    assert refus[0][3]["nature"] == "reprise_refusee"
+    assert "désactivée" in refus[0][3]["motif"]  # motif clair
+    assert refus[0][3]["etape_pre_blocage"] == "analysis"
+    assert [nom for nom, _ in appels].count("run_recipe") == 1  # l'étape reprise a rejoué
+
+
+def test_reprise_signalee_etape_desactivee_reste_en_blocked_puis_reprise_effective(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0-03 — workflow déjà ouvert : une autorisation de reprise arrivée alors que
+    l'étape pré-blocage est désactivée ne déplace pas le dossier ; il reste en blocked,
+    le motif est consigné et l'attente reprend jusqu'à une autorisation effective."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+    etat = {"tentatives": 0, "recipe": 0, "attentes": 0, "en_blocked": False}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            cible = (args or [None, None, None])[2]
+            if cible == "blocked":
+                etat["en_blocked"] = True
+            elif cible == "analysis" and etat["en_blocked"]:  # tentative de reprise
+                etat["tentatives"] += 1
+                if etat["tentatives"] == 1:
+                    raise _refus_reprise()
+            return {"source": "x", "cible": cible}
+        if nom == "journal_write":
+            return None
+        if nom == "run_recipe":
+            etat["recipe"] += 1
+            if etat["recipe"] == 1:
+                return {
+                    "run_id": "r",
+                    "succes": False,
+                    "nature": None,
+                    "motif": None,
+                    "contexte": _CONTEXTE,
+                }
+            raise _ArretTest
+        if nom == "validate_step":
+            return {
+                "mode": "automatique",
+                "deterministe_valide": False,
+                "prochaine_etape": None,
+                "criteres": [],
+            }
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return  # attente de Recipe déjà satisfaite
+        etat["attentes"] += 1
+        wf_courant["wf"]._reprise = f"reprise-{etat['attentes']}"
+        assert predicate()
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    cibles = [args[2] for nom, args in appels if nom == "move_folder"]
+    assert cibles == ["analysis", "blocked", "analysis", "analysis"]  # 2e tentative effective
+    assert etat["attentes"] == 2 and etat["recipe"] == 2
+    refus = [args for nom, args in appels if nom == "journal_write"]
+    assert len(refus) == 1 and refus[0][3]["nature"] == "reprise_refusee"
+
+
+def test_reprise_refusee_puis_annulation_depuis_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0-03 — après un refus de reprise, l'annulation depuis blocked reste effective :
+    le dossier part en cancelled, aucune Recipe n'est lancée."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            cible = (args or [None, None, None])[2]
+            if cible == "analysis":
+                raise _refus_reprise()  # étape toujours désactivée
+            return {"source": "x", "cible": cible}
+        if nom == "journal_write":
+            return None
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
+        # Refus au redémarrage (autorisation consommée par l'ouverture), puis
+        # annulation pendant l'attente en blocked (§4.5).
+        wf_courant["wf"]._annulation = True
+        assert predicate()
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.BLOCKED,
+        pre_blocage=Position.ANALYSIS,
+    )
+    assert asyncio.run(instance.run(entree)) == "cancelled"
+    cibles = [args[2] for nom, args in appels if nom == "move_folder"]
+    assert cibles == ["analysis", "cancelled"]  # aucun déplacement hors blocked avant l'annulation
+    assert [nom for nom, _ in appels].count("run_recipe") == 0

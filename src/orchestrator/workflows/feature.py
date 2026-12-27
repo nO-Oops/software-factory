@@ -20,7 +20,11 @@ erreur technique → rejeu Temporal dans l'étape (interdiction 5).
 terme, puis ``MoveFolder(cancelled)`` et clôture — l'arrêt global est levé si la
 fonctionnalité était en ``blocked``. Arrêt (§8.5/D53) : annulation de l'activité
 ``run_recipe`` en cours (heartbeat — escalade réelle du groupe de processus et
-terminaison confirmée), puis rejeu unique de l'étape.
+terminaison confirmée), puis rejeu unique de l'étape. Reprise (§8.4/D21/D55) : la
+sortie de ``blocked`` n'est admise que si l'étape pré-blocage est active dans la
+configuration effective, vérifiée par la primitive de mouvement juste avant le rename ;
+sinon le dossier demeure en ``blocked``, le motif est consigné (« Refus et motifs ») et
+l'attente d'une nouvelle autorisation reprend.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ with workflow.unsafe.imports_passed_through():
     from orchestrator.features.positions import Position
     from orchestrator.journal.evenements import CategorieJournal
     from orchestrator.workflows.activites import (
+        TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE,
         journal_write,
         move_folder,
         run_recipe,
@@ -178,7 +183,14 @@ class FeatureWorkflow:
                     "redémarrage depuis blocked sans position pré-blocage (D21)",
                     non_retryable=True,
                 )
-            await self._deplacer(slug, nom, pre_blocage)  # sortie vers la position consignée
+            # D55/ADR-055 — sortie vers la position consignée uniquement si l'étape y
+            # est active dans la configuration effective (revérifiée par la primitive
+            # de mouvement) ; sinon le dossier reste en blocked et l'attente reprend.
+            if (
+                not await self._tenter_reprise(slug, nom, pre_blocage)
+                and await self._attendre_reprise(slug, nom, pre_blocage)
+            ):
+                return "cancelled"
             position = pre_blocage  # rejeu complet de l'étape (§8.3 — aucune reprise à mi-parcours)
         else:  # élection (§6.3 — successeur de ready au moment de la consommation)
             prochaine = entree.prochaine_etape
@@ -374,10 +386,53 @@ class FeatureWorkflow:
         await self._deplacer(slug, nom, Position.BLOCKED, raison=raison)
         # Décisions de porte reçues pendant le mouvement : sans effet, consignées rejetées.
         await self._consigner_rejets(slug, nom, self._decisions_hors_porte())
-        await workflow.wait_condition(lambda: self._reprise is not None or self._annulation)
-        if self._annulation:  # §4.5 — annulation depuis blocked : l'arrêt global est levé
-            await self._deplacer(slug, nom, Position.CANCELLED)
+        return await self._attendre_reprise(slug, nom, position_avant)
+
+    async def _tenter_reprise(
+        self, slug: str, nom: str, position_avant: Position
+    ) -> bool:
+        """Sortie de ``blocked`` vers ``position_avant`` (D21/D55/ADR-055).
+
+        La primitive de mouvement revérifie la configuration effective juste avant le
+        rename : si l'étape pré-blocage est désactivée, aucun déplacement n'a lieu —
+        le motif clair est consigné (« Refus et motifs », D24) et ``False`` est
+        retourné (le dossier reste en ``blocked``, l'attente continue)."""
+        try:
+            await self._deplacer(slug, nom, position_avant)
             return True
-        self._reprise = None  # signal consommé — une nouvelle autorisation sera requise
-        await self._deplacer(slug, nom, position_avant)  # sortie vers la position consignée (D21)
-        return False
+        except ApplicationError as exc:
+            if exc.type != TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE:
+                raise
+            await workflow.execute_activity(
+                journal_write,
+                args=[
+                    slug,
+                    CategorieJournal.REFUS_ET_MOTIFS.value,
+                    nom,
+                    {
+                        "nature": "reprise_refusee",
+                        "motif": exc.message,
+                        "etape_pre_blocage": position_avant.value,
+                    },
+                ],
+                start_to_close_timeout=_TIMEOUT_COURT,
+                retry_policy=_REESSAI_TECHNIQUE,
+            )
+            return False
+
+    async def _attendre_reprise(
+        self, slug: str, nom: str, position_avant: Position
+    ) -> bool:
+        """Attente durable en ``blocked`` (§8.4/D21) jusqu'à une reprise effective.
+
+        Chaque autorisation reçue est consommée puis soumise à ``_tenter_reprise`` —
+        une étape pré-blocage désactivée laisse le dossier en ``blocked`` (D55/ADR-055).
+        Retourne ``True`` si l'annulation a interrompu (§4.5)."""
+        while True:
+            await workflow.wait_condition(lambda: self._reprise is not None or self._annulation)
+            if self._annulation:  # §4.5 — annulation depuis blocked : l'arrêt global est levé
+                await self._deplacer(slug, nom, Position.CANCELLED)
+                return True
+            self._reprise = None  # signal consommé — une nouvelle autorisation sera requise
+            if await self._tenter_reprise(slug, nom, position_avant):
+                return False

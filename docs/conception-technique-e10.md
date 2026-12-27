@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.31,
-  les décisions D45 à D54 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.32,
+  les décisions D45 à D55 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.31) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.32) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D54** (`docs/adr/ADR-039-*.md` … `ADR-054-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D54 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D55** (`docs/adr/ADR-039-*.md` … `ADR-055-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D55 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.31) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.32) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-054 ; code livré 0.2.0 (`src/orchestrator/`, 894 tests passés + 1 skip documenté).
+  ADR-039 à ADR-055 ; code livré 0.2.0 (`src/orchestrator/`, 910 tests passés + 1 skip documenté).
 
 ---
 
@@ -28,7 +28,10 @@ surprise — **G2** (contrat d'invocation Goose, `docs/rapport-spike-g2.md`, D1 
 (limites inter-projets, `docs/rapport-spike-g6.md`) ; les jalons **E10.1 → E10.11** sont livrés
 (règle du jalon vert) ; le lot du 27 décembre 2026 (version 0.2.0) apporte **D45** (positions
 regroupées sous `states/`), **D46** (stock atelier unique de Recipes au niveau de l'application,
-journal global `logs/config-changes.jsonl`) et la refonte de l'interface de l'usine (§2.2).
+journal global `logs/config-changes.jsonl`) et la refonte de l'interface de l'usine (§2.2) ;
+le durcissement issu de l'audit correctif E10 ajoute **D53** (arrêt effectif par annulation
+d'activité), **D54** (réconciliation des orphelins au démarrage) et **D55** (reprise d'une étape
+désactivée refusée aux deux chemins).
 La livraison formelle (archive, empreinte hors archive, preuve en venv frais — sections E/F de la
 recette E10.11) reste à produire pour 0.2.0 (§16).
 
@@ -421,7 +424,10 @@ d'étape (§7.2).
    intention `blocked` (D21, après terminaison normale d'une Recipe en cours) ;
 5. détection des suppressions (§11.2 — après investigation §11.1) ;
 6. détection des reprises autorisées (§8.4 — événements « Reprises »/« Décisions humaines » du
-   journal non soldés, via curseur incrémental) ;
+   journal non soldés, via curseur incrémental) ; aucune intention `reprise_bloquee` n'est émise
+   si l'étape pré-blocage est désactivée dans le workflow résolu : un constat persistant
+   `reprise-etape-desactivee:<nom>` (catégorie « Refus et motifs ») porte le motif et se résout
+   à la réactivation de l'étape (D55/ADR-055) ;
 7. élection : dossier admis de `ready`, ordre alphabétique des points de code (§5.2), **si et
    seulement si** aucune autre fonctionnalité du projet n'occupe une étape d'exécution (§5.1 —
    dérivé du filesystem, aucune lecture d'état Temporal).
@@ -558,6 +564,18 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
   **une seule fois**, l'activité est annulée — elle escalade réellement le groupe de processus et
   confirme la terminaison avant de propager l'annulation — puis l'étape est rejouée exactement
   une fois (jamais de boucle) ; un signal arrivé avec la fin de la Recipe rejoue sans annulation.
+- **Reprise d'une étape désactivée** (D55/ADR-055, §3.6/D21) : la garde « la position pré-blocage
+  doit figurer dans le graphe effectif » est vérifiée **à la consommation de l'autorisation**
+  (le lanceur rejette l'intention `reprise_bloquee` avec un motif clair — aucun signal, aucun
+  démarrage, aucun événement « Reprises », autorisation non soldée : la reprise redevient
+  possible dès la réactivation, sans sortie automatique) puis **revérifiée juste avant le
+  mouvement** (primitive sous verrou, activité `move_folder` → `ApplicationError` typée
+  `reprise_etape_desactivee`, workflow). `FeatureWorkflow` couvre les deux chemins —
+  redémarrage depuis `blocked` (phase 1) et reprise signalée d'un workflow ouvert
+  (`_tenter_reprise` / `_attendre_reprise`) : un refus laisse le dossier en `blocked`, consigne
+  le motif dans « Refus et motifs » (`nature: reprise_refusee`, `etape_pre_blocage`) et reprend
+  l'attente ou l'annulation ; la route de reprise refuse sans consigner d'autorisation et la
+  carte bloquée affiche l'étape pré-blocage et la raison.
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -567,7 +585,7 @@ parenthèses) :
 | Activité | Rôle | Garde-fous |
 |---|---|---|
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
-| `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
+| `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; sortie de `blocked` refusée si l'étape pré-blocage est désactivée (D55 : `etapes_activees` relues à la borne, refus avant toute trace → `ApplicationError(type="reprise_etape_desactivee", non_retryable=True)`) ; journal d'abord |
 | `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json`, **annulation d'activité par heartbeat (D53)**, garde de réconciliation mémoïsée (D54) | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; garde `assurer_reconcilie` avant toute exécution (D54, blocage → `ApplicationError` rejouable) ; cœur synchrone en thread + heartbeat 0,5 s, escalade d'arrêt réelle et confirmation avant propagation (D53, issue `forcée`) ; bornes C5 épinglées à la source du lanceur |
 | `validate_step` | contrôles déterministes du **catalogue fermé** (D51 : `livrable_present`, `exigences_gelees_lisibles`) + appréciations `requires_human`, évalués critère par critère avec le **contexte épinglé D50** (5ᵉ paramètre obligatoire) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; plancher §3.1 distinct des critères ; contrôle inconnu/exception → `failed` motivé ; `not_applicable` non bloquant ; contexte absent/invalide/d'une autre étape → `ApplicationError` non rejouable ; routage par `prochaine_etape` (D49) |
 | `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
@@ -647,6 +665,28 @@ vérifié ou descendants du groupe → escalade complète et clôture `forcée` 
 D31 `reconciliation:<run-id>` dans la catégorie existante, run laissé ouvert, constat ignoré par
 la boucle de résolution du scanner). Les métadonnées `pid`/`pgid` sont persistées immédiatement
 après le `Popen` via `sur_metadonnees` (fenêtre de crash réduite).
+
+**Reprise d'une étape désactivée (27 décembre 2026 — D55/ADR-055, audit P0-03)** : la garde du
+§3.6/D21 est appliquée en quatre niveaux. (1) **Lanceur** (`workflows/lancement.py`,
+`_valider_toctou`) : l'intention `reprise_bloquee` est rejetée si
+`document.position_pre_blocage` n'appartient pas à `workflow_resolu.etapes_activees`
+(« étape pré-blocage « X » désactivée dans la configuration effective — reprise non admise
+(§3.6/D21) », fichier en `rejected/`, aucun signal ni lancement ni événement « Reprises ») ;
+l'autorisation humaine (`autorisation: deblocage`) n'est pas soldée et redevient valable dès la
+réactivation. (2) **Primitive** (`features/mouvements.py`) : `verifier_reprise_active(cible,
+etapes_activees)` lève `RepriseEtapeDesactiveeError` (sous-classe de `MouvementRefuseError`)
+sous verrou juste avant le rename ; `deplacer_fonctionnalite` applique la même garde avant toute
+trace de mouvement (D24). (3) **Activité et workflow** : `move_folder` transmet
+`workflow_resolu.etapes_activees` et traduit le refus en
+`ApplicationError(type=TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE, non_retryable=True)` ;
+`FeatureWorkflow._tenter_reprise` / `_attendre_reprise` couvrent le redémarrage depuis `blocked`
+et la reprise signalée d'un workflow ouvert — refus consigné dans « Refus et motifs »
+(`nature: reprise_refusee`), dossier maintenu en `blocked`, attente poursuivie ou annulation
+appliquée. (4) **Scanner et interface** : passe 6 sans intention lorsqu'une autorisation vise
+une étape désactivée, constat persistant `reprise-etape-desactivee:<nom>` (préfixe ajouté à
+`_PREFIXES_REFUS`) résolu à la réactivation ; `POST /usine/{slug}/{nom}/reprise` refuse sans
+consigner d'autorisation ; la carte d'une fonctionnalité bloquée affiche l'étape pré-blocage et
+la raison du blocage (`feature.yaml`).
 
 ### 7.4 Structure de la tâche d'exécution (solde §6.2/D35)
 
@@ -997,7 +1037,7 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 894 tests passés + 1 skip documenté (895 collectés ; 36 modules de tests),
+- **État 0.2.0** : 910 tests passés + 1 skip documenté (911 collectés ; 36 modules de tests),
   `ruff check src tests scripts` et `mypy src` (50 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
@@ -1045,6 +1085,18 @@ auparavant définies mais non consommées).
   clôture, `runs` absent/illisible/symlink, journal illisible, garde mémoïsée et réinitialisée,
   `run_recipe` refusé tant que la réconciliation est bloquée, `servir()` qui refuse de démarrer,
   scanner qui ne résout pas les constats `reconciliation:` (`tests/test_reconciliation.py`).
+- **Reprise d'une étape désactivée (D55/ADR-055)** : lanceur — intention `reprise_bloquee`
+  rejetée avec motif, aucun signal ni « Reprises », autorisation non soldée, étape réactivée
+  avant consommation admise, reprise sans workflow rouvrant vers la pré-blocage
+  (`tests/test_workflows_lancement.py`) ; primitive — `RepriseEtapeDesactiveeError` sous verrou,
+  dossier intact, étape active permise (`tests/test_features_mouvements.py`) ; activité
+  `move_folder` — `ApplicationError` typée non rejouable, aucun événement « Déplacements de
+  dossiers » (`tests/test_workflows_activites.py`) ; workflow — redémarrage bloqué avec étape
+  désactivée (refus tracé, reprise effective ou annulation) (`tests/test_workflows_feature.py`) ;
+  scanner — constat `reprise-etape-desactivee:<nom>` sans intention puis résolution à la
+  réactivation (`tests/test_scanner_balayage.py`) ; interface — route de reprise refusée sans
+  autorisation, autorisation consignée après réactivation, carte bloquée affichant pré-blocage
+  et raison (`tests/test_web_usine.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -1119,7 +1171,12 @@ conservé pendant la surveillance, `forcee` — spécification rév. 0.30) ; **D
 §7.2, §7.3, §7.4, §8.1, §8.2, §8.5, §13 et §14 complétés (réconciliation des orphelins au
 démarrage : lecture stricte du journal, `runs/` validé, inspection `ps`, garde horodatage ±120 s,
 blocage sûr, garde mémoïsée dans `run_recipe`, persistance immédiate des métadonnées —
-spécification rév. 0.31).
+spécification rév. 0.31) ; **D55/ADR-055** — §3.6, §6.2, §7.2, §7.3, §13 et §14 complétés
+(reprise d'une étape désactivée : garde §3.6/D21 vérifiée à la consommation de l'intention
+`reprise_bloquee` puis revérifiée sous verrou juste avant le mouvement, refus typé
+`reprise_etape_desactivee` sur les deux chemins du workflow, constat
+`reprise-etape-desactivee:<nom>`, route de reprise refusée sans autorisation, carte bloquée
+enrichie — spécification rév. 0.32).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -1162,7 +1219,11 @@ spécification rév. 0.31).
    unique, fin forcée — P0-01 clos) ; spécification rév. 0.30. **D54/ADR-054** — réconciliation
    des orphelins au démarrage et garde avant toute nouvelle Recipe (inspection `ps`, garde
    horodatage ±120 s, blocage sûr, persistance immédiate des métadonnées — P0-02 clos) ;
-   spécification rév. 0.31.
+   spécification rév. 0.31. **D55/ADR-055** — reprise d'une étape désactivée refusée à la
+   consommation de l'intention et revérifiée juste avant le mouvement (`verifier_reprise_active`,
+   `RepriseEtapeDesactiveeError`, `TYPE_ERREUR_REPRISE_ETAPE_DESACTIVEE`, `_tenter_reprise` /
+   `_attendre_reprise`, constat `reprise-etape-desactivee:<nom>`, carte bloquée
+   pré-blocage + raison — P0-03 clos) ; spécification rév. 0.32.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

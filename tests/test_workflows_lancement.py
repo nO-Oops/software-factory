@@ -19,10 +19,11 @@ from orchestrator.config import (
     Settings,
     SurchargesProjet,
     resoudre_bornes,
+    resoudre_workflow,
 )
 from orchestrator.features.contract import FeatureYaml, decharger, serialiser
 from orchestrator.features.mouvements import localiser
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
 from orchestrator.scanner.intentions import NatureIntention, nouvelle_intention
@@ -444,6 +445,93 @@ def test_reprise_consignee_voie_redemarrage(tmp_path: Path) -> None:
     assert resultat.statut == "consomme" and len(lanceur.demarrages) == 1
     reprises = [e for e in _journal(racine) if e["categorie"] == "Reprises"]
     assert len(reprises) == 1 and reprises[0]["donnees"]["nature"] == "deblocage"
+
+
+# -- D55/ADR-055 — reprise d'une étape désactivée (audit P0-03, §3.6/D21) -----------------
+
+
+def _surcharges_sans(*exclues: Position) -> SurchargesProjet:
+    return SurchargesProjet(
+        enabled_steps=[etape for etape in ETAPES_EXECUTION if etape not in exclues]
+    )
+
+
+def test_reprise_etape_pre_blocage_desactivee_refusee(tmp_path: Path) -> None:
+    # P0-03 — étape pré-blocage désactivée avant la consommation : reprise non admise
+    # (§3.6/D21), intention rejetée avec motif clair, aucun signal, aucun démarrage de
+    # workflow, aucune reprise consommée (pas d'événement « Reprises »), dossier en blocked.
+    racine, _ = _projet(tmp_path)
+    reglages = _reglages(racine, surcharges=_surcharges_sans(Position.ANALYSIS))
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    lanceur = FauxLanceur(workflow_ouvert=True)
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "rejete"
+    assert "désactivée" in (resultat.motif or "") and "analysis" in (resultat.motif or "")
+    assert lanceur.signaux == [] and lanceur.demarrages == []  # aucun signal, aucun workflow
+    assert _deplace(racine, "f")[0] is Position.BLOCKED  # aucun déplacement hors blocked
+    assert not [e for e in _journal(racine) if e["categorie"] == "Reprises"]
+    assert (chemin.parent.parent / "rejected" / chemin.name).is_file()  # rejet tracé (§6.3)
+    traces = [
+        e
+        for e in _journal(racine)
+        if "désactivée" in str(e.get("donnees", {}).get("motif", ""))
+    ]
+    assert traces  # motif clair consigné (nature « intention périmée »)
+
+
+def test_reprise_etape_desactivee_entre_emission_et_consommation(tmp_path: Path) -> None:
+    # P0-03 — l'étape est active à l'émission de l'intention, désactivée avant sa
+    # consommation (configuration relue au chargement, D20) : l'intention est périmée.
+    racine, _ = _projet(tmp_path)
+    reglages_emission = _reglages(racine)
+    actives_emission = resoudre_workflow(reglages_emission.factory, "demo").etapes_activees
+    assert Position.ANALYSIS in actives_emission  # active au moment de l'émission
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    reglages_consommation = _reglages(racine, surcharges=_surcharges_sans(Position.ANALYSIS))
+    lanceur = FauxLanceur(workflow_ouvert=False)
+
+    resultat = _consommer(chemin, reglages_consommation, lanceur)
+
+    assert resultat.statut == "rejete" and "désactivée" in (resultat.motif or "")
+    assert lanceur.signaux == [] and lanceur.demarrages == []
+    assert _deplace(racine, "f")[0] is Position.BLOCKED
+
+
+def test_reprise_etape_reactivee_avant_consommation_permise(tmp_path: Path) -> None:
+    # P0-03 — étape réactivée avant la consommation : la configuration effective
+    # gouverne la décision, la reprise est admise et l'autorisation est consommée.
+    racine, _ = _projet(tmp_path)
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    reglages = _reglages(racine)  # toutes les étapes actives — étape réactivée
+    lanceur = FauxLanceur(workflow_ouvert=True)
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "consomme"
+    assert len(lanceur.signaux) == 1 and lanceur.signaux[0][2] == "reprise"
+    reprises = [e for e in _journal(racine) if e["categorie"] == "Reprises"]
+    assert len(reprises) == 1 and reprises[0]["donnees"]["nature"] == "deblocage"
+
+
+def test_reprise_etape_reactivee_sans_workflow_rouvre_vers_pre_blocage(tmp_path: Path) -> None:
+    # Voie du redémarrage (aucun workflow ouvert) : la reprise n'est admise que si
+    # l'étape pré-blocage est active — le workflow est rouvert depuis blocked.
+    racine, _ = _projet(tmp_path)
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.DEVELOPMENT)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    lanceur = FauxLanceur(workflow_ouvert=False)
+
+    resultat = _consommer(chemin, _reglages(racine), lanceur)
+
+    assert resultat.statut == "consomme" and len(lanceur.demarrages) == 1
+    entree = lanceur.demarrages[0]
+    assert entree.position_initiale is Position.BLOCKED
+    assert entree.pre_blocage is Position.DEVELOPMENT
 
 
 # -- Désactivation d'étape (§3.5/D21) ------------------------------------------------------

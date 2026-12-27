@@ -515,6 +515,67 @@ def test_reprise_sans_objet_cellules_na_de_la_table_84(
     assert NatureIntention.REPRISE_BLOQUEE not in _especes(rapport)
 
 
+def test_reprise_etape_pre_blocage_desactivee_sans_intention(tmp_path: Path) -> None:
+    # D55/ADR-055 — §3.6/D21 : étape pré-blocage désactivée ⇒ reprise non admise ;
+    # aucune intention n'est émise, le motif est constaté (constat persistant D31,
+    # catégorie « Refus et motifs ») et le dossier demeure en blocked.
+    racine = _projet(tmp_path)
+    _deposer(
+        racine,
+        "f",
+        Position.BLOCKED,
+        description="d",
+        criteres=["c"],
+        pre_blocage=Position.DEVELOPMENT,
+    )
+    _mouvement(racine, "f", "development", "blocked")
+    _autorisation_deblocage(racine, "f")  # autorisation en attente, non soldée
+    actives = frozenset(ETAPES_EXECUTION) - {Position.DEVELOPMENT}
+
+    rapport = balayer_projet(racine, "demo", _workflow(actives), tick_id=TICK)
+
+    assert NatureIntention.REPRISE_BLOQUEE not in _especes(rapport)
+    assert _cles(rapport) == {"reprise-etape-desactivee:f"}
+    (constat,) = rapport.constats
+    assert "désactivée" in constat.message and "development" in constat.message
+    assert "blocked" in constat.message
+    assert (racine / "states" / "blocked" / "f").is_dir()  # aucun déplacement
+    au_journal = [
+        e
+        for e in _journal(racine)
+        if e["categorie"] == "Refus et motifs"
+        and e.get("donnees", {}).get("constat", {}).get("cle")
+        == "reprise-etape-desactivee:f"
+    ]
+    assert len(au_journal) == 1  # motif affiché (D31)
+
+
+def test_reprise_etape_reactivee_intention_emise_et_constat_resolu(tmp_path: Path) -> None:
+    # D55/ADR-055 — à la réactivation de l'étape, la reprise redevient possible :
+    # l'intention est émise et le constat « étape désactivée » est résolu.
+    racine = _projet(tmp_path)
+    _deposer(
+        racine,
+        "f",
+        Position.BLOCKED,
+        description="d",
+        criteres=["c"],
+        pre_blocage=Position.DEVELOPMENT,
+    )
+    _mouvement(racine, "f", "development", "blocked")
+    _autorisation_deblocage(racine, "f")
+    actives = frozenset(ETAPES_EXECUTION) - {Position.DEVELOPMENT}
+    premier = balayer_projet(racine, "demo", _workflow(actives), tick_id="tick-1")
+    assert _cles(premier) == {"reprise-etape-desactivee:f"}
+
+    second = balayer_projet(racine, "demo", _workflow(), tick_id="tick-2")  # étape réactivée
+
+    (intention,) = second.intentions
+    assert intention.kind is NatureIntention.REPRISE_BLOQUEE
+    assert (intention.position_source, intention.position_cible) == ("blocked", "development")
+    assert "reprise-etape-desactivee:f" in second.constats_resolus
+
+
 # ---------------------------------------------------------------------------
 # Constats persistants (§12/D31) — une fois jusqu'à résolution, sans répétition
 # ---------------------------------------------------------------------------
