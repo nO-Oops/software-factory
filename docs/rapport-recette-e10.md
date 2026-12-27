@@ -1,11 +1,11 @@
 # Rapport de recette E10.11 — Software Factory V2 (sections A–F)
 
-> **Document historique** — état arrêté au **23 décembre 2026** (E10.11), avant D45/D46/D47/D48/D49/D50 : les sections E (reproductibilité venv frais) et F (livraison + empreinte) restaient à exécuter à cette date, et les compteurs sont ceux du document. La version 0.2.0 (27 décembre 2026) porte la suite à **833 tests passés + 1 skip documenté** — voir [`CHANGELOG.md`](../CHANGELOG.md) et [`conception-technique-e10.md`](conception-technique-e10.md). Les scripts de recette cités sont archivés sous `scripts/archive/`.
+> **Document historique** — état arrêté au **23 décembre 2026** (E10.11), avant D45/D46/D47/D48/D49/D50/D51 : les sections E (reproductibilité venv frais) et F (livraison + empreinte) restaient à exécuter à cette date, et les compteurs sont ceux du document. La version 0.2.0 (27 décembre 2026) porte la suite à **849 tests passés + 1 skip documenté** — voir [`CHANGELOG.md`](../CHANGELOG.md) et [`conception-technique-e10.md`](conception-technique-e10.md). Les scripts de recette cités sont archivés sous `scripts/archive/`.
 
 Référence : [ADR-036 pt 9](adr/ADR-036-methodologie-deploiement-e10.md) — recette de
 Phase 7 ; [spécification 03](../specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
 (§15 critères d'acceptation, §11.3 sécurité). Jalon vert : suite complète passée
-(**684 tests + 1 skip documenté** à la date du document ; **833 + 1** à la version 0.2.0), ruff et mypy propres (48 fichiers source).
+(**684 tests + 1 skip documenté** à la date du document ; **849 + 1** à la version 0.2.0), ruff et mypy propres (48 fichiers source).
 
 Date d'ouverture : 23 décembre 2026. Rédaction : session E10.11 — les sections C à F
 consignent les observations des scripts de recette exécutés sur le serveur réel (C1).
@@ -73,7 +73,7 @@ corrigés dans la foulée et couverts par tests dédiés :
   humaine (§7.4/D30, verrou D17). Test : `test_move_folder_completed_consigne_livraisons`.
 
 Vérifications croisées : suite complète **686 passed + 1 skip** (chaînes d'intégration
-Temporal incluses — compteur à la date d'E10.11 ; **833 passed + 1 skip** à la version 0.2.0), ruff `src/ tests/ scripts/` et mypy propres, parcours Tier 1
+Temporal incluses — compteur à la date d'E10.11 ; **849 passed + 1 skip** à la version 0.2.0), ruff `src/ tests/ scripts/` et mypy propres, parcours Tier 1
 revérifié **9/9** avec les nouveaux événements au journal (5 approbations consignées +
 1 livraison, détection §8.4 inchangée). Le passage Tier 3 documenté en § D précède ces
 correctifs — purement additifs (traçabilité), sans incidence sur les exécutions, les
@@ -206,7 +206,7 @@ suite complète (le marqueur `temporal` saute proprement si le serveur C1 est in
 ```
 
 **Observations à consigner après exécution** : compteurs pytest du venv frais
-(attendu à la date du document : 684 passed + 1 skip, hors intégrations Temporal si serveur absent ; **833 passed + 1 skip** attendus à la version 0.2.0).
+(attendu à la date du document : 684 passed + 1 skip, hors intégrations Temporal si serveur absent ; **849 passed + 1 skip** attendus à la version 0.2.0).
 
 ## F. Livraison et empreinte
 

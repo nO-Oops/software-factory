@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.27**).
+révision (actuellement **0.28**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -76,6 +76,22 @@ interface d'administration complète.
   absent/invalide/incohérent → `ApplicationError` non rejouable) ; `validate_step`
   ne relit plus mode, checklist ni squelette — seul le graphe de routage est relu
   à la borne (D20), la nouvelle configuration s'appliquant à l'étape suivante.
+- Critères de validation structurés et évalués critère par critère (ADR-051/D51,
+  spécification rév. 0.28 — P1-04, DOC-05) : deux natures formalisées —
+  contrôles déterministes du **catalogue fermé** (`features/controles.py` :
+  `livrable_present`, `exigences_gelees_lisibles`, évalués sur faits observables
+  avec preuve ou motif, jamais sur le seul succès de la Recipe) et dimensions
+  d'appréciation (`requires_human`, jamais `passed` par la machine) ;
+  `VerdictCritere` par critère (`passed`/`failed`/`not_applicable`/`requires_human`) ;
+  plancher §3.1 distinct des critères ; configuration `controles` + `appreciations`
+  (clé `criteres` refusée avec message ; bloc configuré pris en entier ; contrôles
+  inconnus/non applicables, doublons, libellés vides, checklist vide et
+  appréciations en mode automatique refusés au chargement ; dimensions du
+  squelette « le cas échéant » — modes humain/mixte seulement) ; contexte épinglé
+  D50 ajusté (`controles`/`appreciations`) ; événement « Résultats des
+  validations » structuré (`criteres`, `controles_en_echec`, `motif_echec`) ;
+  l'écran projet affiche les verdicts de l'étape courante avant la décision
+  (statut francisé, preuve/motif, `requires_human` mis en évidence, zéro JS).
 
 ### Archivé
 
@@ -130,7 +146,16 @@ interface d'administration complète.
   (`test_workflows_activites.py`) ; transmission verbatim par le workflow
   (`test_workflows_feature.py`) ; empreinte du manifeste au lancement et
   meilleur effort sans stock (`test_executeur_goose.py`).
-- Suite de tests : 833 passés / 1 skip légitime ; ruff et mypy clean
+- Critères structurés (D51/ADR-051) : catalogue fermé, preuves/motifs et
+  `not_applicable` non bloquant (`test_criteres_validation.py`) ; contrôle en
+  échec avec Recipe + livrable présents → verdict global faux, et inversement
+  (`test_criteres_validation.py`) ; appréciations `requires_human` et
+  affichage des verdicts à la porte humaine (`test_criteres_validation.py`,
+  `test_web_usine.py`) ; configuration invalide refusée au chargement (clé
+  `criteres`, contrôle inconnu ou non applicable, appréciation en mode
+  automatique, checklist vide, doublons) ; dimensions du squelette absentes en
+  mode automatique (`test_criteres_validation.py`, `test_workflows_taches.py`).
+- Suite de tests : 849 passés / 1 skip légitime ; ruff et mypy clean
   (48 fichiers sourcés).
 
 ### Limites connues

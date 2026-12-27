@@ -34,7 +34,8 @@ class ContexteValidation(BaseModel):
     recipe_reference: str  # référence épinglée <bundle>@<libellé>[#<sha256>] (D29/D46)
     empreinte_recipe: str | None = None  # SHA-256 du manifeste canonique (best effort)
     mode: ModeValidation  # mode effectif épinglé (§7.2/D30)
-    criteres: list[str]  # checklist effective épinglée (§7.1) — configuration ou squelette
+    controles: list[str]  # contrôles déterministes épinglés (§7.1/D51) — catalogue fermé
+    appreciations: list[str]  # dimensions d'appréciation épinglées (requires_human, D51)
     criteres_source: Literal["configuration", "squelette"]  # origine de la checklist
     livrable_attendu: str  # squelette de l'étape (§3.1)
     exigences_gelees_requises: bool  # squelette : types test/delivery (§4.3)

@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from orchestrator.config import MODES_PAR_DEFAUT, load_settings, resoudre_workflow
+from orchestrator.config import MODES_PAR_DEFAUT, ModeValidation, load_settings, resoudre_workflow
 from orchestrator.executors.contrat import (
     NATURE_TECHNIQUE,
     ErreurExecution,
@@ -35,8 +35,8 @@ from orchestrator.executors.contrat import (
 )
 from orchestrator.executors.factice import LIVRABLE_MARQUEUR, ExecuteurFactice
 from orchestrator.executors.goose import ExeciteurGoose, resoudre_reference
-from orchestrator.features.admission import FICHIER_CONTRAT
-from orchestrator.features.contract import FeatureYaml, decharger
+from orchestrator.features.contract import decharger
+from orchestrator.features.controles import VerdictCritere, evaluer_controles
 from orchestrator.features.criteres import contexte_validation
 from orchestrator.features.graph import (
     Arc,
@@ -314,7 +314,8 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
                 reference, Path(load_settings().storage.recipes_root)
             ),
             mode=mode,
-            configure=workflow_resolu.criteres.get(etape_pos),
+            controles=workflow_resolu.controles.get(etape_pos),
+            appreciations=workflow_resolu.appreciations.get(etape_pos),
         )
         try:
             position, dossier = localiser(racine, fonctionnalite)  # garde-fous §11.3
@@ -344,7 +345,8 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
             tache.run_id, fonctionnalite=fonctionnalite, etape=etape,
             recipe_reference=reference, mode=mode.value,
             empreinte_recipe=contexte.empreinte_recipe,
-            criteres_validation=contexte.criteres,
+            controles_validation=contexte.controles,
+            appreciations_validation=contexte.appreciations,
             criteres_source=contexte.criteres_source,
         )
 
@@ -404,18 +406,6 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
 # -- ValidateStep ------------------------------------------------------------------
 
 
-def _contrat_gele(dossier: Path) -> FeatureYaml | None:
-    """§4.3/D41 — lecture du contrat gelé (best-effort §12 : illisible ou non conforme → None).
-
-    Consommé par validate_step pour les types rattachés aux exigences gelées (§7.1) :
-    sans elles, la mesure au regard des critères est impossible — échec fonctionnel
-    (§8.1), routage §8.4 existant, jamais un chemin neuf."""
-    try:
-        return decharger((dossier / FICHIER_CONTRAT).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError):
-        return None
-
-
 @activity.defn
 async def validate_step(
     slug: str,
@@ -424,17 +414,25 @@ async def validate_step(
     succes_recipe: bool,
     contexte: dict[str, Any],
 ) -> dict[str, Any]:
-    """Squelette des critères de validation §7.1 (D30) — contrôles **jamais délégués à
-    Goose** (« celui qui exécute le travail ne juge pas son résultat ») : plancher
-    marqueur livrable de l'étape (§3.1) + rattachement aux exigences gelées pour les
-    types concernés (test, delivery — §4.3 : sans elles la mesure est impossible →
-    échec fonctionnel §8.1, routage §8.4 existant).
+    """Validation d'une étape (§7.1/D51, ADR-051) — contrôles **jamais délégués à
+    Goose** (« celui qui exécute le travail ne juge pas son résultat »).
 
     **Contexte épinglé (D50/ADR-050)** : ``contexte`` est l'instantané immuable produit
-    par ``run_recipe`` au début de l'étape — mode, checklist effective, source de la
-    checklist et drapeaux du squelette n'est plus relu dans la configuration ici. Seul
-    le **graphe effectif** est rechargé à la borne (§3.5/D20) pour le routage : une
+    par ``run_recipe`` au début de l'étape — mode, contrôles, appréciations, source de
+    la checklist et drapeaux du squelette ne sont plus relus dans la configuration ici.
+    Seul le **graphe effectif** est rechargé à la borne (§3.5/D20) pour le routage : une
     modification de configuration faite pendant la Recipe s'applique à l'étape suivante.
+
+    **Critères évalués critère par critère (D51/ADR-051)** :
+
+    - le **plancher** §3.1 (Recipe conclue + marqueur ``livrable.md`` présent) conditionne
+      le verdict global mais ne rend **aucun** critère satisfait ;
+    - chaque **contrôle déterministe** épinglé est évalué sur des faits observables
+      (filesystem, contrat gelé) → ``passed`` / ``failed`` / ``not_applicable`` avec
+      preuve ou motif ;
+    - chaque **dimension d'appréciation** épinglée vaut ``requires_human`` — jamais
+      ``passed`` par la machine ; elle est recueillie à la porte humaine (mode
+      humain/mixte, §7.2) et affichée à l'interface.
 
     Retourne le mode épinglé (le workflow attend les signaux humains pour ``humain`` et
     ``mixte``, matrice §7.2 — l'ancre humaine de ``delivery`` est non supprimable, D30)."""
@@ -461,45 +459,76 @@ async def validate_step(
                 non_retryable=True,
             )
 
-        # Contrôle déterministe — §7.1 « exécuteur et juge » : activité propriétaire de
-        # la SF, jamais déléguée à Goose. Plancher (§3.1) : Recipe conclue + marqueur
-        # livrable attendu de l'étape présent.
         livrable = chemin_position(racine, etape_pos) / fonctionnalite / LIVRABLE_MARQUEUR
-        deterministe = bool(succes_recipe) and livrable.is_file()
+        dossier = livrable.parent
 
-        # Rattachement aux exigences gelées (§4.3/§7.1) — drapeau du squelette épinglé
-        # dans le contexte (types test, delivery) : sans exigences gelées, la mesure au
-        # regard des critères est impossible → échec fonctionnel (§8.1) ; le routage
-        # §8.4 existant s'applique, aucun chemin neuf n'est créé (§7.2).
+        # 1. Plancher §3.1 — Recipe conclue + marqueur livrable présent (fait observable).
+        #    Le plancher ne rend AUCUN critère satisfait : chaque contrôle est évalué
+        #    pour lui-même (D51, audit P1-04).
+        plancher_ok = bool(succes_recipe) and livrable.is_file() and not livrable.is_symlink()
+
+        # 2. Contrôles déterministes épinglés — un verdict par critère, preuve ou motif.
+        verdicts = evaluer_controles(etape_pos, ctx.controles, dossier)
+
+        # 3. Dimensions d'appréciation épinglées — toujours requires_human, jamais passed.
+        for index, libelle in enumerate(ctx.appreciations, start=1):
+            verdicts.append(
+                VerdictCritere(
+                    id=f"appreciation:{index}",
+                    nature="appreciation",
+                    libelle=libelle,
+                    verdict="requires_human",
+                )
+            )
+
+        echecs = [
+            v for v in verdicts if v.nature == "controle" and v.verdict == "failed"
+        ]
+        appreciations_en_automatique = (
+            bool(ctx.appreciations) and ctx.mode is ModeValidation.AUTOMATIQUE
+        )
+        deterministe = plancher_ok and not echecs and not appreciations_en_automatique
+
         motif_echec: str | None = None
-        if deterministe and ctx.exigences_gelees_requises:
-            contrat = _contrat_gele(livrable.parent)
-            if contrat is None or not contrat.criteres_acceptation:
-                deterministe = False
-                motif_echec = "exigences gelées absentes (§4.3) — mesure impossible"
+        if not plancher_ok:
+            motif_echec = (
+                "plancher §3.1 non tenu : Recipe en échec"
+                if not succes_recipe
+                else "plancher §3.1 non tenu : marqueur livrable absent"
+            )
+        elif echecs:
+            motif_echec = "contrôles en échec : " + " ; ".join(
+                f"{v.id} — {v.motif}" if v.motif else v.id for v in echecs
+            )
+        elif appreciations_en_automatique:
+            motif_echec = (
+                "appréciations en mode automatique — aucune porte humaine (§7.2, D51)"
+            )
 
         # Seul le graphe de routage est relu à la borne (§3.5/D20) — la nouvelle
         # configuration s'applique à l'étape suivante (D50/ADR-050).
         workflow_resolu = resoudre_workflow(_reglages_factory(), slug)
-        graphe = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
+        graphe = construire_graphe_effectif(
+            workflow_resolu.etapes_activees, workflow_resolu.arcs
+        )
         # D49/ADR-049 (P1-02) — règle de routage unique et pure (features/graph.py) :
         # test concluant → successeur effectif hors correction ; test non concluant →
         # correction si l'arc effectif existe, sinon blocked (§8.4) ; delivery → None
         # (ancre humaine D17, completed géré par le workflow). Jamais de codage en dur.
         prochaine: Position | None = prochaine_etape(etape_pos, deterministe, graphe)
 
-        # Checklist épinglée (D50) — consignée au journal (mémoire §12/D24, visibilité
-        # interface E10.10) ; le motif d'échec trace la cause fonctionnelle.
-        criteres_appliques = list(ctx.criteres)
+        criteres_json = [verdict.model_dump(mode="json") for verdict in verdicts]
         donnees: dict[str, Any] = {
             "etape": etape,
             "mode": ctx.mode.value,
             "deterministe_valide": deterministe,
-            "criteres_appliques": criteres_appliques,
+            "criteres": criteres_json,
             "criteres_source": ctx.criteres_source,
             "recipe_reference": ctx.recipe_reference,
             "empreinte_recipe": ctx.empreinte_recipe,
         }
+        if echecs:
+            donnees["controles_en_echec"] = [v.id for v in echecs]
         if motif_echec is not None:
             donnees["motif_echec"] = motif_echec
         EcrivainJournal(racine).consigner(
@@ -509,8 +538,11 @@ async def validate_step(
             "mode": ctx.mode.value,
             "deterministe_valide": deterministe,
             "prochaine_etape": prochaine.value if prochaine is not None else None,
-            "criteres": criteres_appliques,  # checklist effective — interface E10.10
+            "criteres": criteres_json,  # verdicts structurés — interface E10.10 (D51)
             "criteres_source": ctx.criteres_source,
+            "requires_human": any(
+                verdict.verdict == "requires_human" for verdict in verdicts
+            ),
         }
 
     return await asyncio.to_thread(_impl)

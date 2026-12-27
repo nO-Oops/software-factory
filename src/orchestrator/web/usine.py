@@ -322,11 +322,64 @@ def _constats_ouverts(racine: Path) -> list[dict[str, str]]:
     return [etats[cle] for cle in sorted(etats)]
 
 
+#: Libellés d'affichage des verdicts de critères (D51/ADR-051) — zéro JavaScript (D3).
+_STATUTS_CRITERES: dict[str, str] = {
+    "passed": "réussi",
+    "failed": "échoué",
+    "not_applicable": "sans objet",
+    "requires_human": "appréciation humaine requise",
+}
+
+
+def _derniers_verdicts(racine: Path) -> dict[tuple[str, str], list[dict[str, str]]]:
+    """Derniers verdicts de validation par (fonctionnalité, étape) — D51/ADR-051.
+
+    Lus dans l'événement « Résultats des validations » (§12 — le journal est la
+    mémoire, D24) : chaque critère porte statut, libellé et motif/preuve. Best-effort :
+    un journal illisible laisse l'écran rendre sans verdicts."""
+    try:
+        evenements = EcrivainJournal(racine).lire_evenements()
+    except (OSError, StorageError):
+        return {}
+    verdicts: dict[tuple[str, str], list[dict[str, str]]] = {}
+    for evenement in evenements:
+        if evenement.categorie is not CategorieJournal.RESULTATS_VALIDATIONS:
+            continue
+        if not evenement.fonctionnalite:
+            continue
+        donnees = evenement.donnees if isinstance(evenement.donnees, dict) else {}
+        criteres = donnees.get("criteres")
+        etape = donnees.get("etape")
+        if not isinstance(criteres, list) or not isinstance(etape, str):
+            continue
+        lignes: list[dict[str, str]] = []
+        for critere in criteres:
+            if not isinstance(critere, dict):
+                continue
+            code = str(critere.get("verdict") or "")
+            detail = critere.get("motif")
+            if not detail and isinstance(critere.get("preuve"), dict):
+                detail = ", ".join(
+                    f"{cle}={valeur}" for cle, valeur in critere["preuve"].items()
+                )
+            lignes.append(
+                {
+                    "verdict": code,
+                    "libelle": str(critere.get("libelle") or critere.get("id") or ""),
+                    "statut": _STATUTS_CRITERES.get(code, code),
+                    "detail": str(detail or ""),
+                }
+            )
+        verdicts[(evenement.fonctionnalite, etape)] = lignes
+    return verdicts
+
+
 def _donnees_projet(racine: Path) -> dict[str, Any]:
     """État courant d'un projet lu depuis le filesystem (§9.1 — le filesystem fait
     autorité) : groupes par position avec leurs membres (verdicts READY recalculés D27,
     jamais stockés), totaux et constats persistants (D31). Partagé par l'écran usine
     (compteurs de synthèse) et l'écran projet (liste des états complète)."""
+    verdicts = _derniers_verdicts(racine)
     positions: list[dict[str, Any]] = []
     for position in Position:  # ordre de déclaration — déterministe (D27)
         dossier_position = chemin_position(racine, position)
@@ -348,6 +401,9 @@ def _donnees_projet(racine: Path) -> dict[str, Any]:
                 {
                     "nom": nom,
                     "motifs": motifs,
+                    # D51/ADR-051 — verdicts de la dernière validation de l'étape
+                    # courante (contrôles exécutés + appréciations à recueillir).
+                    "criteres": verdicts.get((nom, position.value), []),
                     # §7.2 — portes humaines : approbation/refus/arrêt proposés sur les
                     # étapes d'exécution ; feedback honnête si aucun workflow n'est ouvert.
                     "en_etape": position in ETAPES_EXECUTION,

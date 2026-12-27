@@ -68,6 +68,17 @@
               {% if f.motifs %}
               <ul class="motifs">{% for m in f.motifs %}<li>{{ m }}</li>{% endfor %}</ul>
               {% endif %}
+              {#- Verdicts de validation critère par critère (D51/ADR-051) — les
+                  appréciations humaines (requires_human) sont signalées avant décision. -#}
+              {% if f.criteres %}
+              <ul class="mt-1 space-y-0.5 text-xs" aria-label="Critères de validation">
+                {% for c in f.criteres %}
+                <li class="{% if c.verdict == 'failed' %}text-rouge{% elif c.verdict == 'requires_human' %}text-orange{% elif c.verdict == 'passed' %}text-vert{% else %}text-gris{% endif %}">
+                  {{ c.libelle }} — {{ c.statut }}{% if c.detail %} ({{ c.detail }}){% endif %}
+                </li>
+                {% endfor %}
+              </ul>
+              {% endif %}
             </div>
 
             {#- Zone d'actions à droite (choix explicite du propriétaire) : les boutons

@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.27,
-  les décisions D45/D46/D47/D48/D49/D50 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.28,
+  les décisions D45/D46/D47/D48/D49/D50/D51 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.27) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.28) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D50** (`docs/adr/ADR-039-*.md` … `ADR-050-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D50 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D51** (`docs/adr/ADR-039-*.md` … `ADR-051-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D51 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.27) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.28) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-050 ; code livré 0.2.0 (`src/orchestrator/`, 833 tests passés + 1 skip documenté).
+  ADR-039 à ADR-051 ; code livré 0.2.0 (`src/orchestrator/`, 849 tests passés + 1 skip documenté).
 
 ---
 
@@ -350,9 +350,12 @@ factory:                              # V2 — clés inconnues refusées (D7)
                                       # `ready` sont des positions d'entrée structurelles (hors activation)
     transitions: [[ready, analysis], …]   # arcs autorisés (défaut = parcours nominal + branches §3.2/§3.3)
     recipes: {analysis: "010-analysis@v1", …}   # stock atelier D46 : <bundle>@<libellé> (D42)
-    validation:                       # §7/D30 — squelette des critères, modes par défaut
-      analysis: {mode: humain}
-      development: {mode: automatique, criteres: […]}
+    validation:                       # §7/D30/D51 — modes et checklists structurées
+      analysis: {mode: humain}        # squelette par défaut (contrôles + appréciations)
+      development: {mode: automatique}
+      test:                           # exemple de surcharge (bloc pris en entier, D51)
+        controles: [livrable_present, exigences_gelees_lisibles]
+        appreciations: ["suite verte au regard des exigences gelées"]
   projets:                            # registre D44 (clé française, cf. §5.1) + surcharges
     portail-co:
       root: projects/portail-co       # absolu, ou relatif ancré sur la racine du dépôt (D33)
@@ -518,11 +521,21 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
   (`test → delivery` par défaut) ; test non concluant → `correction` si l'arc effectif existe,
   sinon `blocked` (§8.4) ; les portes humaines n'influent pas sur la cible.
 - **Contexte de validation épinglé** (D50/ADR-050, §7.1) : `run_recipe` résout une seule fois
-  un `ContexteValidation` immuable (référence, empreinte best effort, mode, checklist effective
-  et source, livrable attendu, exigences gelées) et le retourne au workflow qui le transmet
-  verbatim à `validate_step` ; le verdict utilise ce contexte même si la configuration change
-  pendant la Recipe, la nouvelle configuration s'appliquant à l'étape suivante (seul le graphe
-  de routage est relu à la borne, D20).
+  un `ContexteValidation` immuable (référence, empreinte best effort, mode, contrôles et
+  appréciations épinglés et source, livrable attendu, exigences gelées) et le retourne au
+  workflow qui le transmet verbatim à `validate_step` ; le verdict utilise ce contexte même si
+  la configuration change pendant la Recipe, la nouvelle configuration s'appliquant à l'étape
+  suivante (seul le graphe de routage est relu à la borne, D20).
+- **Critères structurés et verdicts** (D51/ADR-051, §7.1) : deux natures formalisées — contrôles
+  déterministes du catalogue fermé (`features/controles.py` : `livrable_present`,
+  `exigences_gelees_lisibles`, évalués sur faits observables avec preuve ou motif) et
+  dimensions d'appréciation au verdict toujours `requires_human` ; `VerdictCritere` par critère
+  (`passed`/`failed`/`not_applicable`/`requires_human`) ; le plancher §3.1 (Recipe + marqueur
+  livrable) conditionne le verdict global sans rendre aucun critère satisfait ; configuration
+  `controles` + `appreciations` (clé `criteres` refusée ; bloc configuré pris en entier ;
+  appréciations incompatibles avec le mode automatique refusées au chargement) ; dimensions du
+  squelette retenues pour les seuls modes humain/mixte ; verdicts journalisés (`criteres`,
+  `controles_en_echec`, `motif_echec`) et affichés à la porte humaine de l'écran projet.
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -534,7 +547,7 @@ parenthèses) :
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
 | `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
 | `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json` | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; escalade d'arrêt (§8.5) ; bornes C5 épinglées à la source du lanceur |
-| `validate_step` | contrôles déterministes du squelette §7.1 (D30) avec le **contexte épinglé D50** (5ᵉ paramètre obligatoire — plus de relecture du mode/de la checklist) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; contexte absent/invalide/d'une autre étape → `ApplicationError` non rejouable ; routage par `prochaine_etape` (D49) : succès de `test` dérivé du graphe effectif relu à la borne, échec sans correction → `blocked` §8.4 |
+| `validate_step` | contrôles déterministes du **catalogue fermé** (D51 : `livrable_present`, `exigences_gelees_lisibles`) + appréciations `requires_human`, évalués critère par critère avec le **contexte épinglé D50** (5ᵉ paramètre obligatoire) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; plancher §3.1 distinct des critères ; contrôle inconnu/exception → `failed` motivé ; `not_applicable` non bloquant ; contexte absent/invalide/d'une autre étape → `ApplicationError` non rejouable ; routage par `prochaine_etape` (D49) |
 | `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
 | `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
 
@@ -553,6 +566,23 @@ effective consignée au journal (`criteres_appliques`, `motif_echec` — visibil
 E10.10). Deux étages distincts (§7.1) : les critères d'acceptation gelés (`feature.yaml`, §4.3/D41)
 ne sont jamais remplacés par la checklist de validation, et inversement.
 
+**Livre de critères assaini (27 décembre 2026 — D51/ADR-051, audit P1-04)** : le squelette et la
+configuration sont structurés en deux natures — `controles` (identifiants du catalogue fermé
+`features/controles.py`, évalués sur faits observables avec **preuve** ou **motif**) et
+`appreciations` (libellés, verdict **toujours** `requires_human`). `validate_step` évalue chaque
+critère (`VerdictCritere` : `passed`/`failed`/`not_applicable`/`requires_human`) ; le plancher
+§3.1 conditionne le verdict global sans rendre aucun critère satisfait ; `deterministe_valide`
+exige plancher tenu, aucun contrôle en échec et aucune appréciation en mode automatique.
+Configuration : `controles` + `appreciations` remplacent `criteres` (clé refusée avec message) ;
+bloc configuré pris en entier (champ omis = liste vide) ; validations au chargement (ids connus et
+applicables, doublons, libellés vides, checklist vide, appréciations en mode automatique) ;
+dimensions du squelette retenues pour les seuls modes humain/mixte. Journal : `criteres`
+(verdicts structurés), `controles_en_echec`, `motif_echec` (`criteres_appliques` supprimé) ;
+écran projet : verdicts de l'étape courante affichés avant la décision (statut francisé,
+preuve/motif, `requires_human` mis en évidence, zéro JS). Aucun critère métier nouveau : le
+catalogue initial formalise les deux contrôles existants (`livrable_present`,
+`exigences_gelees_lisibles`) ; tout ajout est une décision propriétaire (moteur dédié).
+
 ### 7.4 Structure de la tâche d'exécution (solde §6.2/D35)
 
 Côté orchestrateur, un lancement est porté par une `ExecutionTask` (`workflows/taches.py`) :
@@ -560,8 +590,8 @@ Côté orchestrateur, un lancement est porté par une `ExecutionTask` (`workflow
 (`recipe_reference` — référence du mapping effectif, `<bundle>@<libellé>` D46, ou
 `<bundle>@<libellé>#<sha256>` si la configuration épingle l'empreinte, D29/D42), **critères et
 mode épinglés** (D30), **`contexte_validation`** (`ContexteValidation` immuable — référence,
-empreinte best effort, mode, checklist effective et source, livrable attendu, exigences gelées —
-D50/ADR-050), `executer` (identité D38 : `factice` | `goose`), `goose_version`
+empreinte best effort, mode, `controles` et `appreciations` épinglés et source, livrable attendu,
+exigences gelées — D50/ADR-050, D51/ADR-051), `executer` (identité D38 : `factice` | `goose`), `goose_version`
 (`goose --version` consigné à chaque lancement), `pid`/`pgid` (exécuteur réel), horodatages
 début/fin, type de terminaison. Elle est sérialisée dans les événements critiques « Démarrage et
 fin des exécutions » (§12/D25) et dans `runs/<run-id>.json` (suivi technique, D43). C'est la
@@ -843,7 +873,7 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 833 tests passés + 1 skip documenté (834 collectés ; 34 modules de tests),
+- **État 0.2.0** : 849 tests passés + 1 skip documenté (850 collectés ; 34 modules de tests),
   `ruff check src tests scripts` et `mypy src` (48 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
@@ -856,6 +886,14 @@ auparavant définies mais non consommées).
   réordonnancement au chargement (`tests/test_configuration_v2.py`) ; `validate_step` sans
   correction et blocage `blocked` d'un test non concluant (`tests/test_workflows_activites.py`,
   `tests/test_workflows_feature.py`).
+- **Critères structurés (D51/ADR-051)** : catalogue fermé, preuves/motifs et `not_applicable`
+  non bloquant, contrôle en échec avec Recipe + livrable présents → verdict global faux et
+  inversement, appréciations `requires_human`, configuration invalide refusée au chargement
+  (clé `criteres`, contrôle inconnu/non applicable, appréciation en mode automatique, checklist
+  vide, doublons), dimensions du squelette absentes en mode automatique
+  (`tests/test_criteres_validation.py`, `test_workflows_taches.py`) ; affichage des verdicts
+  à la porte humaine (`tests/test_web_usine.py`) ; transmission du contexte
+  (`test_workflows_feature.py`, `test_workflows_activites.py`, `test_executeur_goose.py`).
 - **Contexte épinglé (D50/ADR-050)** : `ContexteValidation` gelé et persisté dans la tâche
   (`tests/test_workflows_taches.py`) ; verdict rendu avec le mode et la checklist épinglés
   malgré un changement de configuration pendant la Recipe, graphe relu à la borne et refus
@@ -922,7 +960,11 @@ repli `blocked` au lieu d'un échec non rejouable — spécification rév. 0.25)
 concluant » / « correction nécessaire », portes humaines sans effet sur la cible, réordonnancement
 refusé — spécification rév. 0.26) ; **D50/ADR-050** — §7.1, §7.2, §7.3 et §7.4 complétés
 (contexte de validation épinglé au début de l'étape : `ContexteValidation`, transport par le
-workflow, verdict figé, graphe relu à la borne, empreinte best effort — spécification rév. 0.27).
+workflow, verdict figé, graphe relu à la borne, empreinte best effort — spécification rév. 0.27) ;
+**D51/ADR-051** — §7.1, §7.2, §7.3 et §7.4 complétés (critères structurés en deux natures,
+catalogue fermé des contrôles déterministes avec preuves, verdict par critère, plancher distinct
+des critères, configuration `controles`/`appreciations`, journal structuré et affichage à la porte
+humaine — spécification rév. 0.28).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -954,7 +996,10 @@ workflow, verdict figé, graphe relu à la borne, empreinte best effort — spé
    spécification rév. 0.25. **D49/ADR-049** — règle de routage de `test` formalisée et unifiée
    (`prochaine_etape`, P1-02 clos) ; spécification rév. 0.26. **D50/ADR-050** — contexte de
    validation épinglé au début de l'étape (`ContexteValidation`, `run_recipe` → `validate_step`,
-   P1-03 clos) ; spécification rév. 0.27.
+   P1-03 clos) ; spécification rév. 0.27. **D51/ADR-051** — critères de validation structurés et
+   évalués critère par critère (catalogue fermé des contrôles, appréciations `requires_human`,
+   verdicts motivés avec preuve, configuration `controles`/`appreciations`, P1-04 clos) ;
+   spécification rév. 0.28.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

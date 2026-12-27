@@ -4,6 +4,10 @@
 - **Statut** : accepté (décision D50 ; issue de l'audit correctif E10 — point P1-03 ; précise §7.1/D30)
 - **Complète** : ADR-030 (épinglage des critères et modes, D30) ; précise la lecture de D20
   (relecture de la configuration aux bornes d'étape)
+- **Amendement** : ADR-051 (décision D51, 2026-12-27) — les champs `criteres` du
+  contexte épinglé deviennent `controles` et `appreciations` (critères structurés et
+  évalués critère par critère, spécification rév. 0.28). Corps inchangé, conformément
+  à la convention du dépôt.
 
 ## Contexte
 

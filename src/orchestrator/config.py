@@ -17,6 +17,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from orchestrator.features.controles import CONTROLES_DETERMINISTES
 from orchestrator.features.graph import (
     ARCS_PAR_DEFAUT,
     Arc,
@@ -116,18 +117,82 @@ def _motifs_transitions(pairs: list[tuple[Position, Position]]) -> list[str]:
 
 
 class ReglesValidation(BaseModel):
-    """Règles de validation d'une étape (§7.1 squelette, D30).
+    """Règles de validation d'une étape (§7.1, D30/D51).
 
-    ``mode`` : absent → matrice par défaut du §7.2 ; ``criteres`` : contenu
-    exhaustif = travail de configuration du propriétaire (D44 point 9), la Software
-    Factory ne le complète jamais silencieusement. Critères et modes sont épinglés
-    à chaque lancement (D30) — la configuration courante n'est qu'une source.
+    ``mode`` : absent → matrice par défaut du §7.2 ; ``controles`` : identifiants du
+    catalogue fermé des contrôles déterministes exécutables (``features/controles.py``) ;
+    ``appreciations`` : dimensions d'appréciation humaine (verdict toujours
+    ``requires_human``). Contenu exhaustif = travail de configuration du propriétaire
+    (D44 point 9), la Software Factory ne le complète jamais silencieusement : dès que
+    ``controles`` ou ``appreciations`` est fourni, **tout** le bloc configuré prime (le
+    champ omis vaut liste vide). Critères et modes sont épinglés à chaque lancement
+    (D30/D50). La clé historique ``criteres`` (chaînes libres ambiguës) est refusée
+    avec un message explicite (D51/ADR-051).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     mode: ModeValidation | None = Field(default=None)
-    criteres: list[str] | None = Field(default=None, max_length=200)
+    controles: list[str] | None = Field(default=None, max_length=200)
+    appreciations: list[str] | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuser_ancienne_cle(cls, donnees: object) -> object:
+        if isinstance(donnees, dict) and "criteres" in donnees:
+            raise ValueError(
+                "clé « criteres » remplacée par « controles » (identifiants du catalogue "
+                "fermé) et « appreciations » (dimensions humaines) — D51/ADR-051"
+            )
+        return donnees
+
+
+def _motifs_checklist(validation: dict[Position, ReglesValidation]) -> list[str]:
+    """Valide les checklists configurées (§7.1/D51) — identifiants du catalogue fermé,
+    applicabilité à l'étape clé, cohérence avec le mode effectif, non-vacuité."""
+    motifs: list[str] = []
+    for etape, regles in validation.items():
+        if etape not in ETAPES_EXECUTION:
+            motifs.append(
+                "validation configurée hors étapes d'exécution : " + str(etape)
+            )
+            continue
+        if regles.controles is None and regles.appreciations is None:
+            continue  # squelette par défaut — rien de configuré pour cette étape
+        controles = list(regles.controles or [])
+        appreciations = list(regles.appreciations or [])
+        if not controles and not appreciations:
+            motifs.append(
+                f"checklist de validation vide pour « {etape.value} » "
+                "(au moins un contrôle ou une appréciation, ou hériter du squelette — D51)"
+            )
+        if len(set(controles)) != len(controles):
+            motifs.append(f"contrôles en double pour « {etape.value} » (D51)")
+        for nom in controles:
+            controle = CONTROLES_DETERMINISTES.get(nom)
+            if controle is None:
+                motifs.append(
+                    f"contrôle « {nom} » inconnu du catalogue pour « {etape.value} » "
+                    "(§7.1, D51)"
+                )
+            elif etape not in controle.etapes_applicables:
+                motifs.append(
+                    f"contrôle « {nom} » non applicable à l'étape « {etape.value} » (D51)"
+                )
+        if len(set(appreciations)) != len(appreciations):
+            motifs.append(f"appréciations en double pour « {etape.value} » (D51)")
+        for libelle in appreciations:
+            if not libelle.strip():
+                motifs.append(f"appréciation vide pour « {etape.value} » (D51)")
+        mode_effectif = (
+            regles.mode if regles.mode is not None else MODES_PAR_DEFAUT[etape]
+        )
+        if mode_effectif is ModeValidation.AUTOMATIQUE and appreciations:
+            motifs.append(
+                f"appréciations incompatibles avec le mode automatique pour "
+                f"« {etape.value} » — aucune porte humaine ne peut les recueillir (§7.2, D51)"
+            )
+    return motifs
 
 
 def _motif_ancre_delivery(validation: dict[Position, ReglesValidation]) -> str | None:
@@ -183,6 +248,11 @@ class WorkflowGlobal(BaseModel):
         motif = _motif_ancre_delivery(self.validation)
         if motif is not None:
             raise ValueError(motif)
+        motifs_checklist = _motifs_checklist(self.validation)
+        if motifs_checklist:
+            raise ValueError(
+                "Checklist de validation invalide (§7.1, D51) : " + " ; ".join(motifs_checklist)
+            )
         return self
 
 
@@ -265,6 +335,12 @@ class SurchargesProjet(BaseModel):
             motif = _motif_ancre_delivery(self.validation)
             if motif is not None:
                 raise ValueError(motif)  # ancre §7.4 (D30) — jamais supprimée par surcharge
+            motifs_checklist = _motifs_checklist(self.validation)
+            if motifs_checklist:
+                raise ValueError(
+                    "Checklist de validation invalide (§7.1, D51) : "
+                    + " ; ".join(motifs_checklist)
+                )
         return self
 
 
@@ -369,7 +445,7 @@ class WorkflowResolu:
 
     Sémantique d'héritage dynamique : ``enabled_steps`` et ``transitions`` se
     remplacent entièrement quand la surcharge les porte ; ``recipes``, modes de
-    validation et critères fusionnent clé par clé (projet > global > matrice par défaut
+    validation et checklists fusionnent clé par clé (projet > global > matrice par défaut
     §7.2) ; contenu des critères = configuration (§7.1/D44 pt 9 — la SF ne complète
     jamais silencieusement).
     """
@@ -378,7 +454,8 @@ class WorkflowResolu:
     arcs: tuple[Arc, ...] = _dataclass_field(default=ARCS_PAR_DEFAUT)
     recipes: dict[Position, str] = _dataclass_field(default_factory=dict)
     modes: dict[Position, ModeValidation] = _dataclass_field(default_factory=dict)
-    criteres: dict[Position, list[str]] = _dataclass_field(default_factory=dict)
+    controles: dict[Position, list[str]] = _dataclass_field(default_factory=dict)
+    appreciations: dict[Position, list[str]] = _dataclass_field(default_factory=dict)
 
 
 def resoudre_workflow(reglages: FactorySettings, slug_projet: str) -> WorkflowResolu:
@@ -412,21 +489,26 @@ def resoudre_workflow(reglages: FactorySettings, slug_projet: str) -> WorkflowRe
         validation_globale = {**validation_globale, **(surcharges.validation or {})}
 
     modes: dict[Position, ModeValidation] = {}
-    criteres: dict[Position, list[str]] = {}
+    controles: dict[Position, list[str]] = {}
+    appreciations: dict[Position, list[str]] = {}
     for etape in ETAPES_EXECUTION:
         regles = validation_globale.get(etape)
         if regles is not None and regles.mode is not None:
             modes[etape] = regles.mode  # surcharge projet > global (§3.4)
         else:
             modes[etape] = MODES_PAR_DEFAUT[etape]  # matrice §7.2 (D30)
-        if regles is not None and regles.criteres is not None:
-            # Contenu de checklist = configuration (§7.1/D44 pt 9) — absent → le
-            # squelette s'applique (criteres_effectifs), jamais complété silencieusement.
-            criteres[etape] = list(regles.criteres)
+        if regles is not None and (
+            regles.controles is not None or regles.appreciations is not None
+        ):
+            # Bloc de checklist configuré = configuration (§7.1/D44 pt 9) — le champ
+            # omis vaut liste vide, jamais complété silencieusement ; absent → le
+            # squelette s'applique (checklist_effective, D51).
+            controles[etape] = list(regles.controles or [])
+            appreciations[etape] = list(regles.appreciations or [])
 
     return WorkflowResolu(
         etapes_activees=etapes, arcs=tuple(arcs), recipes=recipes, modes=modes,
-        criteres=criteres,
+        controles=controles, appreciations=appreciations,
     )
 
 

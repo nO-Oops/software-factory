@@ -41,7 +41,8 @@ def _contexte(factory: FactorySettings, etape: Position) -> dict[str, Any]:
         recipe_reference=workflow.recipes.get(etape, "demo@v1"),
         empreinte_recipe=None,
         mode=workflow.modes.get(etape, MODES_PAR_DEFAUT[etape]),
-        configure=workflow.criteres.get(etape),
+        controles=workflow.controles.get(etape),
+        appreciations=workflow.appreciations.get(etape),
     ).model_dump(mode="json")
 
 
@@ -279,7 +280,9 @@ def test_validate_step_utilise_le_contexte_epingle_malgre_changement_de_configur
             workflow=WorkflowGlobal(
                 validation={
                     Position.TEST: ReglesValidation(
-                        criteres=["critère A"], mode=ModeValidation.MIXTE
+                        controles=["livrable_present"],
+                        appreciations=["critère A"],
+                        mode=ModeValidation.MIXTE,
                     )
                 }
             ),
@@ -291,7 +294,7 @@ def test_validate_step_utilise_le_contexte_epingle_malgre_changement_de_configur
             workflow=WorkflowGlobal(
                 validation={
                     Position.TEST: ReglesValidation(
-                        criteres=["critère B"], mode=ModeValidation.AUTOMATIQUE
+                        controles=["livrable_present"], mode=ModeValidation.AUTOMATIQUE
                     )
                 }
             ),
@@ -310,13 +313,17 @@ def test_validate_step_utilise_le_contexte_epingle_malgre_changement_de_configur
         activites.validate_step("demo", "f", Position.TEST.value, True, contexte_epingle)
     )
     assert resultat["mode"] == "mixte"  # mode épinglé — la config B ne s'applique pas
-    assert resultat["criteres"] == ["critère A"]  # checklist épinglée
+    assert [v["libelle"] for v in resultat["criteres"]] == [
+        "marqueur livrable livrable.md présent (§3.1)",
+        "critère A",
+    ]  # checklist épinglée (contrôle + appréciation, D51)
+    assert resultat["requires_human"] is True
     assert resultat["criteres_source"] == "configuration"
     evenement = [
         e for e in _journal(racine)
         if e["categorie"] == "Résultats des validations"
     ][-1]
-    assert evenement["donnees"]["criteres_appliques"] == ["critère A"]
+    assert evenement["donnees"]["criteres"] == resultat["criteres"]
     assert evenement["donnees"]["recipe_reference"] == "demo@v1"
 
     # La nouvelle configuration s'applique à l'étape suivante (contexte re-résolu).
@@ -325,7 +332,7 @@ def test_validate_step_utilise_le_contexte_epingle_malgre_changement_de_configur
         activites.validate_step("demo", "f", Position.TEST.value, True, contexte_suivant)
     )
     assert resultat_suivant["mode"] == "automatique"
-    assert resultat_suivant["criteres"] == ["critère B"]
+    assert [v["id"] for v in resultat_suivant["criteres"]] == ["livrable_present"]
 
 
 def test_validate_step_graphe_relu_a_la_borne_avec_contexte_epingle(

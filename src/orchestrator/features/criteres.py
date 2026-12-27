@@ -5,8 +5,11 @@ contrôles déterministes applicables, les dimensions d'appréciation (le cas é
 modes humain/mixte §7.2) et, pour les types concernés (``test``, ``delivery``), le
 rattachement aux exigences gelées à l'entrée dans ``analysis`` (§4.3). Le contenu
 exhaustif de chaque checklist relève de la configuration globale, sous réserve de
-surcharge projet (``ReglesValidation.criteres``, §3.4) — la Software Factory ne le
-complète jamais silencieusement (D44 point 9).
+surcharge projet (``ReglesValidation.controles`` / ``appreciations``, §3.4) — la
+Software Factory ne le complète jamais silencieusement (D44 point 9). Les critères ont
+deux natures formalisées (D51/ADR-051) : contrôles déterministes exécutables
+(identifiants du catalogue fermé ``features/controles.py``) et dimensions
+d'appréciation humaine (verdict toujours ``requires_human``).
 
 **Exécuteur et juge (§7.1)** : les contrôles déterministes sont effectués par les
 activités Temporal propriétaires de la Software Factory — jamais confiés à Goose ni
@@ -44,7 +47,8 @@ class SqueletteCriteres:
     """Livrable attendu de l'étape (§3.1) — plancher déterministe = marqueur livrable."""
 
     controles: tuple[str, ...]
-    """Contrôles déterministes applicables — jamais délégués à Goose (§7.1)."""
+    """Contrôles déterministes applicables — identifiants du catalogue fermé
+    (``features/controles.py``), jamais délégués à Goose (§7.1)."""
 
     dimensions: tuple[str, ...]
     """Dimensions d'appréciation (le cas échéant — modes humain/mixte §7.2) ; vides
@@ -55,22 +59,15 @@ class SqueletteCriteres:
     concernés : ``test``, ``delivery``."""
 
 
-#: Contrôle déterministe — marqueur livrable de l'étape (§3.1, plancher ; proxy
-#: déterministe du Tier 1 — la mesure au regard des exigences gelées reste l'objet
-#: de l'appréciation humaine pour les modes mixte/humain §7.2).
-CONTROLE_LIVRABLE = "marqueur livrable présent (§3.1 — plancher déterministe)"
-
-#: Contrôle déterministe — les exigences gelées existent et sont lisibles (§4.3) :
-#: sans elles, la mesure au regard des critères est impossible pour ``test`` et
-#: ``delivery`` (§7.1) — échec fonctionnel (§8.1), routage §8.4, aucun chemin neuf.
-CONTROLE_EXIGENCES_GELEES = (
-    "exigences gelées existantes et lisibles (§4.3 — mesure impossible sans elles)"
-)
+#: Contrôles déterministes du catalogue fermé (D51/ADR-051) — identifiants, jamais des
+#: chaînes libres : le contenu et la sémantique sont portés par ``features/controles.py``.
+CONTROLE_LIVRABLE = "livrable_present"
+CONTROLE_EXIGENCES_GELEES = "exigences_gelees_lisibles"
 
 #: Squelette §7.1 — ensemble clos des sept étapes d'exécution (§3.1). Contenu de
-#: checklist : configuration globale (``ReglesValidation.criteres``, §3.4), sous
-#: réserve de surcharge projet ; à défaut, cette structure s'applique (critères définis
-#: par la Software Factory pour chacun des types).
+#: checklist : configuration globale (``ReglesValidation.controles`` /
+#: ``appreciations``, §3.4), sous réserve de surcharge projet ; à défaut, cette
+#: structure s'applique (critères définis par la Software Factory pour chacun des types).
 CRITERES_PAR_TYPE: dict[Position, SqueletteCriteres] = {
     Position.ANALYSIS: SqueletteCriteres(
         livrable_attendu="analyse du besoin et de l'existant (§3.1)",
@@ -128,15 +125,49 @@ def squelette_de(etape: Position) -> SqueletteCriteres:
     return CRITERES_PAR_TYPE[etape]
 
 
-def criteres_effectifs(etape: Position, configure: list[str] | None) -> list[str]:
-    """Checklist effective d'une étape (§7.1/§3.4) — le contenu configuré prime (travail
-    du propriétaire, D44 pt 9 : la SF ne le complète jamais silencieusement) ; à défaut,
-    la structure du squelette s'applique (critères définis par la Software Factory pour
-    chacun des types)."""
-    if configure:
-        return list(configure)
+@dataclass(frozen=True)
+class ChecklistEffective:
+    """Checklist épinglée d'une étape (D50/D51) — deux natures, une source.
+
+    Si la configuration fournit ``controles`` ou ``appreciations``, **tout** le bloc
+    configuré prime : le champ omis vaut liste vide, jamais complété silencieusement
+    (D44 pt 9). Sinon la structure du squelette s'applique.
+    """
+
+    controles: tuple[str, ...]
+    appreciations: tuple[str, ...]
+    source: Literal["configuration", "squelette"]
+
+
+def checklist_effective(
+    etape: Position,
+    controles: list[str] | None,
+    appreciations: list[str] | None,
+    mode: ModeValidation | None = None,
+) -> ChecklistEffective:
+    """Checklist effective d'une étape (§7.1/§3.4/D51) — bloc configuré prioritaire,
+    squelette à défaut ; la configuration n'est jamais complétée silencieusement.
+
+    Les dimensions d'appréciation du squelette sont « le cas échéant » (§7.1) : elles
+    ne s'appliquent qu'aux modes humain/mixte (§7.2) — une étape passée en
+    ``automatique`` par la configuration ne porte pas les appréciations du squelette
+    (aucune porte humaine ne peut les recueillir ; des appréciations explicitement
+    configurées en mode automatique sont refusées au chargement, D51)."""
+    if controles is not None or appreciations is not None:
+        return ChecklistEffective(
+            controles=tuple(controles or ()),
+            appreciations=tuple(appreciations or ()),
+            source="configuration",
+        )
     squelette = CRITERES_PAR_TYPE[etape]
-    return [*squelette.controles, *squelette.dimensions]
+    dimensions = (
+        () if mode is ModeValidation.AUTOMATIQUE else squelette.dimensions
+    )
+    return ChecklistEffective(
+        controles=squelette.controles,
+        appreciations=dimensions,
+        source="squelette",
+    )
 
 
 def contexte_validation(
@@ -145,23 +176,23 @@ def contexte_validation(
     recipe_reference: str,
     empreinte_recipe: str | None,
     mode: ModeValidation,
-    configure: list[str] | None,
+    controles: list[str] | None,
+    appreciations: list[str] | None,
 ) -> ContexteValidation:
-    """Instantané immuable épinglé au début de l'étape (D50/ADR-050, §7.1/D30) —
-    checklist effective, source de la checklist, livrable attendu et drapeau des
-    exigences gelées viennent du squelette et de la configuration résolue résolus au
-    lancement de la Recipe."""
+    """Instantané immuable épinglé au début de l'étape (D50/ADR-050, D51/ADR-051) —
+    contrôles déterministes, appréciations, source de la checklist, livrable attendu et
+    drapeau des exigences gelées viennent du squelette et de la configuration résolue
+    résolus au lancement de la Recipe."""
     squelette = squelette_de(etape)
-    source: Literal["configuration", "squelette"] = (
-        "configuration" if configure else "squelette"
-    )
+    checklist = checklist_effective(etape, controles, appreciations, mode)
     return ContexteValidation(
         etape=etape,
         recipe_reference=recipe_reference,
         empreinte_recipe=empreinte_recipe,
         mode=mode,
-        criteres=criteres_effectifs(etape, configure),
-        criteres_source=source,
+        controles=list(checklist.controles),
+        appreciations=list(checklist.appreciations),
+        criteres_source=checklist.source,
         livrable_attendu=squelette.livrable_attendu,
         exigences_gelees_requises=squelette.exigences_gelees,
     )

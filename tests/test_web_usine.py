@@ -593,6 +593,50 @@ def test_suppression_refusee_si_workflows_ouverts(usine: SimpleNamespace) -> Non
     assert not (usine.logs / "config-changes.jsonl").exists()  # rien tenté, rien consigné
 
 
+def test_ecran_projet_affiche_les_verdicts_de_validation_d51(usine: SimpleNamespace) -> None:
+    """D51/ADR-051 — la porte humaine affiche les verdicts critère par critère de
+    l'étape courante (contrôles exécutés + appréciations à recueillir), sans JavaScript."""
+    _deposer(usine.racine, "f-test", Position.TEST)
+    ecrivain = EcrivainJournal(usine.racine)
+    ecrivain.consigner(  # validation d'une étape précédente — ne doit pas s'afficher ici
+        CategorieJournal.RESULTATS_VALIDATIONS, "f-test", etape="analysis",
+        criteres=[{
+            "id": "livrable_present", "nature": "controle",
+            "libelle": "ancien critère d'analyse", "verdict": "passed",
+        }],
+    )
+    ecrivain.consigner(
+        CategorieJournal.RESULTATS_VALIDATIONS, "f-test", etape="test", mode="mixte",
+        criteres=[
+            {
+                "id": "livrable_present", "nature": "controle",
+                "libelle": "marqueur livrable livrable.md présent (§3.1)",
+                "verdict": "passed", "preuve": {"chemin": "livrable.md", "taille": 3},
+            },
+            {
+                "id": "exigences_gelees_lisibles", "nature": "controle",
+                "libelle": "exigences gelées existantes et lisibles (§4.3)",
+                "verdict": "failed", "motif": "exigences gelées vides (§4.3)",
+            },
+            {
+                "id": "appreciation:1", "nature": "appreciation",
+                "libelle": "suite verte au regard des exigences gelées",
+                "verdict": "requires_human",
+            },
+        ],
+    )
+
+    corps = usine.client.get("/usine/demo/journal").text
+
+    assert "Critères de validation" in corps
+    assert "marqueur livrable livrable.md présent (§3.1)" in corps
+    assert "réussi" in corps and "chemin=livrable.md" in corps  # preuve affichée
+    assert "échoué" in corps and "exigences gelées vides (§4.3)" in corps  # motif affiché
+    assert "appréciation humaine requise" in corps  # dimension requires_human
+    assert "suite verte au regard des exigences gelées" in corps
+    assert "ancien critère d'analyse" not in corps  # filtré sur l'étape courante
+
+
 def test_suppression_sans_trace_au_journal_conserve_les_donnees(
     usine: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

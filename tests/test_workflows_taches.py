@@ -95,9 +95,11 @@ def test_contexte_validation_epingle_et_fige() -> None:
         recipe_reference="recette-demo@v1#abc",
         empreinte_recipe="abc",
         mode=ModeValidation.MIXTE,
-        configure=["suite verte"],
+        controles=["livrable_present"],
+        appreciations=["suite verte"],
     )
-    assert contexte.criteres == ["suite verte"]
+    assert contexte.controles == ["livrable_present"]
+    assert contexte.appreciations == ["suite verte"]
     assert contexte.criteres_source == "configuration"
     assert contexte.exigences_gelees_requises is True  # squelette test (§4.3)
     assert contexte.livrable_attendu
@@ -114,11 +116,13 @@ def test_contexte_validation_squelette_par_defaut() -> None:
         Position.ANALYSIS,
         recipe_reference="demo@v1",
         empreinte_recipe=None,  # best effort — références non résolues au stock
-        mode=ModeValidation.AUTOMATIQUE,
-        configure=None,
+        mode=ModeValidation.HUMAIN,
+        controles=None,
+        appreciations=None,
     )
     squelette = CRITERES_PAR_TYPE[Position.ANALYSIS]
-    assert contexte.criteres == [*squelette.controles, *squelette.dimensions]
+    assert contexte.controles == list(squelette.controles)
+    assert contexte.appreciations == list(squelette.dimensions)
     assert contexte.criteres_source == "squelette"
     assert contexte.exigences_gelees_requises is False
 
@@ -129,7 +133,8 @@ def test_tache_porte_le_contexte_de_validation() -> None:
         recipe_reference="recette-demo@v1",
         empreinte_recipe="e" * 64,
         mode=ModeValidation.MIXTE,
-        configure=["suite verte"],
+        controles=["livrable_present"],
+        appreciations=["suite verte"],
     )
     tache = _tache(contexte_validation=contexte)
     copie = ExecutionTask.model_validate_json(tache.vers_runs_json())

@@ -504,6 +504,8 @@ def test_run_recipe_selectionne_goose_et_epigne_metadonnees(
     )
     assert contexte["mode"] == "humain"  # matrice §7.2 — analysis par défaut
     assert contexte["criteres_source"] == "squelette"
+    assert contexte["controles"] == ["livrable_present"]
+    assert len(contexte["appreciations"]) == 2  # dimensions du squelette analysis
     assert contenu["contexte_validation"]["recipe_reference"] == "recette-demo@v1"
     assert contenu["contexte_validation"]["empreinte_recipe"] == contexte["empreinte_recipe"]
 
