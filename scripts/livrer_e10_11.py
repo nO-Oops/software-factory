@@ -7,6 +7,11 @@ reproductibilité), calcule son empreinte SHA-256 et la **consigne hors archive*
 intanches : le script refuse d'écraser une archive existante sans ``--force`` et ne
 mute jamais les autres fichiers ``*.zip``.
 
+L'archive embarque le stock atelier de Recipes (``recipes/``, D46 — référence du
+mapping par défaut de la configuration livrée), le ``CHANGELOG.md`` et la documentation ;
+les données d'exécution (``logs/``, ``projects/``), les caches et les fichiers cachés
+(``.DS_Store``, …) sont exclus.
+
 Mode ``--preuve-venv-frais`` : extraction de l'archive dans un scratch, création d'un
 venv **frais**, installation ``pip install -e ".[dev]"`` puis exécution de la suite
 complète — la preuve que l'archive suffit à reproduire le jalon vert (le marqueur
@@ -44,24 +49,31 @@ EXCLUSIONS_DOSSIERS = frozenset({
     ".mypy_cache", ".ruff_cache", "logs", "projects",
 })
 EXCLUSIONS_SUFFIXES = (".zip", ".pyc")
+# Le fichier d'empreinte est écrit APRÈS la construction : jamais dans l'archive
+# (un rebuild ``--force`` l'embarquerait sinon — empreinte périmée, auto-référence).
+EXCLUSIONS_CHEMINS = frozenset({Path("docs/empreinte-livraison-e10.txt")})
 
 
 def _inclus(chemin: Path) -> bool:
-    """Un fichier entre dans l'archive s'il n'est ni exclus, ni caché (sauf .gitignore)."""
+    """Un fichier entre dans l'archive s'il n'est ni exclu, ni caché (dotfiles)."""
     relative = chemin.relative_to(RACINE_DEPOT)
+    if relative in EXCLUSIONS_CHEMINS:
+        return False
     if any(part in EXCLUSIONS_DOSSIERS for part in relative.parts):
+        return False
+    if any(part.startswith(".") for part in relative.parts):
         return False
     return chemin.suffix not in EXCLUSIONS_SUFFIXES
 
 
 def _membres_tries() -> list[Path]:
-    cibles = ("src", "tests", "scripts", "docs", "specifications", "configuration")
+    cibles = ("src", "tests", "scripts", "docs", "specifications", "configuration", "recipes")
     fichiers: list[Path] = []
     for dossier in cibles:
         base = RACINE_DEPOT / dossier
         if base.is_dir():
             fichiers.extend(p for p in base.rglob("*") if p.is_file() and _inclus(p))
-    for nom in ("README.md", "pyproject.toml", ".gitignore", "DECISIONS.md",
+    for nom in ("README.md", "CHANGELOG.md", "pyproject.toml", ".gitignore", "DECISIONS.md",
                 "docker-compose.temporal.yaml"):
         chemin = RACINE_DEPOT / nom
         if chemin.is_file():
