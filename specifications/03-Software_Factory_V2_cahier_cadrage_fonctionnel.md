@@ -1,11 +1,12 @@
 # Cahier de cadrage fonctionnel
 ## Software Factory V2 — E10
-**Version :** 0.25
+**Version :** 0.26
 **Date :** 27 décembre 2026
 **Statut :** Cadrage fonctionnel — décisions consolidées
 
 **Révisions :**
 
+- **0.26** (2026-12-27) — Règle de routage de l'étape `test` (décision D49, ADR-049 — précise §3.3 et §3.6) : « test concluant » et « correction nécessaire » sont définis par le **verdict déterministe** de `validate_step` (§7.1, D30 — Recipe conclue, livrable présent, exigences gelées disponibles, puis critères structurés) ; le test concluant suit l'**unique successeur effectif hors `correction`** du graphe (`test → delivery` dans le graphe par défaut — plus de destination codée en dur) ; le test non concluant suit `correction` lorsque l'arc effectif existe (§3.3), sinon l'échec fonctionnel suit le §8.4 (`blocked` + reprise) ; les portes humaines (mode humain/mixte) s'appliquent après le contrôle automatique et ne changent pas la cible. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
 - **0.25** (2026-12-27) — Invariants d'un graphe exécutable (décision D48, ADR-048 — amende le §3.5 et précise §3.4/§3.6) : le graphe effectif d'un projet est validé **au chargement de la configuration** (doctrine D7) — `delivery` reste obligatoirement activée (ancre §7.4/D30 ; couvre « toutes les étapes désactivées ») ; `ready` et toute étape activée hors `test` ont un successeur effectif unique ; la branche `test` exige le succès vers `delivery` et, si `correction` est activée, la boucle `test ↔ correction` complète ; toute étape activée est atteignable depuis `ready` ; aucun arc sortant de `delivery` ; tout arc arrière formant un cycle autre que `correction → test` est refusé. §3.5 amendé : un retour vers une étape antérieure passe par la porte humaine (refus/échec → `blocked` → reprise) et non par un arc arrière permanent. Aucune topologie, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
 - **0.24** (2026-12-27) — Formulaires d'administration refondus et publication par route dédiée (décision D47, ADR-047 — amende D46 / ADR-046, précision de la révision 0.23) : la création (`/usine/administration`) et la modification (`/usine/<slug>/modifier`) d'un projet sont des **formulaires miroir** incluant la **sélection des Recipes par étape** (boutons radio natifs, zéro JavaScript — D3 ; pré-cochage sur le défaut global en création, sur les valeurs effectuelles en modification ; seuls les écarts au défaut global sont persistés en `surcharges.recipes`, §3.4/D44 ; validation des motifs D42 et de la présence au stock avant tout effet de bord ; anomalies d'agencement du stock affichées telles quelles). La section « Déposer une Recipe » est retirée des formulaires : le dépôt passe par la **route dédiée `POST /usine/publication`** (write-once §9.2, oracles Goose, empreinte SHA-256, journal global `logs/config-changes.jsonl`) — **sans formulaire navigateur pour le moment** (limite connue de la version 0.2.0). §9.1 (paragraphe « Stock atelier de Recipes ») précisé en conséquence. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
 - **0.23** (2026-12-27) — Recipes au niveau de l'application (décision D46, ADR-046) : le dossier `recipes/` est retiré de l'arbre projet — la racine close ne conserve plus que `states/`, `project.yaml` et `.orchestrator/` (§9.1 amendé ; squelette, détection §10 et contrôle d'intégrité §11 alignés) ; les Recipes vivent dans un **stock atelier unique** au niveau de l'application (`storage.recipes_root`), une seule version disponible par étape, partagée par tous les projets — sélection §6.1 et résolution §6.2 amendées (référence `<bundle>@<libellé>[#<sha256>]` résolue depuis le stock ; épinglage au lancement D29 inchangé) ; publication write-once et empreintes SHA-256 (§9.2) inchangées, traçage au journal global `logs/config-changes.jsonl` (complétant D44) ; formulaire d'administration inchangé pour le moment. Aucune topologie, aucun arc, aucun contrat §9.4, aucune catégorie de journaux (§12) touché.
@@ -113,6 +114,8 @@ L'étape `test` comporte une branche conditionnelle :
 
 Une correction ne peut jamais conduire directement à `delivery`.
 
+**Distinction des deux branches (décision D49, §7.1).** Le **test concluant** est le verdict déterministe positif de l'étape `test` (Recipe conclue, marqueur livrable présent, exigences gelées disponibles, puis critères déterministes satisfaits — §7.1/D30) ; la **correction nécessaire** couvre tout autre résultat de `test`. Le test concluant suit l'unique successeur effectif hors `correction` du graphe effectif (`test → delivery` dans le graphe par défaut, §3.6) ; le test non concluant suit `correction` lorsque l'arc effectif `test → correction` existe, sinon l'échec fonctionnel suit le §8.4 (`blocked` + reprise). Les portes humaines d'un mode `humain` ou `mixte` s'appliquent après le contrôle automatique et ne changent pas la cible : un refus conduit à `blocked` (§7.3), une approbation suit la cible calculée.
+
 Le graphe complet des transitions est défini au §3.6.
 
 ## 3.4. Workflow configurable
@@ -192,7 +195,7 @@ Les transitions autorisées entre les étapes forment un graphe, conformément �
 | `specifications → architecture` | Validation de `specifications` |
 | `architecture → development` | Validation de `architecture` |
 | `development → test` | Validation de `development` |
-| `test → delivery` | Test concluant : aucune correction nécessaire |
+| `test → delivery` | Test concluant : aucune correction nécessaire — successeur de succès par défaut du graphe effectif (décision D49) |
 | `test → correction` | Test non concluant |
 | `correction → test` | Retour obligatoire après correction |
 

@@ -262,6 +262,36 @@ def successeur_de_succes(graphe: Iterable[Arc], etape: Position) -> Position | N
     return next(iter(cibles)) if len(cibles) == 1 else None
 
 
+def prochaine_etape(etape: Position, valide: bool, graphe: Iterable[Arc]) -> Position | None:
+    """Cible unique d'une étape validée — règle de routage de ``test`` (D49/ADR-049).
+
+    Règle métier explicite (§3.3, spécification rév. 0.26) :
+
+    - **test concluant** (verdict déterministe ``valide`` — Recipe conclue, livrable
+      présent, exigences gelées disponibles, §7.1/D30) : le succès suit l'unique
+      successeur effectif hors ``correction`` (``test → delivery`` dans le graphe par
+      défaut) — jamais un codage en dur ;
+    - **correction nécessaire** (``valide`` faux en ``test``) : ``correction`` lorsque
+      l'arc effectif ``test → correction`` existe (§3.3, boucle obligatoire) ; sans
+      ``correction`` activée, aucune cible — échec fonctionnel → ``blocked`` (§8.4) ;
+    - **hors test** : succès → unique successeur effectif ; échec → aucune cible
+      (``blocked``, §8.4) ; ``delivery`` ne produit aucune cible (ancre humaine D17 :
+      le workflow déplace vers ``completed`` après approbation, §7.4).
+
+    ``None`` signifie « aucune cible » : le workflow route vers ``blocked`` (échec ou
+    défense en profondeur — un graphe exécutable garantit l'unicité au chargement,
+    D48). La règle ne dépend d'aucun nom d'étape configurée : seuls ``test``
+    (branchement à deux issues) et ``delivery`` (verrou humain) portent une sémantique.
+    """
+    if valide:
+        if etape is Position.DELIVERY:
+            return None  # ancre humaine D17 — completed géré par le workflow (§7.4)
+        return successeur_de_succes(graphe, etape)
+    if etape is Position.TEST and Position.CORRECTION in successeurs_effectifs(graphe, etape):
+        return Position.CORRECTION  # boucle obligatoire §3.3 — test non concluant
+    return None  # échec fonctionnel hors boucle → blocked (§8.4)
+
+
 def motifs_graphe_inexecutable(
     etapes_activees: Iterable[Position], arcs: Iterable[Arc]
 ) -> list[str]:

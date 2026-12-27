@@ -19,6 +19,7 @@ from orchestrator.features.graph import (
     depuis_paires,
     motifs_graphe_inexecutable,
     motifs_validation_arcs,
+    prochaine_etape,
     successeur_de_succes,
     successeurs_effectifs,
     voisins,
@@ -303,3 +304,51 @@ def test_successeurs_effectifs_excluent_les_fermetures() -> None:
     assert successeurs_effectifs(graphe, Position.ANALYSIS) == frozenset(
         {Position.SPECIFICATIONS}
     )
+
+
+# ---------------------------------------------------------------------------
+# D49/ADR-049 — règle de routage de `test` (fonction pure `prochaine_etape`)
+# ---------------------------------------------------------------------------
+
+
+def test_prochaine_etape_graphe_par_defaut() -> None:
+    graphe = construire_graphe_effectif(TOUTES_ACTIVÉES, ARCS_PAR_DEFAUT)
+    # Test concluant → successeur de succès (delivery par défaut, jamais codé en dur).
+    assert prochaine_etape(Position.TEST, True, graphe) is Position.DELIVERY
+    # Correction nécessaire → boucle obligatoire §3.3.
+    assert prochaine_etape(Position.TEST, False, graphe) is Position.CORRECTION
+    # Hors test : succès → unique successeur effectif ; échec → blocked (§8.4).
+    assert prochaine_etape(Position.ANALYSIS, True, graphe) is Position.SPECIFICATIONS
+    assert prochaine_etape(Position.CORRECTION, True, graphe) is Position.TEST
+    assert prochaine_etape(Position.ANALYSIS, False, graphe) is None
+    # Ancre humaine D17 : delivery ne produit aucune cible (completed par le workflow).
+    assert prochaine_etape(Position.DELIVERY, True, graphe) is None
+
+
+def test_prochaine_etape_suit_un_successeur_personnalise() -> None:
+    # Preuve d'absence de codage en dur : avec un graphe personnalisé dont le succès
+    # de test mène ailleurs (refusé au chargement par D48), le routeur suit le graphe.
+    graphe = frozenset({Arc(Position.TEST, Position.ARCHITECTURE)})
+    assert prochaine_etape(Position.TEST, True, graphe) is Position.ARCHITECTURE
+
+
+def test_prochaine_etape_sans_correction_route_vers_blocked() -> None:
+    # Correction désactivée : l'arc test → correction disparaît du graphe effectif ;
+    # un test non concluant n'a plus de cible → blocked (§8.4).
+    actives = TOUTES_ACTIVÉES - {Position.CORRECTION}
+    graphe = construire_graphe_effectif(actives, ARCS_PAR_DEFAUT)
+    assert prochaine_etape(Position.TEST, False, graphe) is None
+    assert prochaine_etape(Position.TEST, True, graphe) is Position.DELIVERY
+
+
+def test_prochaine_etape_ambiguite_ou_absence_defense() -> None:
+    # Défense en profondeur : succès sans successeur unique → None (blocked).
+    ambigu = frozenset(
+        {Arc(Position.TEST, Position.DELIVERY), Arc(Position.TEST, Position.ARCHITECTURE)}
+    )
+    assert prochaine_etape(Position.TEST, True, ambigu) is None
+    # Test en échec sans arc test → correction : aucune cible.
+    sans_correction = frozenset({Arc(Position.TEST, Position.DELIVERY)})
+    assert prochaine_etape(Position.TEST, False, sans_correction) is None
+    # Étape sans successeur.
+    assert prochaine_etape(Position.DEVELOPMENT, True, frozenset()) is None

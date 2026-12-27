@@ -41,8 +41,7 @@ from orchestrator.features.criteres import criteres_effectifs, squelette_de
 from orchestrator.features.graph import (
     Arc,
     construire_graphe_effectif,
-    successeur_de_succes,
-    successeurs_effectifs,
+    prochaine_etape,
 )
 from orchestrator.features.mouvements import (
     FonctionnaliteIntrouvableError,
@@ -431,22 +430,11 @@ async def validate_step(
                 motif_echec = "exigences gelées absentes (§4.3) — mesure impossible"
 
         graphe = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
-        cibles = successeurs_effectifs(graphe, etape_pos)
-        prochaine: Position | None = None
-        if deterministe:
-            if etape_pos is Position.DELIVERY:
-                prochaine = None  # D17 — verrou humain ; le workflow gère completed (§7.4)
-            elif etape_pos is Position.TEST:
-                # P1-02/D48 — la branche de succès suit le successeur effectif du graphe
-                # (unique hors correction, unicité garantie au chargement) : delivery par
-                # défaut, jamais codé en dur.
-                prochaine = successeur_de_succes(graphe, Position.TEST)
-            elif len(cibles) == 1:
-                prochaine = next(iter(cibles))
-            # Sinon : succès sans successeur unique — défense en profondeur (graphe
-            # validé au chargement, D48) : None → le workflow route vers blocked (§8.4).
-        elif etape_pos is Position.TEST and Position.CORRECTION in cibles:
-            prochaine = Position.CORRECTION  # §3.3 — retour obligatoire en test (boucle sans borne)
+        # D49/ADR-049 (P1-02) — règle de routage unique et pure (features/graph.py) :
+        # test concluant → successeur effectif hors correction ; test non concluant →
+        # correction si l'arc effectif existe, sinon blocked (§8.4) ; delivery → None
+        # (ancre humaine D17, completed géré par le workflow). Jamais de codage en dur.
+        prochaine: Position | None = prochaine_etape(etape_pos, deterministe, graphe)
 
         # Checklist effective (§7.1/§3.4) — consignée au journal (mémoire §12/D24,
         # visibilité interface E10.10) ; le motif d'échec trace la cause fonctionnelle.

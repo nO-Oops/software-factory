@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.25**).
+révision (actuellement **0.26**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -60,7 +60,12 @@ interface d'administration complète.
   (`successeur_de_succes`) au lieu de `delivery` codé en dur (P1-02) ; en
   défense en profondeur, un succès sans successeur effectif route vers
   `blocked` + attente durable au lieu d'une `ApplicationError` non rejouable
-  immobilisant la fonctionnalité dans une étape active.
+  immobilisant la fonctionnalité dans une étape active. Règle métier
+  formalisée et unifiée (ADR-049/D49, spécification rév. 0.26) : « test
+  concluant » = verdict déterministe §7.1 → unique successeur effectif hors
+  `correction` ; « correction nécessaire » → `correction` si l'arc effectif
+  existe, sinon `blocked` (§8.4) ; portes humaines sans effet sur la cible ;
+  réordonnancement refusé au chargement (option A de D48).
 
 ### Archivé
 
@@ -101,7 +106,14 @@ interface d'administration complète.
   des graphes incohérents et par surcharge projet (`test_configuration_v2.py`),
   du routage générique de `test` et du repli `blocked` du workflow
   (`test_workflows_activites.py`, `test_workflows_feature.py`).
-- Suite de tests : 813 passés / 1 skip légitime ; ruff et mypy clean
+- Routage de `test` (D49/ADR-049) : fonction pure `prochaine_etape` testée sur
+  graphe par défaut, graphe personnalisé, ambiguïté et absence de `correction`
+  (`test_features_graphe.py`) ; graphes personnalisés admis (correction
+  désactivée, test + correction désactivés) et refus du réordonnancement au
+  chargement (`test_configuration_v2.py`) ; `validate_step` sans correction
+  et blocage `blocked` d'un test non concluant
+  (`test_workflows_activites.py`, `test_workflows_feature.py`).
+- Suite de tests : 826 passés / 1 skip légitime ; ruff et mypy clean
   (48 fichiers sourcés).
 
 ### Limites connues

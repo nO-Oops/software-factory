@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from orchestrator.config import FactorySettings, ProjetInscrit, Settings
+from orchestrator.config import FactorySettings, ProjetInscrit, Settings, SurchargesProjet
 from orchestrator.features.contract import FeatureYaml, serialiser
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.workflows import activites
 
 
@@ -189,3 +189,31 @@ def test_validate_step_succes_route_par_position(
 
     assert resultat["deterministe_valide"] is True
     assert resultat["prochaine_etape"] == attendue
+
+
+def test_validate_step_sans_correction_echec_test_sans_cible(
+    projet: tuple[Path, Settings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D49/ADR-049 — correction désactivée : un test non concluant n'a plus de cible
+    (échec fonctionnel → blocked, §8.4) ; le test concluant suit delivery."""
+    racine, _ = projet
+    surcharges = SurchargesProjet(
+        enabled_steps=[e for e in ETAPES_EXECUTION if e is not Position.CORRECTION]
+    )
+    reglages = Settings(
+        factory=FactorySettings(
+            projets={"demo": ProjetInscrit(root=racine, surcharges=surcharges)}
+        )
+    )
+    monkeypatch.setattr(activites, "_reglages_factory", lambda: reglages.factory)
+    (racine / "states" / "ready" / "f").rename(racine / "states" / "test" / "f")
+    dossier = racine / "states" / "test" / "f"
+
+    echec = asyncio.run(activites.validate_step("demo", "f", Position.TEST.value, False))
+    assert echec["deterministe_valide"] is False
+    assert echec["prochaine_etape"] is None  # plus de correction active → blocked
+
+    (dossier / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
+    succes = asyncio.run(activites.validate_step("demo", "f", Position.TEST.value, True))
+    assert succes["deterministe_valide"] is True
+    assert succes["prochaine_etape"] == Position.DELIVERY.value

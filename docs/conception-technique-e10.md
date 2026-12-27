@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.25,
-  les décisions D45/D46/D47/D48 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.26,
+  les décisions D45/D46/D47/D48/D49 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.25) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.26) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D48** (`docs/adr/ADR-039-*.md` … `ADR-048-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46, D47 et D48 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D49** (`docs/adr/ADR-039-*.md` … `ADR-049-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D49 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.25) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.26) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-048 ; code livré 0.2.0 (`src/orchestrator/`, 813 tests passés + 1 skip documenté).
+  ADR-039 à ADR-049 ; code livré 0.2.0 (`src/orchestrator/`, 826 tests passés + 1 skip documenté).
 
 ---
 
@@ -312,6 +312,18 @@ l'exécution, `validate_step` dérive le successeur de succès de `test` du grap
 succès sans successeur effectif route vers `blocked` + attente durable (`FeatureWorkflow`) au lieu
 d'une `ApplicationError` non rejouable qui immobilisait la fonctionnalité dans une étape active.
 
+**Règle de routage de `test` (D49/ADR-049 — spécification rév. 0.26)** : le verdict déterministe
+de `validate_step` distingue « test concluant » (Recipe conclue, livrable présent, exigences
+gelées disponibles, puis critères déterministes satisfaits — §7.1/D30) et « correction
+nécessaire » (tout autre résultat). La fonction pure `prochaine_etape(etape, valide, graphe)`
+(`features/graph.py`) est la seule implémentation : succès → `delivery` sans cible (ancre humaine
+D17) ou unique successeur effectif hors `correction` (`test → delivery` par défaut, jamais codé
+en dur) ; échec en `test` → `correction` si l'arc effectif existe, sinon `blocked`
+(§8.4) ; échec hors `test` → `blocked` (§8.4) ; succès sans successeur unique → `blocked`
+(défense en profondeur). Les portes humaines (`humain`/`mixte`) s'appliquent après le contrôle
+automatique et ne changent pas la cible. Le réordonnancement du catalogue n'est pas un graphe
+valide : il est refusé au chargement (option A de D48).
+
 ### 5.3 Schéma de la configuration (esquisse)
 
 ```yaml
@@ -501,6 +513,10 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
 - **Annulation** (§4.5/D22) : signal depuis l'interface ; le workflow attend la terminaison normale
   d'une Recipe en cours (fin assurée par l'escalade §8.5), puis `MoveFolder(cancelled)` et clôture ;
   levée de l'arrêt global si la fonctionnalité était en `blocked`.
+- **Routage de `test`** (D49/ADR-049, §3.3) : `prochaine_etape(etape, valide, graphe)` décide
+  seule — test concluant (verdict déterministe) → unique successeur effectif hors `correction`
+  (`test → delivery` par défaut) ; test non concluant → `correction` si l'arc effectif existe,
+  sinon `blocked` (§8.4) ; les portes humaines n'influent pas sur la cible.
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -512,7 +528,7 @@ parenthèses) :
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
 | `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
 | `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), épinglage des critères/mode, événements critiques début/fin, `runs/<run-id>.json` | référence résolue et empreinte revérifiée au lancement (D29) ; escalade d'arrêt (§8.5) ; bornes C5 épinglées à la source du lanceur |
-| `validate_step` | contrôles déterministes du squelette §7.1 (D30) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; succès de `test` dérivé du graphe effectif (`successeur_de_succes` — D48) |
+| `validate_step` | contrôles déterministes du squelette §7.1 (D30) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; routage par `prochaine_etape` (D49) : succès de `test` dérivé du graphe effectif, échec sans correction → `blocked` §8.4 |
 | `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
 | `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
 
@@ -819,12 +835,18 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 813 tests passés + 1 skip documenté (814 collectés ; 34 modules de tests),
+- **État 0.2.0** : 826 tests passés + 1 skip documenté (827 collectés ; 34 modules de tests),
   `ruff check src tests scripts` et `mypy src` (48 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
   défauts + projets (`tests/test_configuration_v2.py`), routage du succès `test` et repli
   `blocked` sans successeur effectif (`tests/test_workflows_activites.py`,
+  `tests/test_workflows_feature.py`).
+- **Routage de `test` (D49/ADR-049)** : `prochaine_etape` sur graphe par défaut, graphe
+  personnalisé, ambiguïté et absence de `correction` (`tests/test_features_graphe.py`) ; graphes
+  personnalisés admis (correction désactivée, test + correction désactivés) et refus du
+  réordonnancement au chargement (`tests/test_configuration_v2.py`) ; `validate_step` sans
+  correction et blocage `blocked` d'un test non concluant (`tests/test_workflows_activites.py`,
   `tests/test_workflows_feature.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
@@ -881,7 +903,10 @@ refondus avec sélection des Recipes par étape, publication par route dédiée 
 navigateur — spécification rév. 0.24, amendement d'ADR-046 pts 3–4) ; **D48/ADR-048** — §5.2
 et §11 complétés (invariants d'un graphe exécutable — G1–G5, refus au chargement sur le workflow
 résolu, §3.5 amendé : pas d'arc arrière hors `correction → test` ; succès `test` dérivé du graphe,
-repli `blocked` au lieu d'un échec non rejouable — spécification rév. 0.25).
+repli `blocked` au lieu d'un échec non rejouable — spécification rév. 0.25) ; **D49/ADR-049** —
+§5.2, §7.2 et §7.3 complétés (règle de routage de `test` : `prochaine_etape`, définitions « test
+concluant » / « correction nécessaire », portes humaines sans effet sur la cible, réordonnancement
+refusé — spécification rév. 0.26).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -910,7 +935,8 @@ repli `blocked` au lieu d'un échec non rejouable — spécification rév. 0.25)
    **D48/ADR-048** — invariants d'un graphe exécutable validés au chargement (P1-01) et routage du
    succès `test` dérivé du graphe effectif (P1-02) : `motifs_graphe_inexecutable`,
    `motifs_validation_arcs` étendu, `successeur_de_succes`, repli `blocked` de `FeatureWorkflow` ;
-   spécification rév. 0.25.
+   spécification rév. 0.25. **D49/ADR-049** — règle de routage de `test` formalisée et unifiée
+   (`prochaine_etape`, P1-02 clos) ; spécification rév. 0.26.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

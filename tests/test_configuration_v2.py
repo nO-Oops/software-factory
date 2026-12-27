@@ -28,7 +28,12 @@ from orchestrator.config import (
     load_settings,
     resoudre_workflow,
 )
-from orchestrator.features.graph import ARCS_PAR_DEFAUT, depuis_paires
+from orchestrator.features.graph import (
+    ARCS_PAR_DEFAUT,
+    construire_graphe_effectif,
+    depuis_paires,
+    successeurs_effectifs,
+)
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
 
 # ---------------------------------------------------------------------------
@@ -290,6 +295,73 @@ def test_surcharge_projet_graphe_coherent_valide() -> None:
     assert resoudre_workflow(factory, "demo").arcs == depuis_paires(
         [(Position(source), Position(cible)) for source, cible in transitions]
     )
+
+
+# ---------------------------------------------------------------------------
+# D49/ADR-049 — graphes personnalisés admis (désactivations) et refus du réordonnancement
+# ---------------------------------------------------------------------------
+
+
+def test_graphe_sans_correction_admis() -> None:
+    # Correction désactivée : graphe exécutable ; l'arc test → correction disparaît du
+    # graphe effectif, le succès de test suit delivery (l'échec suit blocked, §8.4).
+    actives = [str(e) for e in ETAPES_EXECUTION if e is not Position.CORRECTION]
+    resolu = resoudre_workflow(
+        FactorySettings(workflow={"enabled_steps": actives}), "demo"
+    )
+    assert Position.CORRECTION not in resolu.etapes_activees
+    effectif = construire_graphe_effectif(resolu.etapes_activees, resolu.arcs)
+    assert successeurs_effectifs(effectif, Position.TEST) == frozenset({Position.DELIVERY})
+
+
+def test_graphe_sans_test_ni_correction_compresse_developpement_delivery() -> None:
+    # Test et correction désactivés : compression development → delivery (§3.6).
+    actives = [
+        str(e) for e in ETAPES_EXECUTION if e not in (Position.TEST, Position.CORRECTION)
+    ]
+    resolu = resoudre_workflow(
+        FactorySettings(workflow={"enabled_steps": actives}), "demo"
+    )
+    effectif = construire_graphe_effectif(resolu.etapes_activees, resolu.arcs)
+    assert successeurs_effectifs(effectif, Position.DEVELOPMENT) == frozenset(
+        {Position.DELIVERY}
+    )
+    assert Position.TEST not in resolu.etapes_activees
+    assert Position.CORRECTION not in resolu.etapes_activees
+
+
+@pytest.mark.parametrize(
+    ("arc", "motif"),
+    [
+        (["delivery", "test"], "aucun arc sortant de delivery"),
+        (["test", "specifications"], "arc arrière interdit"),
+        (["architecture", "specifications"], "arc arrière interdit"),
+        (["specifications", "test"], "contournement d'étape"),
+    ],
+)
+def test_reordonnancement_refuse_au_chargement(arc: list[str], motif: str) -> None:
+    # Option A (D48/D49) : le réordonnancement n'est pas un graphe valide — refus au
+    # chargement avec motif (doctrine D7), jamais découvert à l'exécution.
+    transitions = [[a.source.value, a.cible.value] for a in ARCS_PAR_DEFAUT] + [arc]
+    with pytest.raises(ValidationError, match=motif):
+        FactorySettings(workflow={"transitions": transitions})
+
+
+def test_echange_d_etapes_refuse_au_chargement() -> None:
+    # Réordonnancement par échange (specifications ↔ architecture) : arc arrière refusé.
+    transitions = [
+        ["ready", "analysis"],
+        ["analysis", "specifications"],
+        ["architecture", "specifications"],
+        ["specifications", "architecture"],
+        ["architecture", "development"],
+        ["development", "test"],
+        ["test", "delivery"],
+        ["test", "correction"],
+        ["correction", "test"],
+    ]
+    with pytest.raises(ValidationError, match="arc arrière interdit"):
+        FactorySettings(workflow={"transitions": transitions})
 
 
 def test_resolution_recettes_fusion_cle_par_cle() -> None:

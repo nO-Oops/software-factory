@@ -82,3 +82,57 @@ def test_succes_sans_successeur_effectif_bloque_puis_reprend(
     assert [args[2] for args in deplacements] == ["analysis", "blocked", "analysis"]
     assert "graphe sans successeur effectif" in str(deplacements[1][3])
     assert [nom for nom, _ in appels].count("validate_step") == 1
+
+
+def test_test_non_concluant_sans_correction_bloque_puis_reprend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D49/ADR-049 — en ``test`` sans ``correction`` activée, un verdict non concluant
+    (``prochaine_etape = None``) suit l'échec fonctionnel §8.4 : ``blocked`` + reprise."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    compteur = {"run_recipe": 0}
+    workflow_en_cours: dict[str, FeatureWorkflow] = {}
+
+    async def faux_execute_activity(
+        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
+    ) -> dict[str, Any]:
+        nom = getattr(fonction, "__name__", str(fonction))
+        appels.append((nom, tuple(args or ())))
+        if nom == "move_folder":
+            return {"source": "test", "cible": (args or [None, None, None])[2]}
+        if nom == "run_recipe":
+            compteur["run_recipe"] += 1
+            if compteur["run_recipe"] > 1:
+                raise _ArretTest
+            return {"run_id": "r", "succes": False, "nature": None, "motif": None}
+        if nom == "validate_step":
+            return {
+                "mode": "automatique",
+                "deterministe_valide": False,
+                "prochaine_etape": None,
+                "criteres": [],
+            }
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        workflow_en_cours["wf"]._reprise = "reprise-test"
+        assert predicate()
+
+    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+
+    instance = FeatureWorkflow()
+    workflow_en_cours["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.TEST,
+    )
+
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    deplacements = [args for nom, args in appels if nom == "move_folder"]
+    assert [args[2] for args in deplacements] == ["test", "blocked", "test"]
+    assert "échec fonctionnel en « test »" in str(deplacements[1][3])
