@@ -38,4 +38,4 @@ factory:
       test: "050-test@v1"
       correction: "060-correction@v1"
       delivery: "080-delivery@v1"
-  projets:
+  projets: {}                     # registre D44 — alimenté via l'interface (E10.11)
