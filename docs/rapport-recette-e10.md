@@ -1,9 +1,11 @@
 # Rapport de recette E10.11 — Software Factory V2 (sections A–F)
 
+> **Document historique** — état arrêté au **23 décembre 2026** (E10.11), avant D45/D46/D47 : les sections E (reproductibilité venv frais) et F (livraison + empreinte) restaient à exécuter à cette date, et les compteurs sont ceux du document. La version 0.2.0 (27 décembre 2026) porte la suite à **734 tests passés + 1 skip documenté** — voir [`CHANGELOG.md`](../CHANGELOG.md) et [`conception-technique-e10.md`](conception-technique-e10.md). Les scripts de recette cités sont archivés sous `scripts/archive/`.
+
 Référence : [ADR-036 pt 9](adr/ADR-036-methodologie-deploiement-e10.md) — recette de
 Phase 7 ; [spécification 03](../specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
 (§15 critères d'acceptation, §11.3 sécurité). Jalon vert : suite complète passée
-(**684 tests + 1 skip documenté**), ruff et mypy propres (48 fichiers source).
+(**684 tests + 1 skip documenté** à la date du document ; **734 + 1** à la version 0.2.0), ruff et mypy propres (48 fichiers source).
 
 Date d'ouverture : 23 décembre 2026. Rédaction : session E10.11 — les sections C à F
 consignent les observations des scripts de recette exécutés sur le serveur réel (C1).
@@ -24,7 +26,7 @@ consignent les observations des scripts de recette exécutés sur le serveur ré
 
 ## B. Audit de confinement et revue sécurité
 
-Script : [`scripts/audit_confinement_e10_11.py`](../scripts/audit_confinement_e10_11.py)
+Script : [`scripts/archive/audit_confinement_e10_11.py`](../scripts/archive/audit_confinement_e10_11.py)
 — 31 sondes déterministes (Tier 1 : arbres temporaires, aucune dépendance Temporal/Goose),
 exécutées le 23 décembre 2026. **Résultat : 30/31 sondes passées, 1 observation non
 bloquante, 0 échec.** Rapport JSON : `/tmp/audit-e10-11.json`.
@@ -71,7 +73,7 @@ corrigés dans la foulée et couverts par tests dédiés :
   humaine (§7.4/D30, verrou D17). Test : `test_move_folder_completed_consigne_livraisons`.
 
 Vérifications croisées : suite complète **686 passed + 1 skip** (chaînes d'intégration
-Temporal incluses), ruff `src/ tests/ scripts/` et mypy propres, parcours Tier 1
+Temporal incluses — compteur à la date d'E10.11 ; **734 passed + 1 skip** à la version 0.2.0), ruff `src/ tests/ scripts/` et mypy propres, parcours Tier 1
 revérifié **9/9** avec les nouveaux événements au journal (5 approbations consignées +
 1 livraison, détection §8.4 inchangée). Le passage Tier 3 documenté en § D précède ces
 correctifs — purement additifs (traçabilité), sans incidence sur les exécutions, les
@@ -79,7 +81,7 @@ validations ou les mouvements.
 
 ## C. Probes de concurrence multi-projet (scanner vs exécuteurs)
 
-Script : [`scripts/probe_concurrence_multi_projet.py`](../scripts/probe_concurrence_multi_projet.py)
+Script : [`scripts/archive/probe_concurrence_multi_projet.py`](../scripts/archive/probe_concurrence_multi_projet.py)
 — P projets × N fonctionnalités, vrai service (worker + `boucle_scanner` 5 s +
 `boucle_lancement` 1 s), plafond `< P` pour exercise le report silencieux (D44 pt 7) ;
 échantillonnage filesystem 0,15 s (vérité terrain D24) ; approbation de `delivery` par
@@ -90,7 +92,7 @@ Commande (serveur C1 requis, aucun worker concurrent) :
 
 ```bash
 podman start temporal   # si nécessaire — ports 7233/8233
-.venv/bin/python scripts/probe_concurrence_multi_projet.py \
+.venv/bin/python scripts/archive/probe_concurrence_multi_projet.py \
     --projets 6 --par-projet 2 --plafond 4 --duree-max 300
 ```
 
@@ -115,7 +117,7 @@ RSS par workflow ouvert, 6/6 chaînes au gate en 1,6–2,1 s, aucune famine — 
 
 ## D. Parcours fonctionnel scripté (projet dédié, jetable et tracé — E2)
 
-Script : [`scripts/parcours_fonctionnel_e10.py`](../scripts/parcours_fonctionnel_e10.py)
+Script : [`scripts/archive/parcours_fonctionnel_e10.py`](../scripts/archive/parcours_fonctionnel_e10.py)
 — 9 étapes vérifiées, décisions humaines par la **surface web réelle** (routes `/usine`,
 lanceur réel `LanceurTemporalReel`), ticks scanner pilotés à la main (déterminisme) :
 projet géré (§9.1/D37) → incomplète non électible (§4.2/D31) → complétion/élection
@@ -128,7 +130,7 @@ avant clôture) → traçabilité §12/D16 + empreinte SHA-256 du journal consig
 Commande (Tier 1 — moteur factice, déterministe) :
 
 ```bash
-.venv/bin/python scripts/parcours_fonctionnel_e10.py --delai-gate 20
+.venv/bin/python scripts/archive/parcours_fonctionnel_e10.py --delai-gate 20
 ```
 
 Tier 3 (recette avec Goose réel — O5) : `--goose` publie sept Recipes minimales par la
@@ -140,7 +142,7 @@ propriétaire ; si l'agent ne produit pas le livrable `livrable.md`, la validati
 échoue honnêtement (§7.1 — « celui qui exécute le travail ne juge pas son résultat »).
 
 ```bash
-.venv/bin/python scripts/parcours_fonctionnel_e10.py --goose --delai-goose 600
+.venv/bin/python scripts/archive/parcours_fonctionnel_e10.py --goose --delai-goose 600
 ```
 
 **Observations — Tier 1 (factice), exécution du 23 décembre 2026** :
@@ -204,7 +206,7 @@ suite complète (le marqueur `temporal` saute proprement si le serveur C1 est in
 ```
 
 **Observations à consigner après exécution** : compteurs pytest du venv frais
-(attendu : 684 passed + 1 skip, hors intégrations Temporal si serveur absent).
+(attendu à la date du document : 684 passed + 1 skip, hors intégrations Temporal si serveur absent ; **734 passed + 1 skip** attendus à la version 0.2.0).
 
 ## F. Livraison et empreinte
 

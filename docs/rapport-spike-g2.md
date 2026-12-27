@@ -1,5 +1,7 @@
 # Spike G2 (P0.b) — contrat d'invocation Goose sur le CLI réel
 
+> **Document historique** — état arrêté au **22 décembre 2026** (spike clôturé). Le script PoC est archivé sous `scripts/archive/spike_g2_contrat_invoquer.py` (voir `scripts/archive/README.md`). Les décisions D45/D46/D47 et la version 0.2.0 sont décrites dans [`CHANGELOG.md`](../CHANGELOG.md).
+
 - **Ouverture** : 22 décembre 2026 — **clôturé le même jour** (six passages du PoC)
 - **Statut** : contrat validé sur le CLI réel 1.57.0 — **D1 levée, aucune surprise** ; O3 résolu
   (sixième passage : flux `message`/`complete`) ; ne reste que l'arbitrage propriétaire O5
@@ -70,14 +72,14 @@ sur la surface observée — le PoC en valide chaque maillon :
 | Arbre complet, Subrecipes compris (§6.2/D25) | terminaison par groupe (`killpg`) — l'inventaire `ps` du PoC observe les enfants réels (serveurs MCP, outils) pendant l'exécution |
 | Référence épinglée au lancement et consignée (D29) | empreinte SHA-256 calculée/revérifiée à `lancer` (rôle du spike selon `features/recipes.py`) ; référence + version Goose consignées au journal |
 
-## 3. PoC — `scripts/spike_g2_contrat_invoquer.py`
+## 3. PoC — `scripts/archive/spike_g2_contrat_invoquer.py`
 
 Script autonome (stdlib uniquement, aucun secret lu ni écrit) : il crée son propre projet de
 démonstration au D42 dans un scratch, exécute six sondes et écrit un rapport d'observations
 JSON + un résumé lisible.
 
 ```bash
-.venv/bin/python scripts/spike_g2_contrat_invoquer.py [--dossier-scratch DIR]
+.venv/bin/python scripts/archive/spike_g2_contrat_invoquer.py [--dossier-scratch DIR]
                                                       [--delai-signal S]   # défaut 3 s
                                                       [--grace-s S]        # défaut 15 s (C5 prod : 60)
 ```
@@ -95,7 +97,7 @@ JSON + un résumé lisible.
 
 ### Premier passage — 22 décembre 2026 (défaut de fixture corrigé depuis)
 
-Exécution par le propriétaire : `.venv/bin/python scripts/spike_g2_contrat_invoquer.py`
+Exécution par le propriétaire : `.venv/bin/python scripts/archive/spike_g2_contrat_invoquer.py`
 (rapport JSON conservé dans le scratch `spike-g2-h_qkkg62`). Les faits bruts d'abord, les
 verdicts ensuite (§5) — c'est l'ordre de preuve exigé par la porte D1.
 

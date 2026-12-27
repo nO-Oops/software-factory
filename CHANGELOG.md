@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.23**).
+révision (actuellement **0.24**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -25,11 +25,11 @@ interface d'administration complète.
   dépôt ; `factory.temporal.task_queue` rendu effectif (le lanceur et le
   worker lisent la configuration).
 - Formulaires d'administration — création et modification miroir — avec
-  sélection des Recipes par étape : cases à cocher mutuellement exclusives
-  (zéro JavaScript, D3), pré-cochées sur le défaut global (création) ou les
+  sélection des Recipes par étape : boutons radio natifs mutuellement exclusifs
+  (zéro JavaScript, D3), pré-cochés sur le défaut global (création) ou les
   valeurs effectuelles (modification) ; seuls les écarts sont persistés en
   `surcharges.recipes` (§3.4/D44) ; validation stricte avant tout effet de
-  bord (patterns D42 + présence réelle au stock).
+  bord (patterns D42 + présence réelle au stock) — ADR-047/D47.
 - Scénarios d'intégration Temporal isolés : file de tâches dédiée par
   exécution, stock et journaux hermétiques (plus de vol de workflows par un
   worker partagé).
@@ -43,9 +43,10 @@ interface d'administration complète.
   d'exécuteur `racine_recettes`) ; erreur explicite si absente.
 - `publier_recipe` cible le stock et exige `repertoire_logs` (plus de repli
   silencieux vers le dépôt).
-- Section « Déposer une Recipe » retirée du formulaire de modification : la
-  publication passe par la route dédiée `POST /usine/publication` (write-once
-  §9.2, oracles Goose, empreinte SHA-256 consignée au journal global).
+- Section « Déposer une Recipe » retirée des formulaires : la publication
+  passe par la route dédiée `POST /usine/publication` (write-once §9.2, oracles
+  Goose, empreinte SHA-256 consignée au journal global) — ADR-047/D47,
+  spécification rév. 0.24.
 
 ### Archivé
 
@@ -69,7 +70,8 @@ interface d'administration complète.
 
 - Moteur d'exécution encore `factice` par défaut ; le basculement `goose`
   reste à répéter une fois avant production.
-- Publication des Recipes sans interface navigateur (route API uniquement).
+- Publication des Recipes sans interface navigateur (route API uniquement —
+  ADR-047/D47).
 - Pas d'authentification (ADR-005/D5) : usage local mono-propriétaire assumé.
 
 ## [0.1.0] — 2026-12-23

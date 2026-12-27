@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-27
 - **Statut** : accepté (décision D46 ; demande du propriétaire du 2026-12-26 — amendement de D37 (hébergement par projet) et de D42 (résolution relative au projet))
+- **Amendement** : ADR-047 (décision D47, 2026-12-27) — points 3 et 4 : formulaires d'administration refondus (création/modification miroir avec sélection des Recipes par étape), section « Déposer une Recipe » retirée, dépôt par la route dédiée `POST /usine/publication` sans formulaire navigateur ; corps inchangé.
 
 ## Contexte
 

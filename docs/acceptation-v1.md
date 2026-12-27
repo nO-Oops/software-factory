@@ -6,6 +6,13 @@ Les 14 scénarios sont tous couverts automatiquement par la suite pytest
 complète et recoupés par des preuves « réelles » (serveur uvicorn, script
 curl, sonde de concurrence reproductible).
 
+> **Note du 27 décembre 2026** — la surface web V1 (écrans projets) a été supprimée le
+> 23 décembre 2026 (décision propriétaire, commit `4383987`) ; l'API `/api/v1` et le domaine
+> V1 sont conservés. Cinq références `test_web_ui.py::…` de cette matrice (scénarios 2, 3, 5,
+> 8 et 14) visaient les tests de cette surface, réécrits à cette date (redirection de
+> l'accueil vers `/usine` et statiques vendorisés) — elles sont conservées pour mémoire,
+> l'acceptation V1 correspondante ayant été établie avant cette suppression.
+
 Légende des colonnes : *Tests* = fonctions pytest concernées (préfixe de
 fichier omis quand évident).
 

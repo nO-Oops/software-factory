@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "software-factory"
 version = "0.2.0"
-description = "Software Factory V1 — gestion des projets sur filesystem (FastAPI + Pydantic)"
+description = "Software Factory V2 — orchestrateur de fonctionnalités piloté par le filesystem (Temporal + Goose ; FastAPI + Pydantic)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

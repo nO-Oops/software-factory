@@ -1,5 +1,7 @@
 # Spike G6 (P0.c) — limites de ressources inter-projets
 
+> **Document historique** — état arrêté au **22 décembre 2026** (spike clôturé). Le script est archivé sous `scripts/archive/spike_g6_limites_projets.py` (voir `scripts/archive/README.md`). Les décisions D45/D46/D47 et la version 0.2.0 sont décrites dans [`CHANGELOG.md`](../CHANGELOG.md).
+
 **Statut : clôturé le 22 décembre 2026 — D1 levée (aucune surprise sur deux passages).**
 Livrable du jalon : **avis écrit** (§5) ; câblage des bornes → arbitrage du propriétaire.
 Politique provisoire sous mesure : conception §12 / ADR-044 point 7.
@@ -42,7 +44,7 @@ Politique provisoire sous mesure : conception §12 / ADR-044 point 7.
 
 ## 3. Dispositif de la sonde
 
-`scripts/spike_g6_limites_projets.py` — serveur Temporal de dev réel (C1, conteneur
+`scripts/archive/spike_g6_limites_projets.py` — serveur Temporal de dev réel (C1, conteneur
 podman `temporal`, port 7233), moteur **factice** (D38 Tier 1 — déterministe, aucune
 charge Goose) :
 
@@ -65,8 +67,8 @@ charge Goose) :
 Exécution (l'utilisateur garde la main — pattern P0.b) :
 
 ```bash
-.venv/bin/python scripts/spike_g6_limites_projets.py            # 3 projets × 2
-.venv/bin/python scripts/spike_g6_limites_projets.py --projets 5 --par-projet 3
+.venv/bin/python scripts/archive/spike_g6_limites_projets.py            # 3 projets × 2
+.venv/bin/python scripts/archive/spike_g6_limites_projets.py --projets 5 --par-projet 3
 ```
 
 Codes de sortie : 0 = toutes les chaînes au gate, 1 = anomalie (fenêtre dépassée),

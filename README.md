@@ -5,7 +5,9 @@ fonctionnalité, sa position physique dans l'arbre du projet **est** son état m
 (§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
 fonctionnelle de référence est la spécification
 [`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
-(révision 0.21) ; le pilotage du chantier : [`docs/plan-jalons-e10.md`](docs/plan-jalons-e10.md).
+(révision **0.24**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
+(version courante **0.2.0**) ; les décisions dans [`DECISIONS.md`](DECISIONS.md) et
+[`docs/adr/`](docs/adr/).
 
 Le **filesystem est la source de vérité métier** — aucune base de données applicative.
 Les mouvements de dossiers sont détenus exclusivement par la fabrique (§9.3) ; le
@@ -17,12 +19,14 @@ glisser-déposer manuel n'autorise jamais rien, il est constaté et tracé (§11
 src/orchestrator/
 ├── api/          Routes FastAPI — usine (/usine) + API JSON V1 conservée (/api/v1)
 ├── web/          Interface usine (Jinja2 + htmx + Tailwind vendorisés — zéro CDN, D3)
-│   ├── usine.py        Routeur /usine : vues par position, décisions humaines (§4.2/§7.3/§8.4)
+│   ├── usine.py        Routeur /usine : registre de projets, fiche projet, administration,
+│   │                   décisions humaines (§4.2/§7.3/§8.4)
 │   ├── tailwind/       Outillage de compilation Tailwind (build local — jamais à l'exécution)
 │   └── static/         Assets vendorisés : tailwind.css, app.css (crochets), htmx.min.js
-├── features/     Domaine E10 : positions, contrat feature.yaml (§9.4), admission recalculée
-│                 (§4.2/D27), graphe des transitions (§3.6), mouvements verrouillés (§9.3),
-│                 squelette géré (D37), publication de Recipes write-once (§9.2)
+├── features/     Domaine E10 : positions sous states/ (D45), contrat feature.yaml (§9.4),
+│                 admission recalculée (§4.2/D27), graphe des transitions (§3.6), mouvements
+│                 verrouillés (§9.3), squelette géré (D37), publication de Recipes
+│                 write-once vers le stock atelier (§9.2/D46)
 ├── journal/      Journaux JSONL append-only par projet (§12/D24) — mémoire indépendante
 ├── scanner/      Détecteur pur (D12) : sept passes déterministes, intentions C4 persistées
 ├── workflows/    Topologie Temporal (D39) : lanceur unique, FeatureWorkflow par
@@ -31,6 +35,33 @@ src/orchestrator/
 ├── services/     Règles métier V1 (transitions, validations — conservées)
 ├── models/       Modèles Pydantic V1 (contrat manifeste D34 réutilisé par l'usine)
 └── filesystem/   Repository YAML V1 : atomique, verrouillé, confiné (§11.3)
+```
+
+## Arbre d'un projet géré et stock atelier de Recipes
+
+Un projet géré (créé par l'administration) a une racine **close** (§9.1 amendé par
+ADR-045/D45 et ADR-046/D46) :
+
+```text
+<racine-du-projet>/
+├── states/                  # les douze positions du workflow (§3.1/D45)
+│   ├── backlog/  ready/  analysis/  specifications/  architecture/  development/
+│   ├── test/  correction/  delivery/  blocked/  completed/  cancelled/
+├── project.yaml             # manifeste (contrat V1, D34)
+└── .orchestrator/           # espace machine : journal, intentions, verrous, exécutions
+```
+
+Les Recipes vivent dans un **stock atelier unique** au niveau de l'application
+(`storage.recipes_root`, défaut `recipes/` à la racine du dépôt — D46/ADR-046) : une
+seule version par étape, partagée par tous les projets et versionnée dans git. Le
+mapping par défaut est `factory.workflow.recipes` (`<bundle>@<libellé>`, épinglé
+`#sha256` au lancement — D29/D42). Les publications sont tracées dans le journal global
+`logs/config-changes.jsonl` (`logging.root`).
+
+```text
+recipes/                       # stock atelier (versionné — décision propriétaire)
+└── 010-analysis/v1/recipe.yaml + sub_recipes/*.yaml   (7 bundles : 010 → 080)
+logs/config-changes.jsonl      # journal global append-only (publications) — non versionné
 ```
 
 ## Prérequis
@@ -60,8 +91,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (684 tests + 1 skip documenté)
-ruff check src/ tests/             # lint (line-length 100)
+pytest -q                          # suite complète (734 tests + 1 skip documenté)
+ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
 # Tests d'intégration Temporal (marqueur `temporal`) — saut propre si le serveur
@@ -88,41 +119,75 @@ podman exec temporal temporal workflow terminate --address localhost:7233 \
 
 Fichier par défaut : [`configuration/application.yaml`](configuration/application.yaml) ;
 variable d'environnement `SOFTWARE_FACTORY_CONFIG` pour pointer une autre carte
-(démonstrations isolées, tests). La section `factory:` (E10) est **additive** — la V1
-tourne sans :
+(démonstrations isolées, tests). Les clés inconnues sont refusées à tous les étages
+(D7) : une faute de frappe bloque le démarrage, jamais un repli silencieux. La section
+`factory:` (E10) est **additive** — la V1 tourne sans :
 
 ```yaml
+storage:
+  projects_root: projects        # racine des projets gérés (défaut)
+  recipes_root: recipes          # stock atelier de Recipes (D46) — ancré sur le dépôt
+
+logging:
+  level: INFO
+  root: logs                     # journal global : config-changes.jsonl (D46)
+
 factory:
   scan_interval_s: 60            # plancher 5 s (§10/D26) — pris en compte au tick suivant
+  temporal:
+    address: "localhost:7233"
+    namespace: default
+    task_queue: software-factory # file du lanceur et du worker (D39 pt 3)
   execution:
     moteur: factice              # « factice » (Tier 1, défaut CI) | « goose » (Tier 3)
     max_duration_s: 7200         # borne C5 — surchargeable par projet (ADR-043)
     grace_period_s: 60           # délai gracieux SIGTERM → SIGKILL (§8.5)
-    max_concurrent_workflows: 4  # plafond §12/D44 pt 7 — côté lanceur
+    max_concurrent_workflows: 4  # plafond §12/D44 pt 7 — appliqué côté lanceur
   workflow:
-    etapes_activees: [...]       # sept étapes d'exécution (§3.1) — désactivable
-    recipes: {analysis: "bundle@libellé", ...}   # références D42 <bundle>@<libellé>[#sha256]
-    validation: {analysis: {mode: automatique}, ..., delivery: {mode: humain}}  # §7.2
-    criteres: {...}              # checklists configurables (§7.1/D44 pt 9)
-  projets:                       # registre D44 — racines ancrées sur le dépôt (D33)
-    demo: {root: /chemin/vers/projet, ...}   # surcharges par projet (§3.4)
+    enabled_steps: [analysis, specifications, architecture, development, test, correction, delivery]
+    transitions: [...]           # omis → arcs par défaut §3.2/§3.3 + backlog→ready (D14)
+    recipes:                     # références D42/D46 <bundle>@<libellé> (stock atelier)
+      analysis: "010-analysis@v1"
+      # … une entrée par étape activée
+    validation:                  # §7.2/D30 — humain | mixte | automatique + critères
+      delivery: {mode: humain}   # ancre §7.4 : « automatique » interdit en delivery
+  projets:                       # registre D44 — clés = identifiants slug du projet
+    demo:
+      root: /chemin/vers/projet # relatif → ancré sur la racine du dépôt (D33)
+      surcharges: {...}          # §3.4 : enabled_steps, transitions, recipes, validation, bornes
 ```
 
 Le mode de `delivery` est **toujours humain** — ancre non supprimable (§7.4/D30).
 
 ## Interface web de l'usine (`/usine`)
 
-- **Tableau des positions** (§9.1) : fonctionnalités par étape, motifs de non-admission
-  recalculés (§4.2/D27), constats persistants (D31), actions humaines par formulaires
-  explicites uniquement — approbation/refus (§7.3), autorisation de reprise (§8.4),
-  arrêt (§8.5), annulation (§4.5), retour en backlog des non-admis, réglage de
-  l'intervalle (§10). Chaque décision est tracée **sans identité d'acteur** (D16).
-- **Journal du projet** (`/usine/<slug>/journal`) : cent dernières lignes, les plus
-  récentes d'abord (§12/D24 — mémoire indépendante).
-- **Assistant d'administration** (`/usine/administration`, D37) : création d'un projet
-  géré (arbre §9.1 clos + registre §5.1) et dépôt de Recipes write-once (§9.2 —
+- **Usine à projets** (`/usine`) : tableau des projets du registre (D44) — compteurs par
+  état (seuls les états peuplés sont affichés), projet en erreur signalé (racine
+  manquante), actions **Modifier** (crayon) et **Supprimer** (corbeille : confirmation
+  explicite par saisie exacte de l'identifiant du projet, puis retrait du registre et
+  suppression définitive de la racine — §5.1, zéro JavaScript, D3), réglage de
+  l'intervalle de scan (§10/D26).
+- **Fiche projet** (`/usine/<slug>/journal`, URL historique conservée) : liste des états
+  par position (fonctionnalités de `states/`), motifs de non-admission recalculés
+  (§4.2/D27), constats persistants (D31), historique des modifications ; actions
+  humaines par formulaires explicites uniquement — approbation/refus (§7.3),
+  autorisation de reprise (§8.4), arrêt (§8.5), annulation (§4.5), retour en backlog
+  des non-admis, décision explicite `backlog → ready` (§4.2/D14). Chaque décision est
+  tracée **sans identité d'acteur** (D16).
+- **Modification d'un projet** (`/usine/<slug>/modifier`) : formulaire miroir de la
+  création (ADR-047/D47) — nom et description du manifeste (`project.yaml`), et choix des
+  Recipes par étape par boutons radio natifs (§3.4/D44/D46) — seuls les écarts au défaut
+  global sont persistés en `surcharges.recipes`.
+- **Administration** (`/usine/administration`, D37) : création d'un projet géré (arbre
+  §9.1 clos : `states/`, `project.yaml`, `.orchestrator/` + entrée au registre §5.1) et
+  sélection des Recipes par étape par boutons radio natifs (zéro JavaScript — D3 ; une
+  seule version disponible par étape au stock atelier, anomalies d'agencement affichées
+  telles quelles) — formulaire miroir de la modification (ADR-047/D47).
+- **Publication de Recipes** : route `POST /usine/publication` (write-once §9.2,
   validation par oracles Goose **avant toute écriture**, empreinte SHA-256 du manifeste
-  canonique).
+  canonique, entrée au journal global `logs/config-changes.jsonl`) — **sans formulaire
+  dans l'interface pour l'instant** (limite connue de la version 0.2.0, actée par
+  ADR-047/D47 et la spécification rév. 0.24).
 - **Assets vendorisés** : Tailwind CSS compilé localement (`src/orchestrator/web/tailwind/`
   → `static/tailwind.css`) et htmx — **zéro CDN** (doctrine D3) ; l'usine fonctionne
   hors-ligne. Reconstruction de la feuille : `cd src/orchestrator/web/tailwind && npm ci
@@ -138,36 +203,49 @@ est réutilisé tel quel par l'assistant.
 |---|---|---|
 | 1 — CI (défaut) | `factice` | suite déterministe, intégrations Temporal sans Goose |
 | 2 — nocturne optionnel | `goose` sur projet dédié | exécutions réelles planifiées |
-| 3 — recette E10.11 | `goose` + oracles réels | parcours scripté, publication validée par Goose |
+| 3 — recette E10.11 | `goose` + oracles réels | parcours réel, publication validée par Goose |
 
 ## Scripts de recette et d'audit
 
 | Script | Rôle |
 |---|---|
+| `scripts/livrer_e10_11.py` | livraison : archive (code, tests, docs, configuration, **stock `recipes/`**, `CHANGELOG.md`) + empreinte SHA-256 consignée hors archive + preuve de reproductibilité en venv frais (réutilisable pour toute release) |
 | `scripts/archive/audit_confinement_e10_11.py` | audit §11.3 E10 — **archivé post-D45/D46** ; couverture reprise par `tests/test_security_paths.py` + tests de publication |
 | `scripts/archive/probe_concurrence_multi_projet.py` | concurrence multi-projets — **archivé** ; reprise par `tests/test_concurrency.py` + intégrations à files isolées |
 | `scripts/archive/parcours_fonctionnel_e10.py` | parcours fonctionnel scripté — **archivé** ; reprise par les intégrations Temporal réelles |
-| `scripts/livrer_e10_11.py` | livraison : archive + empreinte SHA-256 consignée hors archive, preuve de reproductibilité en venv frais (réutilisable pour toute release) |
-| `scripts/archive/spike_g2_contrat_invoquer.py` | spike G2 — contrat d'invocation Goose (clôturé, `docs/rapport-spike-g2.md` — archivé) |
-| `scripts/archive/spike_g6_limites_projets.py` | spike G6 — limites inter-projets (clôturé, `docs/rapport-spike-g6.md` — archivé) |
+| `scripts/archive/spike_g2_contrat_invoquer.py` | spike G2 — contrat d'invocation Goose (clôturé ; rapport : `docs/rapport-spike-g2.md`) |
+| `scripts/archive/spike_g6_limites_projets.py` | spike G6 — limites inter-projets (clôturé ; rapport : `docs/rapport-spike-g6.md`) |
 | `scripts/e2e_demo.sh` | démo API V1 (jalon E5 — conservée) |
 
 ## Documentation
 
 - [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
-  cahier des charges fonctionnel V2 (référence unique) ;
-- [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md) — conception
-  technique détaillée (soldes §14 de la spécification) ;
-- [`docs/plan-jalons-e10.md`](docs/plan-jalons-e10.md) — plan de pilotage E10.1 → E10.11 ;
-- [`docs/adr/`](docs/adr/) — registre des décisions D1 → D44 ;
-- [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2).
+  cahier des charges fonctionnel V2 (référence unique, révision 0.24) ;
+- [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
+  D45/D46/D47, limites connues) ;
+- [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
+- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D47 ;
+- **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
+  pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
+  [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),
+  [`docs/plan-jalons-e10.md`](docs/plan-jalons-e10.md),
+  [`docs/matrice-couverture-e10.md`](docs/matrice-couverture-e10.md),
+  [`docs/rapport-recette-e10.md`](docs/rapport-recette-e10.md) ;
+- [`docs/acceptation-v1.md`](docs/acceptation-v1.md) et
+  [`docs/rapport-validation-e8.md`](docs/rapport-validation-e8.md) — acceptation V1 ;
+- [`docs/themes/`](docs/themes/) — maquettes statiques de thèmes pour l'écran « usine »
+  (contraste pur, nuit électrique, pop rétro), **non intégrées** à l'application (référence
+  de design, voir le `README.md` du dossier).
 
-## Comportement de journalisation (audit best effort — V1)
+## Comportement de journalisation
 
-La traçabilité V1 suit un principe **best effort assumé** : le manifeste `project.yaml`
-est écrit *avant* l'événement d'audit ; un incident d'écriture dans
-`.orchestrator/history/events.jsonl` n'annule jamais l'opération métier. Les journaux
-**E10** (`<racine>/.orchestrator/journal/events.jsonl`) suivent la doctrine inverse
-pour les catégories portées : l'événement précède tout mouvement de dossier (D24) et
-toute exécution (D25) — écritures synchrones avec `fsync`. Conservation sans
-suppression automatique (§12).
+- **Journaux de projet E10** (`<racine>/.orchestrator/journal/events.jsonl`) — JSONL
+  append-only par projet (§12/D24), mémoire indépendante, onze catégories closes :
+  l'événement précède tout mouvement de dossier (D24) et toute exécution (D25),
+  écritures synchrones avec `fsync` ; conservation sans suppression automatique (§12).
+- **Journal global de configuration** (`logs/config-changes.jsonl`, réglage
+  `logging.root`) — append-only avec `fsync` : publications de Recipes (D46 :
+  horodatage, nature, bundle, libellé, empreinte, fichiers, validation).
+- **Traçabilité V1** (best effort assumé) : le manifeste `project.yaml` est écrit
+  *avant* l'événement d'audit ; un incident d'écriture dans
+  `.orchestrator/history/events.jsonl` n'annule jamais l'opération métier.

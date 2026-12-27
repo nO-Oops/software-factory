@@ -1,17 +1,19 @@
-# Conception technique — Software Factory V2 (E10, phase P0.a)
+# Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.24,
+  les décisions D45/D46/D47 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.21).
+  révision 0.24) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D44** (`docs/adr/ADR-039-*.md` … `ADR-044-*.md`) — **proposées, en attente de
-  validation du propriétaire** ; toute ambiguïté du cadrage découverte ici suit le cycle D36 point 8
-  (nouvelle décision + ADR + révision du cadrage), aucune modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.21) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
-  ADR-036 (méthodologie), ADR-037 (Recipes par projet, C2 arbitrée), ADR-038 (Goose et CI, C3
-  arbitré) ; code V1 (`src/orchestrator/`, 236 tests).
+  ADR **D39 à D47** (`docs/adr/ADR-039-*.md` … `ADR-047-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 et D47 le 2026-12-27) ; toute ambiguïté du
+  cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
+  modification silencieuse.
+- **Entrées** : spécification 03 (rév. 0.24) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+  ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
+  ADR-039 à ADR-047 ; code livré 0.2.0 (`src/orchestrator/`, 734 tests passés + 1 skip documenté).
 
 ---
 
@@ -21,13 +23,14 @@ La spécification 03 diffré un ensemble de sujets à la conception technique (�
 §6.2, §8.5, §9.1, §9.4, §10, §11.2, §14 point 7 et point 5). Le présent document les solde tous
 (§14 ci-dessous : table de traçabilité diffré → section + ADR) et fixe l'architecture cible d'E10.
 
-Hors périmètre de P0.a (portes assumées du plan D36) :
-
-- **spike G2** (P0.b) — contrat d'invocation Goose : rendu, codes de sortie, signaling, arbre de
-  processus. La conception ci-dessous définit le **contrat attendu** que G2 validera ou corrigera ;
-- **spike G6** (P0.c) — limites de ressources inter-projets : politique provisoire en §12, à
-  confirmer par l'avis G6 ;
-- **code** — les jalons E10.1 → E10.11 porteront l'implémentation (règle du jalon vert).
+**État au 27 décembre 2026** : P0.a est livré et tenu à jour ; les deux spikes sont clôturés sans
+surprise — **G2** (contrat d'invocation Goose, `docs/rapport-spike-g2.md`, D1 levée) et **G6**
+(limites inter-projets, `docs/rapport-spike-g6.md`) ; les jalons **E10.1 → E10.11** sont livrés
+(règle du jalon vert) ; le lot du 27 décembre 2026 (version 0.2.0) apporte **D45** (positions
+regroupées sous `states/`), **D46** (stock atelier unique de Recipes au niveau de l'application,
+journal global `logs/config-changes.jsonl`) et la refonte de l'interface de l'usine (§2.2).
+La livraison formelle (archive, empreinte hors archive, preuve en venv frais — sections E/F de la
+recette E10.11) reste à produire pour 0.2.0 (§16).
 
 ## 2. Architecture générale
 
@@ -38,37 +41,59 @@ La V1 continue de tourner pendant tout le chantier. La V2 s'ajoute au monolithe 
 
 ```text
 src/orchestrator/
-├── api/ web/ services/ models/ filesystem/   ← V1, intacts (extensions additives seulement)
-├── config.py errors.py                        ← étendus additivement (section `factory:`)
-├── features/          ← NOUVEAU : modèle de domaine V2 (E10.1)
-│   ├── feature.py         entité fonctionnalité, positions dérivées du graphe §3.6
-│   ├── contract.py        contrat feature.yaml (pydantic, extra="forbid") — D41
-│   ├── names.py           validité NFC, jumeaux, bornes §4.1 (D28) — D41
-│   └── graph.py           graphe effectif, compression des sauts — D44
-├── journal/           ← NOUVEAU : journaux JSONL par projet (§12) — critique synchrone,
-│                        best-effort pour le reste (doctrine E8 conservée)
-├── scanner/           ← NOUVEAU : boucle de ticks, passes par projet, intentions — D40
-├── executors/         ← NOUVEAU : contrat d'exécuteur de Recipes + implémentations — D43
-│   ├── base.py            contrat (lancer/surveiller/arrêter) — porte du faux-exécuteur D38
-│   ├── goose.py           exécuteur réel (cycle de vie processus, escalade) — D43
-│   └── fake.py            faux-exécuteur déterministe (CI Tier 1, fixtures dorées) — D38
-├── workflows/         ← NOUVEAU : workflows Temporal FeatureWorkflow + signaux — D39
-└── activities/        ← NOUVEAU : activités Temporal prédéfinies (§13) — D39
-    ├── movements.py       MoveFolder (primitives E10.2), RestoreMisplaced, Reconstruct
-    ├── execution.py       RunRecipe (cycle de vie Goose via executors/) — D43
-    └── validation.py      ValidateStep (contrôles déterministes §7.1)
+├── api/            API JSON V1 conservée (/api/v1) : routes/projects.py, main.py, errors.py
+├── web/            interface usine (/usine) : usine.py, templates/usine/*.html, static/, tailwind/
+├── config.py       Settings (storage, server, logging, factory) — extra="forbid" (D7)
+├── errors.py
+├── features/       ← NOUVEAU : modèle de domaine V2 (E10.1)
+│   ├── positions.py      Position (12 positions), DOSSIER_ETATS = "states" (D45),
+│   │                     chemin_position/repertoire_etats, ETAPES_EXECUTION (7 étapes)
+│   ├── feature.py        entité fonctionnalité, position physique = état métier (§9.2)
+│   ├── contract.py       contrat feature.yaml (pydantic, extra="forbid") — D41
+│   ├── names.py          validité NFC, jumeaux, bornes §4.1 (D28) — D41
+│   ├── graph.py          graphe effectif, compression des sauts — D44
+│   ├── admission.py      verdicts recalculés, jamais stockés (D27)
+│   ├── criteres.py       squelette des critères de validation (§7.1, D30)
+│   ├── mouvements.py     primitives contrôlées §9.3 (déplacer, revenir_en_backlog,
+│   │                     remettre_en_place, reconstruire, rechercher_dossier) — verrou projet
+│   ├── projet.py         lecture/écriture du manifeste project.yaml (D34)
+│   ├── squelette.py      création d'un projet géré (arbre §9.1 ; D37/D45/D46)
+│   ├── recipes.py        reconnaissance du stock atelier (lister = résoudre, D42/D46), noms
+│   └── publication.py    publication write-once + empreinte SHA-256 (D37/D46), journal global
+├── journal/        ← NOUVEAU : journaux JSONL par projet (§12) — critique synchrone
+│   ├── evenements.py     CategorieJournal (11 catégories closes), EvenementJournal
+│   └── ecrivain.py       EcrivainJournal (append + fsync, verrou de lecture)
+├── scanner/        ← NOUVEAU : boucle de ticks, passes par projet, intentions — D40
+│   ├── boucle.py         boucle asyncio unique de l'usine (§6.1)
+│   ├── balayage.py       balayer_projet (passes déterministes, constats, élection)
+│   └── intentions.py     NatureIntention (C4), émission → pending/ (création exclusive)
+├── workflows/      ← NOUVEAU : workflows Temporal + catalogue d'activités + lanceur — D39
+│   ├── feature.py        FeatureWorkflow (un par fonctionnalité), signaux
+│   ├── activites.py      activités @activity.defn (journal_write, move_folder, run_recipe,
+│   │                     validate_step, restore_misplaced_folder, reconstruct_feature)
+│   ├── lancement.py      LanceurTemporal : consommation des intentions, boucle de lancement
+│   │                     (plafond max_concurrent_workflows), validation TOCTOU (§6.3)
+│   ├── taches.py         ExecutionTask, DonneesLancement (§7.4)
+│   ├── identification.py identifiant_workflow (§7.1)
+│   ├── integrite.py      remises en place et reconstructions (§10)
+│   └── worker.py         worker Temporal + service fabrique (worker, scanner, lanceur)
+├── executors/      ← NOUVEAU : contrat d'exécuteur de Recipes + implémentations — D43
+│   ├── contrat.py        contrat (lancer/surveiller/arreter) — porte du faux-exécuteur D38
+│   ├── goose.py          exécuteur réel (cycle de vie processus, escalade, résolution D46)
+│   └── factice.py        faux-exécuteur déterministe (CI Tier 1, fixtures dorées) — D38
+├── services/ models/ filesystem/   ← V1 intacts (project_service, Project, project_repository)
 ```
 
-Les sous-modules `features/`, `scanner/`, `workflows/`, `activities/` sont ceux annoncés au plan
-(B1) ; `journal/` et `executors/` les complètent dans le même esprit additif. Les Phases 1–2
-(`features/`, `journal/`, `scanner/`) n'importent **ni Temporal ni Goose** : elles restent testables
-sans eux (contrainte C1 du plan).
+Le module d'activités annoncé au plan sous `activities/` est livré au sein de `workflows/`
+(`workflows/activites.py`, catalogue clos — D39 pt 4). Les modules `features/`, `journal/` et
+`scanner/` n'importent **ni Temporal ni Goose** : ils restent testables sans eux (contrainte C1
+du plan).
 
 ### 2.2 Composants d'exécution
 
 | Composant | Rôle | Cycle de vie |
 |---|---|---|
-| Application fabrique (FastAPI + HTMX) | API, interface, décisions humaines, administration des Recipes et du registre de projets | processus unique V1+V2 |
+| Application fabrique (FastAPI + HTMX) | API, interface usine, décisions humaines, administration du registre de projets et des Recipes (route dédiée) | processus unique V1+V2 |
 | Boucle scanner | tick périodique, passes par projet, émission d'intentions (détecteur pur, D12) | tâche d'arrière-plan de l'application fabrique |
 | Worker Temporal | exécute `FeatureWorkflow` et les activités prédéfinies ; **lanceur unique** (D12) | processus worker (`temporalio`), serveur de dev local en recette (C1) |
 | Exécuteur Recipes | cycle de vie des processus Goose (ou faux-exécuteur en CI, D38) | sous-processus par lancement |
@@ -80,25 +105,78 @@ constats persistants (D31) ; décisions humaines par **formulaires explicites un
 approbation/refus (§7.3), autorisation de reprise par événement journal « deblocage » détecté
 au tick suivant (§8.4 — aucune intention émise directement par l'interface), arrêt (§8.5),
 annulation (signal ou mouvement direct tracé, §4.5/D22), retour backlog des non-admis
-(§4.2/D14 — intention consommée sous TOCTOU), réglage de l'intervalle (§10/D26). Les vues ne
-touchent jamais Temporal (lanceur construit paresseusement par les actions humaines — injection
-pour les tests) ; écrans projets V1 préservés. **Enrichissement D37 livré le même jour** :
-assistant de création de projet avec dépôt de Recipes (§9.2 — write-once, empreinte SHA-256,
-`goose recipe validate`/`--render-recipe`, traçage initial au journal ; `/usine/administration`).
+(§4.2/D14), réglage de l'intervalle (§10/D26). Les vues ne touchent jamais Temporal (lanceur
+construit paresseusement par les actions humaines — injection pour les tests) ; écrans projets V1
+préservés. **Enrichissement D37 livré le même jour** : assistant de création de projet
+(`/usine/administration`, arbre §9.1 clos + manifeste V1 tel quel — `features/squelette.py`).
 **La surface web V1 (écrans projets) est supprimée le 23 décembre 2026** — décision propriétaire :
 l'API `/api/v1` et le domaine V1 sont conservés (`integrity_check` §11.3, contrat manifeste D34 —
 le modèle `Project` reste le contrat de `project.yaml`) ; l'accueil `/` redirige vers `/usine`.
 
+**Refonte de l'interface du 27 décembre 2026 (D45/D46, version 0.2.0)** :
+
+- **Usine à projets** (`GET /usine`) : tableau des projets du registre (cartes, répartition par
+  état — seuls les états peuplés sont affichés, projet en erreur signalé) ; actions **Modifier**
+  (crayon) et **Supprimer** (corbeille : confirmation explicite par saisie exacte de
+  l'identifiant, puis retrait du registre et suppression physique gardée — §11) ; réglage de
+  l'intervalle (`POST /usine/reglage-intervalle`).
+- **Fiche projet** (`GET /usine/<slug>/journal`, URL historique conservée) : liste des états par
+  position (`states/<position>/`), motifs de non-admission, constats persistants (D31),
+  historique des modifications ; les actions humaines restent des formulaires POST et ne font
+  jamais quitter la fiche. Nouvelle décision explicite **`vers-ready`**
+  (`POST /usine/{slug}/{nom}/vers-ready`, §4.2/D14 : passage `backlog → ready`, hors graphe
+  configurable). Le **retour en backlog** des non-admis est exécuté en **mouvement direct
+  journalisé** (`revenir_en_backlog`) — la nature d'intention `retour_backlog` reste dans
+  l'ensemble clos C4 et traitée défensivement au lancement (§6.3).
+- **Modification d'un projet** (`GET/POST /usine/<slug>/modifier`) : formulaire miroir de la
+  création (D47/ADR-047) — nom et description du manifeste (`modifier_projet` — écriture
+  atomique, relecture pydantic), identifiant et racine immuables, et **choix des Recipes par
+  étape** (radios natifs, zéro JavaScript — D3, pré-cochés sur les valeurs effectuelles ;
+  §3.4/D44/D46) — seuls les écarts au défaut global deviennent des surcharges
+  `surcharges.recipes` ; la modification est consignée au journal du projet (catégorie
+  « Modifications de configuration »).
+- **Administration** (`GET /usine/administration`, `POST /usine/projet-gere`) : formulaire de
+  création d'un projet géré (identifiant, nom, description, dossier parent — arbre §9.1 clos +
+  entrée au registre par insertion chirurgicale du YAML avec écriture atomique et relecture de
+  vérification intégrale, retour arrière en cas d'échec) et **sélection des Recipes par étape**
+  (boutons radio natifs, zéro JavaScript — D3 ; versions du bundle de défaut, pré-cochage sur le
+  défaut global, option « aucun » sans défaut global ; anomalies d'agencement du stock affichées
+  telles quelles) — validation (motifs D42 + présence réelle au stock) avant tout effet de bord.
+- **Publication de Recipes** : route dédiée `POST /usine/publication` (§9.2/D46 ; champs
+  `projet` comme contexte, `bundle`, `libelle`, fichiers `recipe.yaml`/`sub_recipes`/
+  `specifications`, repli `contenu`) — **sans formulaire dans l'interface navigateur pour
+  l'instant** (limite connue 0.2.0, actée par D47/ADR-047 et la spécification rév. 0.24,
+  cf. §9.2).
+
 Nouvelle dépendance : `temporalio` (client/worker). Le serveur Temporal de recette est un
-docker-compose dédié (§7.5) ; aucune jalon filesystem ne l'exige (C1).
+docker-compose dédié (§7.5) ; aucun jalon filesystem ne l'exige (C1).
 
 ## 3. Arborescences filesystem
 
-### 3.1 Racine d'un projet géré (§9.1, D33/D34/D37)
+### 3.1 Racine d'un projet géré (§9.1, D33/D34, amendé D45/D46)
 
-Arbre fixé par la spécification : dossiers d'étapes, `project.yaml`, `recipes/`, `.orchestrator/`.
-Le dossier parent hébergeant les racines n'est **jamais parcouru** (D33) : l'usine ne connaît les
-projets que par son registre de configuration (§5.1).
+Arbre fixé par la spécification (révision 0.24) : racine **close** réduite à `states/`,
+`project.yaml` et `.orchestrator/`. Depuis **D45/ADR-045**, les douze dossiers de positions sont
+regroupés sous `states/` ; depuis **D46/ADR-046**, le dossier `recipes/` n'appartient plus à
+l'arbre projet (stock atelier unique, §9.1). Le dossier parent hébergeant les racines n'est
+**jamais parcouru** (D33) : l'usine ne connaît les projets que par son registre de configuration
+(§5.1).
+
+```text
+<racine-projet>/
+├── states/                      # les douze positions du workflow (§3.1, D45/ADR-045)
+│   ├── backlog/  ready/  analysis/  specifications/  architecture/  development/
+│   ├── test/  correction/  delivery/  blocked/  completed/  cancelled/
+├── project.yaml                 # manifeste (contrat V1 repris tel quel, D34)
+└── .orchestrator/               # espace machine (jetable, hors contrat §9.4)
+```
+
+Accès aux positions : uniquement par `chemin_position(racine, position)`
+(`<racine>/states/<position>`, ADR-045) — aucun chemin de position codé en dur. Tout élément
+supplémentaire à la racine est signalé par le scanner (constat `element-inattendu:<nom>`),
+jamais supprimé (§11). Le squelette créé à l'administration (`features/squelette.py`) crée
+`states/` et ses douze dossiers, `.orchestrator/intents/pending/` et `project.yaml` (création
+exclusive, write-once).
 
 Espace machine `.orchestrator/` (jetable, hors contrat §9.4 — doctrine D37 « état machine ») :
 
@@ -110,19 +188,26 @@ Espace machine `.orchestrator/` (jetable, hors contrat §9.4 — doctrine D37 «
 │   └── rejected/<intent-id>.json    intention rejetée à la validation au lancement (D40)
 ├── journal/events.jsonl             journal append-only du projet (§12, 11 catégories)
 ├── runs/<run-id>.json               suivi technique des exécutions en cours (§8.5, D43)
-└── locks/                           verrous flock (scanner.par projet ; mouvements par dossier)
+├── scanner/curseur.json             curseur de journal (D40) — cache recalculable
+└── locks/                           verrous flock : scanner.lock (par projet, D40),
+                                     projet.lock (mouvements et modifications concurrentes)
 ```
 
-Le journal V1 (`projects/<id>/.orchestrator/history/events.jsonl`) reste le sien : la V2 écrit son
-propre journal dans sa racine ; aucun partage de fichier entre V1 et V2.
+Le journal V1 (`projects/<id>/.orchestrator/history/events.jsonl`) reste le sien pour d'éventuels
+projets V1 : la V2 écrit son propre journal dans sa racine ; aucun partage de fichier entre V1
+et V2.
 
 ### 3.2 Côté fabrique (dépôt `software-factory/`)
 
-- `configuration/application.yaml` — section V2 `factory:` (registre de projets, graphe, Recipes,
-  bornes — §5) ; clés inconnues refusées à tous les étages (doctrine D7, `extra="forbid"`).
-- `logs/config-changes.jsonl` — journal des modifications de configuration **globales** (§3.5,
-  D15/D16 : date, nature, différence avant/après, sans identité) ; les surcharges par projet sont
-  journalisées dans le journal du projet concerné.
+- `configuration/application.yaml` — sections `storage` (`projects_root`, `recipes_root`),
+  `server`, `logging` (`level`, `root`) et section V2 `factory:` (registre de projets, graphe,
+  Recipes, bornes — §5) ; clés inconnues refusées à tous les étages (doctrine D7, `extra="forbid"`).
+- `recipes/` — **stock atelier unique** de Recipes (D46/ADR-046) : `storage.recipes_root`, défaut
+  `recipes/` à la racine du dépôt, **versionné dans git** (politique consignée au `.gitignore`) ;
+  partagé par tous les projets (§9.1).
+- `logs/config-changes.jsonl` — journal global des changements de configuration de la fabrique
+  (`logging.root`, défaut `logs/`) : y sont consignées en 0.2.0 les **publications de Recipes**
+  (D46) — append-only, `flush` + `fsync`.
 
 ## 4. Modèle de domaine et contrats de données
 
@@ -132,6 +217,7 @@ La position métier **est dérivée du chemin physique** (§9.2) : aucune colonn
 (contrat clos D17/D23). L'entité `Feature` combine : nom de dossier (identifiant, §4.1), position
 dérivée (étape ou `blocked`/`cancelled`/…), contenu de `feature.yaml`, et les verdicts recalculés
 (admission §4.2, validité de nom D28) — jamais stockés (doctrine du calculé-non-stocké, D27).
+Depuis D45, la position est lue dans `states/<position>/` (`localiser` / `chemin_position`).
 
 ### 4.2 `feature.yaml` — sérialisation et gel (→ D41)
 
@@ -155,6 +241,9 @@ les dossiers en étapes d'exécution (violation de gel → anomalie tracée et r
 
 Aucune évolution de schéma pour la V2 : le contrat du manifeste V1 (D2, D6–D9) est repris tel
 quel. Toute évolution ultérieure relèverait d'un cycle de révision du cadrage (D36 pt 8).
+L'édition du nom et de la description via l'interface (`modifier_projet`) passe par le même
+contrôle pydantic et une écriture atomique (temporaire + `fsync` + `replace`) ; une description
+vide efface le champ ; sans changement effectif, aucune écriture n'est émise.
 
 ### 4.4 Noms de dossiers (§4.1, D28)
 
@@ -163,27 +252,34 @@ tirets, soulignés) ; interdits : contrôles, barre oblique, point en toute posi
 vide après suppression des espaces, noms réservés OS. La borne de 100 s'applique en
 **points de code de la forme NFC** (`len(nfc(name)) ≤ 100`) — aucune traduction en octets n'est
 imposée (limite filesystem = limite OS, documentée). Comparaisons d'unicité : NFC + repli
-deterministe de casse ; ordre d'élection (§5.2) : points de code de la forme physique (D28).
+déterministe de casse ; ordre d'élection (§5.2) : points de code de la forme physique (D28).
 
 ## 5. Configuration
 
 ### 5.1 Registre de projets et surcharges (→ D44)
 
 La V2 connaît ses projets **par registre**, pas par parcours du dossier parent (D33) : section
-`factory.projects` de `configuration/application.yaml`, clé = identifiant slug du projet, valeur =
-racine (chemin absolu ou relatif au dépôt, ancrée comme en V1) et surcharges éventuelles.
-L'interface d'administration (E10.10) édite ce registre avec journalisation ; aucune création de
-fichier à la racine d'un projet géré (l'arbre §9.1 reste clos — un fichier supplémentaire y serait
-signalé par le contrôle d'intégrité §11).
+`factory.projets` de `configuration/application.yaml`, clé = identifiant slug du projet, valeur =
+racine (`root`, absolue ou relative au dépôt — ancrée sur `REPO_ROOT` comme `storage:` en V1) et
+`surcharges` éventuelles (`SurchargesProjet`). *Note de dénomination* : le code et le fichier
+livré utilisent la clé française `projets` (`FactorySettings.projets`) ; ADR-044 et D44 la
+désignent `factory.projects` — écart de rédaction à réconcilier (le renommage de la clé ou des
+documents est un arbitrage propriétaire). L'interface d'administration (E10.10) édite ce
+registre (création, modification, retrait/suppression — §2.2) par édition chirurgicale du YAML
+avec écriture atomique et relecture de vérification intégrale ; aucune création de fichier à la
+racine d'un projet géré (l'arbre §9.1 reste clos — un fichier supplémentaire y serait signalé
+par le contrôle d'intégrité §11).
 
-Les surcharges par projet couvrent les paramètres configurables du §3.4 : étapes activées,
-transitions autorisées, Recipes par étape, critères de validation, modes de validation. Une
-propriété non surchargée hérite de la configuration globale (dynamique, §3.4).
+Les surcharges par projet (`surcharges`) couvrent les paramètres configurables du §3.4 : étapes
+activées (`enabled_steps`), transitions autorisées (`transitions`), Recipes par étape (`recipes`),
+validation (`validation`), bornes d'exécution (`max_duration_s`, `grace_period_s`). Une propriété
+non surchargée hérite de la configuration globale (dynamique, §3.4) ; `enabled_steps` et
+`transitions` se remplacent entièrement, `recipes` et `validation` fusionnent clé par clé.
 
 **Point ouvert O2** : le §3.4 liste « Règles de reprise » parmi les paramètres configurables,
 tandis que le §8.4 (D19) fixe une table normative. Lecture retenue : la table du §8.4 est implémentée
 en invariant code ; aucune surcharge projet n'est exposée pour la reprise. Si le propriétaire veut
-un surface de configuration réelle ici, elle passera par un cycle Dxx (D36 pt 8).
+une surface de configuration réelle ici, elle passera par un cycle Dxx (D36 pt 8).
 
 ### 5.2 Graphe des transitions dans la configuration (→ D44, solde §3.6)
 
@@ -193,50 +289,70 @@ le code (jamais dans la configuration). Le **graphe effectif** d'un projet se d�
 induit par les étapes activées, voisines reliées directement quand une étape intermédiaire est
 désactivée (compression des désactivations consécutives, §3.6) ; `blocked` hors chaîne. Les sept
 interdictions du §3.6 sont des **invariants code** : la validation de configuration rejette tout arc
-interdit (défense en profondeur — une config invalide bloque le démarrage, doctrine D7).
+interdit (défense en profondeur — une config invalide bloque le démarrage, doctrine D7). L'arc
+`backlog → ready` est structurel (décision humaine explicite, D14, hors graphe configurable).
 
-### 5.3 Schéma de la section `factory:` (esquisse)
+### 5.3 Schéma de la configuration (esquisse)
 
 ```yaml
+storage:                              # V1 + extension V2 (D46)
+  projects_root: projects
+  recipes_root: recipes               # stock atelier de Recipes (D46) — ancré sur le dépôt
+logging:
+  level: INFO
+  root: logs                          # journal global : config-changes.jsonl (D46)
 factory:                              # V2 — clés inconnues refusées (D7)
   scan_interval_s: 60                 # D26 : plancher 5, globale, statique
   temporal:                           # C1/D39 — serveur de recette local
     address: "localhost:7233"
     namespace: default
-    task_queue: software-factory
-  execution:                          # C5/D43 — bornes provisoires, calées sur G2
+    task_queue: software-factory      # effective : lanceur ET worker (D39 pt 3)
+  execution:                          # C5/D43 — bornes calées sur G2
+    moteur: factice                   # « factice » (Tier 1, défaut) | « goose » (Tier 3)
     max_duration_s: 7200              # borne de durée par lancement (erreur technique au-delà)
     grace_period_s: 60                # délai SIGTERM → SIGKILL (escalade §8.5)
-    max_concurrent_workflows: 4       # provisoire en attente de G6 (§12)
+    max_concurrent_workflows: 4       # plafond appliqué côté lanceur (§12)
   workflow:                           # §3.4 — défauts globaux, surchargeables par projet
     enabled_steps: [analysis, specifications, architecture, development, test, correction, delivery]
                                       # défaut : les sept étapes d'exécution activées ; `backlog` et
                                       # `ready` sont des positions d'entrée structurelles (hors activation)
     transitions: [[ready, analysis], …]   # arcs autorisés (défaut = parcours nominal + branches §3.2/§3.3)
-    recipes: {analysis: "analyse-besoin@v1", …}   # sélection §6.1 — bundle@libellé (D42)
+    recipes: {analysis: "010-analysis@v1", …}   # stock atelier D46 : <bundle>@<libellé> (D42)
     validation:                       # §7/D30 — squelette des critères, modes par défaut
       analysis: {mode: humain}
       development: {mode: automatique, criteres: […]}
-  projects:                           # registre (§5.1) + surcharges
+  projets:                            # registre D44 (clé française, cf. §5.1) + surcharges
     portail-co:
-      root: projects/portail-co       # exemple : racine fournie par le propriétaire (D34)
-      overrides: {…}                  # sous-ensemble de workflow/execution, optionnel
+      root: projects/portail-co       # absolu, ou relatif ancré sur la racine du dépôt (D33)
+      surcharges: {recipes: {test: "050-test@v1"}}   # sous-ensemble de workflow/execution, optionnel
 ```
 
 ### 5.4 Journalisation des modifications (§3.5, D15/D16)
 
-Chaque modification (globale ou surcharge) est consignée avant application : date UTC, nature,
-différence avant/après, sans identité d'acteur. Globales → `logs/config-changes.jsonl` (fabrique) ;
-surcharges de projet → journal du projet concerné (« Modifications de configuration »). Application
-automatique et immédiate (D20) ; seule la dernière configuration effective s'applique à la fin de
-la Recipe en cours (§3.5) — mécanisme : relecture du graphe effectif aux bornes d'étape (§7.2).
+Chaque modification est consignée sans identité d'acteur (date UTC, nature, différence
+avant/après). État livré en 0.2.0 :
+
+- **Publications de Recipes** → journal global `logs/config-changes.jsonl` (D46,
+  `consigner_changement_global` : horodatage, nature, bundle, libellé, empreinte, fichiers,
+  validation).
+- **Modifications d'un projet** via `/usine/<slug>/modifier` (nom, description, surcharges
+  `recipes`) → journal du projet concerné, catégorie « Modifications de configuration » (D16).
+- **Registre de projets et intervalle de scan** : édition chirurgicale de
+  `configuration/application.yaml` (écriture atomique, relecture de vérification intégrale,
+  retour arrière en cas d'échec) — **sans entrée de journal** : le fichier de configuration fait
+  foi (D20). Écart résiduel avec la lettre de D44 pt 8 (« consignée avant application ») à
+  arbitrer.
+
+Application automatique et immédiate (D20) ; seule la dernière configuration effective s'applique
+à la fin de la Recipe en cours (§3.5) — mécanisme : relecture du graphe effectif aux bornes
+d'étape (§7.2).
 
 ## 6. Scanner — ticks, intentions, validation au lancement (→ D40)
 
 ### 6.1 Cadencement et sérialisation des ticks (solde §14 pt 7)
 
 - **Boucle unique** dans l'application fabrique : `asyncio`, sommeille de la valeur courante de
-  `scan_interval_s` **relu à chaque cycle** (changement pris au tick suivant, D26) ; pas de jitter
+  `scan_interval_s` **relue à chaque cycle** (changement pris au tick suivant, D26) ; pas de jitter
   (usine unique et déterministe — la sérialisation se joue par projet, pas par horaire).
 - **Single-flight par projet** : chaque passe prend un verrou non bloquant
   (`.orchestrator/locks/scanner.lock`) ; passe déjà en cours → tick sauté (sémantique « missed
@@ -250,9 +366,12 @@ la Recipe en cours (§3.5) — mécanisme : relecture du graphe effectif aux bor
 
 ### 6.2 Passe par projet (ordre déterministe)
 
-1. inventaire de la racine — éléments attendus §9.1/§11 (`recipes/`, `project.yaml`,
-   `.orchestrator/` reconnus ; élément inattendu signalé, jamais supprimé) ;
-2. listing des dossiers d'étapes → fonctionnalités (validité de nom, jumeaux §4.1/D28) ;
+1. inventaire de la racine — éléments attendus §9.1/§11 (`states/`, `project.yaml`,
+   `.orchestrator/` seulement : depuis D45/D46, ni dossiers de position ni `recipes/` à la
+   racine) ; élément inattendu signalé (`element-inattendu:<nom>`), jamais supprimé ;
+2. listing des dossiers `states/<position>/` → fonctionnalités (validité de nom, jumeaux
+   §4.1/D28) ; un répertoire de position lié par lien symbolique est refusé, jamais suivi
+   (`lien-symbolique:<position>`) ;
 3. recalcul d'admission des dossiers en `ready` (§4.2 — contrat §9.4, clés inconnues = refus D7) ;
 4. cohérence position/graphe : déplacements manuels hors arcs (§11.1), étape désactivée occupée →
    intention `blocked` (D21, après terminaison normale d'une Recipe en cours) ;
@@ -287,7 +406,12 @@ Fichiers JSON dans `.orchestrator/intents/pending/` (C4 — pas de base applicat
 ```
 
 - **Émission** : le scanner écrit un fichier par intention (création exclusive) ; idempotence —
-  pas deux intentions pending pour le même couple (projet, fonctionnalité).
+  pas deux intentions pending pour le même couple (projet, fonctionnalité). Kinds émis par le
+  scanner : `election`, `reprise_bloquee`, `desactivation_etape`, `remise_en_place`,
+  `reconstruction`. **`retour_backlog`** appartient à l'ensemble clos C4 (décision humaine,
+  §4.2/D14) mais **n'est jamais émis par le scanner** : l'interface exécute le retour en backlog
+  en mouvement direct journalisé (`revenir_en_backlog` — journal d'abord, D24) ; le lanceur
+  conserve un traitement défensif de ce kind (revérification de position et de verdict D27).
 - **Consommation** : le lanceur côté worker Temporal (seul lanceur, D12) consomme sous verrou
   projet : validation puis **rename atomique** `pending/ → consumed/` (ou `rejected/`).
 - **Validation au lancement** (solde §14 pt 7 — mitigation TOCTOU) : l'intention est un indice,
@@ -300,8 +424,8 @@ Fichiers JSON dans `.orchestrator/intents/pending/` (C4 — pas de base applicat
   intention en `rejected/`, rejet tracé aux journaux (catégorie « Erreurs techniques et
   fonctionnelles », nature « intention périmée » — simple trace technique, pas une erreur de
   traitement) ; le scanner redétectera la condition au tick suivant si elle persiste.
-- **Curseur de journal** : offset incrémental par projet dans `.orchestrator/` — cache recalculable
-  (rejeu depuis le début), jamais une vérité concurrente (§11.2).
+- **Curseur de journal** : offset incrémental par projet dans `.orchestrator/scanner/curseur.json`
+  — cache recalculable (rejeu depuis le début), jamais une vérité concurrente (§11.2).
 
 ## 7. Topologie Temporal (→ D39)
 
@@ -317,12 +441,16 @@ métier (les portes humaines ne sont pas bornées ; seule l'attente d'une Recipe
   est `[a-z0-9-]`, le nom de fonctionnalité est déjà contraint par la liste blanche §4.1 (lettres,
   chiffres, espaces, tirets, soulignés). Sémantique exactement-fois native : un second lancement sur
   le même identifiant est refusé par Temporal tant que le workflow est ouvert.
-- **Point ouvert O1** : l'acceptation exacte des caractères (espaces, accents) dans les identifiants
-  Temporal sera vérifiée sur le serveur de dev en E10.5 ; repli déterministe défini d'ores et déjà :
-  `<slug-projet>::<sha256-du-nom-NFC-en-premiers-32-hex>` avec correspondance consignée aux
-  journaux (lisibilité forensique préservée via le journal).
-- **File de tâches** : unique `software-factory` ; la séquentialité par projet (§5.1) est structurelle
-  (règle d'élection filesystem §6.2.7 + garde au lancement), pas portée par les files.
+- **Point ouvert O1 — soldé en E10.5** (sonde du 22 décembre 2026 sur le serveur de dev C1) :
+  Temporal accepte les espaces et les accents dans les identifiants (`demo::Mon Projet Café`
+  accepté tel quel). Le schéma nominal s'applique sans transformation ; le repli déterministe
+  défini par D39 (`<slug-projet>::<sha256-du-nom-NFC-en-premiers-32-hex>`, correspondance
+  consignée aux journaux) reste défini mais inutilisé en l'état du comportement serveur.
+- **File de tâches** : `factory.temporal.task_queue` (défaut `software-factory`) — **effective**
+  depuis D46 : le lanceur et le worker la lisent dans la configuration (D39 pt 3 préservé en
+  production) ; les tests d'intégration isolent leur simulation sur une file propre
+  (`software-factory-it-*`). La séquentialité par projet (§5.1) est structurelle (règle d'élection
+  filesystem §6.2.7 + garde au lancement), pas portée par les files.
 
 ### 7.2 Déroulé nominal d'un workflow
 
@@ -347,14 +475,17 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
+Catalogue clos d'activités (`workflows/activites.py` — identifiants d'activités entre
+parenthèses) :
+
 | Activité | Rôle | Garde-fous |
 |---|---|---|
-| `JournalWrite` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
-| `MoveFolder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou dossier, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
-| `RunRecipe` | cycle de vie complet d'un lancement Goose via `executors/` (D43) | référence épinglée revérifiée avant lancement (D42) ; escalade d'arrêt (§8.5) |
-| `ValidateStep` | contrôles déterministes du squelette §7.1 (D30) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») |
-| `RestoreMisplacedFolder` | remise en place tracée (§11.1) | identité établie sinon abstention |
-| `ReconstructFeature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
+| `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
+| `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
+| `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), épinglage des critères/mode, événements critiques début/fin, `runs/<run-id>.json` | référence résolue et empreinte revérifiée au lancement (D29) ; escalade d'arrêt (§8.5) ; bornes C5 épinglées à la source du lanceur |
+| `validate_step` | contrôles déterministes du squelette §7.1 (D30) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») |
+| `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
+| `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
 
 Aucune opération Git n'est assignée par le cadrage courant (§13, conditionnel prospectif D32) :
 l'activité correspondante n'existe pas.
@@ -364,7 +495,7 @@ l'activité correspondante n'existe pas.
 déterministes applicables, dimensions d'appréciation selon les modes §7.2, rattachement aux
 exigences gelées pour `test`/`delivery` §4.3) ; contenu de checklist configurable
 (`ReglesValidation.criteres`, résolu clé par clé dans `resoudre_workflow` §3.4/D44 pt 9 — absent
-→ le squelette s'applique, jamais complété silencieusement). `ValidateStep` consomme le
+→ le squelette s'applique, jamais complété silencieusement). `validate_step` consomme le
 squelette : plancher marqueur livrable + contrôle des exigences gelées pour les types concernés
 (absentes → échec fonctionnel §8.1, routage §8.4 existant — aucun chemin neuf) ; checklist
 effective consignée au journal (`criteres_appliques`, `motif_echec` — visibilité interface
@@ -373,45 +504,55 @@ ne sont jamais remplacés par la checklist de validation, et inversement.
 
 ### 7.4 Structure de la tâche d'exécution (solde §6.2/D35)
 
-Côté orchestrateur, un lancement est porté par une `ExecutionTask` :
-`run_id` (uuid), projet, fonctionnalité, étape, **référence de Recipe épinglée**
-(`<chemin>@<libellé>#<sha256>`, D37/D42), **critères et mode épinglés** (D30), version de Goose
-(D38 : `goose --version` consigné à chaque lancement), horodatages début/fin. Elle est sérialisée
-dans les événements critiques « Démarrage et fin des exécutions » (§12/D25) et dans
-`runs/<run-id>.json` (suivi technique, D43). C'est la structure que le §6.2 renvoyait à la
-conception technique ; elle ne touche pas au contrat `feature.yaml` (liste close, D23).
+Côté orchestrateur, un lancement est porté par une `ExecutionTask` (`workflows/taches.py`) :
+`run_id` (uuid4), `projet`, `fonctionnalite`, `etape`, **référence de Recipe épinglée**
+(`recipe_reference` — référence du mapping effectif, `<bundle>@<libellé>` D46, ou
+`<bundle>@<libellé>#<sha256>` si la configuration épingle l'empreinte, D29/D42), **critères et
+mode épinglés** (D30), `executer` (identité D38 : `factice` | `goose`), `goose_version`
+(`goose --version` consigné à chaque lancement), `pid`/`pgid` (exécuteur réel), horodatages
+début/fin, type de terminaison. Elle est sérialisée dans les événements critiques « Démarrage et
+fin des exécutions » (§12/D25) et dans `runs/<run-id>.json` (suivi technique, D43). C'est la
+structure que le §6.2 renvoyait à la conception technique ; elle ne touche pas au contrat
+`feature.yaml` (liste close, D23).
+
+L'exécuteur reçoit de `run_recipe` les paramètres : `reference`, `racine_recettes` (stock
+atelier, D46 — épinglé au lancement), `borne_execution_s`, `grace_period_s`. Le faux-exécuteur
+(Tier 1) ignore les clés supplémentaires — contrat §8.1 inchangé.
 
 ### 7.5 Serveur Temporal de recette (C1)
 
 `docker-compose.temporal.yaml` à la racine du dépôt fabrique : serveur de développement Temporal
-(port 7233, namespace `default`), worker lancé par commande dédiée. Les jalons filesystem (E10.1 →
-E10.4) n'importent pas `temporalio` : testables sans serveur (contrainte C1 du plan).
+(port 7233, namespace `default`), worker lancé par commande dédiée (`python -m
+orchestrator.workflows.worker` — worker + boucle scanner + boucle lanceur dans le même processus).
+Les jalons filesystem (E10.1 → E10.4) n'importent pas `temporalio` : testables sans serveur
+(contrainte C1 du plan).
 
 ## 8. Moteur d'exécution Goose — cycle de vie et bornes (→ D43)
 
 ### 8.1 Contrat d'exécuteur (porte G2 et Tier 1 CI)
 
-Contrat minimal : `lancer(reférence, dossier_fonctionnalité, paramètres)` → handle ;
-`surveiller(handle)` → événements début/fin ; `arreter(handle, escalade)`. Deux implémentations :
-`goose.py` (réel — `goose run --recipe <chemin-absolu>`, mode vérifié CLI 1.57.0, D37/D38) et
-`fake.py` (déterministe, fixtures dorées in-tree — CI Tier 1, D38). Le spike G2 validera sur le CLI
-réel : fidélité du rendu, codes de sortie, signaling, **arbre de processus** ; toute surprise →
-arrêt et arbitrage propriétaire (porte D1) avant E10.7.
+Contrat minimal (`executors/contrat.py`) : `lancer(reference, dossier_fonctionnalite, parametres)`
+→ handle ; `surveiller(handle)` → `ResultatExecution` (succès / échec classé §8.1 : erreur
+**technique** vs échec **fonctionnel**) ; `arreter(handle, escalade)`. Deux implémentations :
+`executors/goose.py` (réel — `goose run --recipe <chemin-absolu>`, mode vérifié CLI 1.57.0,
+D37/D38) et `executors/factice.py` (déterministe, fixtures dorées in-tree — CI Tier 1, D38 ;
+écrit un livrable marqueur ou retourne un échec classé selon `parametres["echec"]`). **Le spike
+G2 a validé le contrat sur le CLI réel** (`docs/rapport-spike-g2.md`) : fidélité du rendu, codes
+de sortie, signaling, arbre de processus — aucune surprise (D1 levée).
 
 ### 8.2 Suivi technique des processus (§8.5 — solde « fichier d'identification »)
 
 Lancement en **groupe de processus** (`start_new_session` sur POSIX) : la terminaison porte sur
 l'arbre complet, Subrecipes comprises (§6.2/D25). Métadonnées dans `runs/<run-id>.json` : pid,
-pgid, horodatage de démarrage (garde anti-réutilisation de PID), référence épinglée. La mémoire
-indépendante reste le **journal** (événements critiques début/fin, D25) ; `runs/` n'est qu'un suivi
-technique jetable.
+pgid, horodatage de démarrage (garde anti-réutilisation de PID), référence épinglée, version de
+Goose. La mémoire indépendante reste le **journal** (événements critiques début/fin, D25) ;
+`runs/` n'est qu'un suivi technique jetable.
 
-### 8.3 Bornes de durée et délais gracieux (C5 — valeurs provisoires)
+### 8.3 Bornes de durée et délais gracieux (C5 — validées par G2)
 
-Conformément à D36 pt 7, les valeurs sont proposées ici, **calées sur les observations de G2**
-(elles seront révisées par ADR technique le cas échéant — jamais enterrées dans le code) :
+Valeurs du produit (aucune n'est enterrée dans le code — configuration `factory.execution`, §5.3) :
 
-| Paramètre | Valeur proposée | Configurable |
+| Paramètre | Valeur | Configurable |
 |---|---|---|
 | `execution.max_duration_s` (borne de durée par lancement) | **7200 s** (2 h) | oui — globale + surcharge projet (§5.3) ; aucune borne haute imposée (esprit D26) |
 | `execution.grace_period_s` (délai signal gracieux → terminaison forcée) | **60 s** | oui — idem |
@@ -421,15 +562,18 @@ Une exécution sans terme — processus vivant au-delà de la borne, sans achèv
 à mi-parcours, aucun état partiel sauvé (protections §11.3 applicables). La borne n'est pas un
 compteur de tentatives (§8.2 inchangé).
 
-**Point ouvert O3** : la détection de « progression » se limite à la borne de durée en l'état ; si
-G2 révèle un flux d'événements exploitable de Goose, une détection de silence (progression =
-événement) pourra être ajoutée par ADR technique — sans changer la classification §8.1.
+**Spike G2 (22 décembre 2026)** : SIGTERM au groupe → mort en 0,02 s (escalade gracieuse, SIGKILL
+jamais nécessaire) — les valeurs 7200 s / 60 s (O4) sont validées et conservées. Le flux
+`--output-format stream-json` existe (O3 résolu : bannière ASCII de 4 lignes non-JSON à filtrer,
+puis événements `message` — progression — et `complete` — terme + statistiques) ; la détection de
+silence qu'il permettrait reste une option d'ADR technique **non implémentée** — la détection de
+progression se limite à la borne de durée en l'état, sans changer la classification §8.1.
 
 ### 8.4 Arrêt depuis l'interface et escalade (§8.5)
 
 L'arrêt est un **signal Temporal** vers le workflow concerné (lifecycle propriété des activités,
 D12/§8.5 — la Software Factory ne met fin à aucun processus hors de ces activités). L'activité
-`RunRecipe` applique l'échelle : signal gracieux (SIGTERM au groupe) → délai borné
+`run_recipe` applique l'échelle : signal gracieux (SIGTERM au groupe) → délai borné
 (`grace_period_s`) → terminaison forcée (SIGKILL au groupe). **Chaque cran est consigné aux
 journaux**, sans identité d'acteur (D16). Ces mécanismes donnent fin assurée aux attentes « après
 terminaison normale d'une Recipe en cours » (§3.5, §3.6, §4.5).
@@ -442,73 +586,116 @@ complète, tracée ; processus mort → clôture technique de la run. Puis Tempo
 d'après son historique durable (reprise native). Le journal fait foi comme mémoire indépendante
 (D24/D25) ; aucune exécution n'est relancée avant neutralisation des orphelins.
 
-## 9. Recipes — agencement interne et empreintes (→ D42, solde D37 pt 7)
+## 9. Recipes — stock atelier, agencement interne et empreintes (→ D42, amendé D46)
 
-### 9.1 Agencement du dossier `recipes/`
+### 9.1 Stock atelier et agencement interne
+
+Depuis **D46/ADR-046**, les Recipes vivent dans un **stock atelier unique** au niveau de
+l'application — `storage.recipes_root` (défaut `recipes/` à la racine du dépôt, chemin ancré sur le
+dépôt comme `projects_root`), versionné dans git et **partagé par tous les projets** : une seule
+version disponible par étape. Le dossier `recipes/` n'existe plus dans l'arbre projet (§3.1) ;
+la publication (write-once) vise le stock, jamais un projet.
 
 ```text
-recipes/<nom-du-bundle>/<libellé-de-version>/
-├── recipe.yaml          ← point d'entrée du bundle (convention)
-└── <subrecipes>.yaml    ← Subrecipes dans le même dossier (D37 pt 4)
+<stock-atelier>/                      ← storage.recipes_root (défaut recipes/)
+└── <nom-du-bundle>/<libellé-de-version>/
+    ├── recipe.yaml                   ← point d'entrée du bundle (POINT_ENTREE)
+    └── sub_recipes/*.yaml            ← Subrecipes du bundle (couvertes par l'empreinte publiée)
 ```
 
 - **Pas de registre distinct** : l'agencement en dossiers **est** le registre (lister = résoudre ;
-  doctrine du calculé-non-stocké). Le « registre éventuel » évoqué au plan D37 est écarté.
+  doctrine du calculé-non-stocké). `reconnaitre(racine_recettes)` (D42/D46) liste les versions
+  reconnues (`bundle`, `libellé`, point d'entrée présent) et retourne les anomalies d'agencement
+  (noms invalides, fichiers hors agencement) sans lever d'exception — rien n'est jamais supprimé
+  automatiquement (§11) ; stock absent → liste vide, sans anomalie. Le « registre éventuel » évoqué
+  au plan D37 est écarté.
 - **Noms** : bundle = slug machine `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` (pas d'espace ni d'accent —
   chemin manipulé en CLI) ; libellé de version = `^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$` (points
   autorisés pour un libellé de type semver — espace de noms distinct des noms de fonctionnalités).
 - **Sélection (§6.1)** : la configuration mappe explicitement chaque étape à `bundle@libellé`
-  (§5.3) ; la résolution produit `<chemin-relatif-au-projet>@<libellé>#<sha256>`. Aucune
-  découverte automatique, aucune sélection laissée à Goose (§6.1).
+  (§5.3, surcharge possible par projet `surcharges.recipes`) ; la résolution D42/D46 produit le
+  chemin du point d'entrée dans le stock et l'empreinte SHA-256. Aucune découverte automatique,
+  aucune sélection laissée à Goose (§6.1). L'interface (création et modification de projet) propose
+  le catalogue issu de `reconnaitre` : références du bundle mappé à l'étape en premier, autres
+  bundles ensuite, anomalies affichées telles quelles.
+- **État du stock en 0.2.0** : sept bundles `010-analysis`, `020-specifications`,
+  `030-architecture`, `040-development`, `050-test`, `060-correction`, `080-delivery` (tous `@v1`,
+  49 fichiers YAML dont 42 Subrecipes), mappés par défaut dans `configuration/application.yaml` ;
+  l'ensemble du stock passe `goose recipe validate`.
 
-### 9.2 Publication write-once et empreinte SHA-256 (D37 pt 2/3)
+### 9.2 Publication write-once et empreinte SHA-256 (D37 pt 2/3, amendé D46)
 
-Publication (interface d'administration E10.10 ; script outillage avant cela) : création exclusive
-des dossiers (`O_EXCL`/refus si `<bundle>/<libellé>` existe — aucune réécriture possible) ;
-écriture atomique fichier par fichier ; puis calcul de l'empreinte :
+Publication (`features/publication.py`, `publier_recipe(stock, bundle, libelle, fichiers, *,
+validateur=valider_recipe, repertoire_logs)`) : noms valides (§4.1) → confinement des chemins
+(§11.3 — ni traversée, ni absolu ; point d'entrée conventionnel `recipe.yaml` requis) → validation
+du contenu **avant toute écriture** → création **exclusive** du dossier `<stock>/<bundle>/<libellé>`
+(write-once : refusé s'il existe — aucune réécriture possible) → écritures atomiques fichier par
+fichier (§11.3) → calcul de l'empreinte → traçage global. Le dépôt est ouvert par la route
+`POST /usine/publication` (§2.2).
 
-1. pour chaque fichier du bundle, `sha256` des octets ;
+1. pour chaque fichier du bundle, `sha256` des octets (liens symboliques jamais suivis, exclus du
+   manifeste) ;
 2. manifeste canonique : lignes `chemin-relatif-POSIX:sha256hex` triées par octets, UTF-8 ;
 3. **empreinte du bundle** = `sha256` du manifeste (64 caractères hexadécimaux, non tronqués —
    lisibilité forensique).
 
-La publication est tracée aux journaux du projet (« Modifications de configuration », nature
-« publication de recipe » — ensemble des catégories inchangé). L'empreinte est **revérifiée à
-chaque lancement** : toute divergence → **lancement refusé** (D37 pt 3), tracé en erreur technique,
-aucun mouvement de dossier, l'étape n'est pas entamée.
+Oracles de validation (`valider_recipe`, D38 pt 4, best-effort) : `goose recipe validate` puis
+`goose run --recipe <chemin> --render-recipe`. Binaire absent → `indisponible` : la publication
+continue avec mention explicite (doctrine Tier 1 CI) ; recette invalide → **refusée avant toute
+écriture** (aucun déchet dans l'arbre).
 
-**Livrable E10.10 (23 décembre 2026)** : le service de publication `features/publication.py`
-implémente cette section telle quelle — création exclusive (refus write-once), écritures atomiques
-fichier par fichier (§11.3), empreinte SHA-256 du manifeste canonique (tri par octets, 64 hexadécimaux
-non tronqués), traçage initial au journal du projet (nature « publication de recipe », D16 — aucune
-identité d'acteur). Les oracles Goose (`recipe validate` puis `--render-recipe`, bornés) sont
-best-effort (D38 pt 4) : binaire absent → la publication continue avec mention explicite (doctrine
-Tier 1) ; recipe invalide → refusée **avant toute écriture** (aucun déchet dans l'arbre). Confinement
-des chemins (§11.3 — ni traversée, ni absolu) et point d'entrée conventionnel `recipe.yaml` imposés.
-L'assistant (`/usine/administration`) l'expose : création de projet géré (arbre §9.1 clos + manifeste
-V1 tel quel D34 — `features/squelette.py`) et dépôt dans un projet enregistré (§5.1 — insertion
-chirurgicale avec relecture de vérification intégrale, retour arrière en cas d'échec).
+**Traçage global (D46)** : chaque publication est consignée au journal JSONL append-only
+`logs/config-changes.jsonl` (`consigner_changement_global` — `flush` + `fsync`) avec horodatage,
+nature « publication de recipe », bundle, libellé, empreinte, liste des fichiers et statut de
+validation ; `repertoire_logs` est **obligatoire** (aucun repli silencieux vers le dépôt —
+herméticité des tests). D16 : aucune identité d'acteur. Si la journalisation échoue après
+écriture, la publication le dit honnêtement (« recipe publiée mais non consignée »).
 
-### 9.3 Référence consignée (D29/D37)
+**Interface (D47/ADR-047, spécification rév. 0.24)** : le dépôt passe par la route dédiée
+`POST /usine/publication` (write-once, oracles, journal global) ; **sans formulaire dans
+l'interface navigateur en 0.2.0** — la section « Déposer une Recipe » a été retirée des
+formulaires lors de la refonte du 27 décembre 2026. Limite connue assumée (CHANGELOG), actée par
+ADR-047 qui amende ADR-046 pts 3–4. Les formulaires de création et de modification (miroir)
+sélectionnent les Recipes par étape (radios natifs, zéro JavaScript, pré-cochage sur le défaut
+global ou les valeurs effectuelles ; seuls les écarts sont persistés en `surcharges.recipes`,
+validés — motifs D42 + présence au stock — avant tout effet de bord).
 
-Format unique : `<chemin-relatif-au-projet>@<libellé-de-version>#<sha256>` — exemple
-`recipes/analyse-besoin/v1#3f2a9c…` (64 hex). Consignée **telle quelle** aux journaux d'exécution
-à chaque lancement (§6.2/D35), sans catégorie neuve ; les Subrecipes sont couvertes transitivement
-par l'empreinte du bundle (« embarquements compris », D29 satisfait structurellement).
+**Inscription au registre** : la création d'un projet géré (`/usine/projet-gere`) insère son bloc
+au registre par édition chirurgicale du YAML (écriture atomique + relecture de vérification
+intégrale, retour arrière en cas d'échec ; surcharges Recipes validées avant écriture).
+
+### 9.3 Référence consignée (D29/D37, amendé D46)
+
+Format unique : `<bundle>@<libellé-de-version>[#<sha256>]` — exemple `010-analysis@v1` ou
+`010-analysis@v1#3f2a9c…` (64 hexadécimaux) — **résolue depuis la racine du stock** et non plus
+depuis le projet (D46). `resoudre_reference(reference, racine_recettes)` (`executors/goose.py`)
+retourne le chemin absolu du point d'entrée et l'empreinte SHA-256 ; toute défaillance de
+résolution est **déterministe** (`ErreurExecution` fonctionnelle — le rejeu ne la résout pas :
+`blocked` + intervention humaine, §8.4) et n'expose jamais de chemin filesystem : format sans
+`@`, noms invalides (D42), absence au stock (« Recipe introuvable »), ou **empreinte divergente**
+si la référence est épinglée `#<sha256>` (D29). L'empreinte calculée en l'absence de `#` est
+consignée à travers la tâche d'exécution ; la référence du mapping est consignée **telle quelle**
+dans l'événement critique « Démarrage et fin des exécutions » (`consigner_demarrage_execution`,
+§6.2/D35), sans catégorie neuve ; les Subrecipes du dossier de version sont couvertes par
+l'empreinte du bundle publiée (« embarquements compris », D29 satisfait structurellement).
+
+**Écart constaté en 0.2.0** : la vérification au lancement porte sur le `sha256` de `recipe.yaml`
+seul (et non sur l'empreinte du manifeste canonique de tous les fichiers, publiée en §9.2) ; les
+Subrecipes ne sont donc pas revérifiées à l'exécution. Voir §11 (dettes connues).
 
 ## 10. Intégrité, reconstruction et sauvegardes (→ D44 pour les sauvegardes)
 
 ### 10.1 Déplacements accidentels (§11.1)
 
 Détection au tick (inventaire vs positions connues du journal) ; un dossier connu déplacé hors des
-arcs est **recherché puis remis en place** par l'activité `RestoreMisplacedFolder`, tracée
+arcs est **recherché puis remis en place** par l'activité `restore_misplaced_folder`, tracée
 (« Déplacements de dossiers »). Identité non établie → abstention, constat persistant exposé à
 l'interface (D31). Un glisser-déposer manuel n'autorise jamais rien (§4.2, §9.3).
 
 ### 10.2 Suppressions accidentelles (§11.2, D24)
 
 Chemin : constat du manque → investigation §11.1 (recherche d'abord) → sinon reconstruction par
-`ReconstructFeature` : nom d'origine, position d'avant suppression (journal critique),
+`reconstruct_feature` : nom d'origine, position d'avant suppression (journal critique),
 `feature.yaml` conforme — description et critères **tels qu'au gel** (photographie de l'événement
 de transition d'entrée dans `analysis`, §4.2) ; cas pré-gel → YAML vide conforme + régime non
 électible (§4.2) jusqu'à complétion humaine ; livrables **régénérés** par le jeu normal des Recipes
@@ -537,24 +724,51 @@ jamais recopiés (§8.3 — testé).
 
 Les sauvegardes périodiques **ne sont pas mandatées** par la spécification (« question
 d'exploitation »). Position retenue : aucun mécanisme automatique dans le produit ; consignes
-d'exploitation documentées au README — la sauvegarde des racines de projets (journaux et
-`recipes/` = actifs irremplaçables ; le reste est régénérable ou recalculable) relève de
-l'opérateur (instantanés OS / rsync). Évolution possible par décision ultérieure.
+d'exploitation documentées au README — la sauvegarde des racines de projets (journaux — actifs
+irremplaçables) et du **stock atelier de Recipes** (partagé, irremplaçable en tant que donnée
+publiée, doublé d'un versionnage git) relève de l'opérateur (instantanés OS / rsync). Évolution
+possible par décision ultérieure.
 
 ## 11. Sécurité et confinement (§11.3 — héritage E8)
 
 Primitives V1 étendues aux surfaces nouvelles : confinement des chemins à la racine du projet
-(aucune traversée, aucune remontée au dossier parent — D33) ; contrôle des liens symboliques
-(dossiers et fichiers, y compris sous `recipes/` et `.orchestrator/intents/`) ; écritures sécurisées
-(temporaire + `rename` atomique sous verrou) ; verrous `flock` (scanner par projet, mouvements par
-dossier de fonctionnalité) ; protection contre les états partiellement écrits (journal JSONL ligne
-par ligne, runs atomiques) ; entrées strictes `extra="forbid"` à tous les étages (D7). L'audit de
-confinement complet reste un livrable d'E10.11 (miroir E8).
+(aucune traversée, aucune remontée au dossier parent — D33) — et, pour les Recipes, à la racine
+du stock atelier (D46) ; contrôle des liens symboliques (dossiers et fichiers, y compris
+`states/<position>`, `.orchestrator/intents/`, `runs/`, verrous ; les répertoires de position liés
+sont refusés par le scanner ; le manifeste d'empreinte ne suit jamais un lien) ; écritures
+sécurisées (temporaire + fsync + `rename` atomique sous verrou) ; verrous `flock`
+(`scanner.lock` par projet ; `projet.lock` sérialisant mouvements et modifications concurrentes) ;
+protection contre les états partiellement écrits (journal JSONL ligne par ligne, runs atomiques) ;
+entrées strictes `extra="forbid"` à tous les étages (D7) ; écoute réseau locale uniquement
+(`server.host: 127.0.0.1`, pas d'authentification — décision D5, limite connue).
+
+**Audit de confinement E10.11** : le script `scripts/archive/audit_confinement_e10_11.py` (31
+sondes Tier 1, miroir E8) a été exécuté pour E10.11 puis **archivé** après D45/D46 (ses sondes
+visaient l'arbre d'avant D45/D46 — `scripts/archive/README.md`) ; les propriétés de confinement
+restent couvertes par `tests/test_security_paths.py` et les tests de publication.
+
+**Dettes connues (0.2.0, non bloquantes — à traiter ou à inscrire au plan)** :
+
+- **Lien symbolique sur le point d'entrée d'une Recipe** : `resoudre_reference` suit un
+  `recipe.yaml` lié symboliquement hors du stock (aucun contrôle `is_symlink`) — le stock étant
+  désormais partagé par tous les projets (D46), la surface est élargie ;
+- **Suppression de projet** (`POST /usine/<slug>/suppression`) : confirmation par saisie exacte du
+  slug, refus d'une cible lien symbolique, garde `_suppression_physique_admise` (manifeste ou
+  `states/<position>/` présents), retrait chirurgical du registre avec relecture de vérification —
+  mais **aucune entrée de journal avant `rmtree`**, aucun contrôle des workflows Temporal ouverts,
+  et retour arrière du registre non atomique (`write_text`) ;
+- **Concurrence sur `configuration/application.yaml`** : les éditions (registre, intervalle) ne
+  prennent pas de verrou fichier — une mise à jour concurrente peut être perdue ;
+- **Empreinte d'exécution partielle** : `resoudre_reference` hache `recipe.yaml` seul (§9.3), pas
+  le manifeste canonique du bundle publié.
+
+*(La publication sans formulaire navigateur n'est plus un écart : limite connue assumée, actée par
+D47/ADR-047 et la spécification rév. 0.24 — §9.2.)*
 
 ## 12. Limites de ressources inter-projets (→ D44, porte G6)
 
 Politique **provisoire** en attente de l'avis du spike G6 : parallélisme borné par
-`execution.max_concurrent_workflows` (défaut proposé : 4) côté worker ; séquentialité par projet
+`execution.max_concurrent_workflows` (défaut : 4) côté worker ; séquentialité par projet
 structurelle (§5.1, jamais contournée par le parallélisme) ; aucune limite OS (cgroups/ulimit)
 introduite à ce stade. Si G6 montre un risque de famine ou d'épuisement entre projets, les limites
 OS seront ajoutées par ADR technique — arbitrage propriétaire si surprise (porte D1).
@@ -570,17 +784,21 @@ auparavant définies mais non consommées).
 
 ## 13. Stratégie de tests et qualité
 
-- **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — dont les 236 tests
-  V1, jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère du §15
-  couvert (matrice complète = livrable E10.11, E1).
+- **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
+  tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
+  du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
+- **État 0.2.0** : 734 tests passés + 1 skip documenté (735 collectés ; 32 modules de tests),
+  `ruff check src tests scripts` et `mypy src` (48 fichiers) propres.
 - Sans Temporal ni Goose pour les Phases 1–2 : `features/`, `journal/`, `scanner/` testés sur
   filesystem temporaire ; le faux-exécuteur (D38 Tier 1) rend les scénarios d'exécution
   déterministes en CI ; vrai Goose réservé à la recette (Tier 3, E10.11).
 - Temporal : tests d'intégration sur le serveur de dev local (C1) à partir d'E10.5, avec injection
   de pannes (worker tué en cours de Recipe, dossier supprimé sous exécution, redémarrage avec
-  orphelins).
-- Sondes : variante de `concurrency_probe.py` adaptée aux mouvements (E10.2) et multi-projet
-  scanner vs exécuteurs (E10.11).
+  orphelins) ; chaque test isole sa file via `factory.temporal.task_queue`.
+- Sondes et scripts : `scripts/concurrency_probe.py` (mouvements E10.2) et `scripts/e2e_demo.sh`
+  (démo API V1) restent actifs ; les scripts de recette E10.11 (audit de confinement, parcours
+  fonctionnel, sonde multi-projets, spikes G2/G6) sont archivés sous `scripts/archive/` après
+  D45/D46 — `scripts/archive/README.md` documente leur reprise par les tests pytest.
 
 ## 14. Traçabilité — soldes diffrés par la spécification → conception
 
@@ -589,15 +807,15 @@ auparavant définies mais non consommées).
 | Sérialisation des ticks et validation de l'intention au lancement (§3.5, §14 pt 7 — D32) | §6.1, §6.3 | D40 |
 | Représentation du graphe dans la configuration (§3.6) | §5.2 | D44 |
 | Traduction en octets de la borne de 100 points de code (§4.1) | §4.4 | D41 |
-| Composition de l'identifiant des workflows Temporal (§4.1, D28) | §7.1 (point ouvert O1) | D39 |
+| Composition de l'identifiant des workflows Temporal (§4.1, D28) | §7.1 (O1 soldé en E10.5) | D39 |
 | Mécanisme de stabilisation des copies en cours (§4.2, D27) | §6.2 — pas de fenêtre, revalidation au tick suivant | D40 |
 | Structure propre de la tâche d'exécution (§6.2 — D35) | §7.4 (`ExecutionTask`) | D39 |
-| Résolution des références, vérification d'empreinte, politique de sélection fine (§6.1/§6.2 — D29) | §9 | D42 |
+| Résolution des références, vérification d'empreinte, politique de sélection fine (§6.1/§6.2 — D29) | §9 (amendé D46 : stock atelier) | D42 / D46 |
 | Agencement interne du dossier `recipes/` (D37 pt 7) | §9.1 — pas de registre distinct | D42 |
-| Valeur et configurabilité de la borne de durée (§8.5 — C5) | §8.3 (provisoire, calée sur G2) | D43 |
+| Valeur et configurabilité de la borne de durée (§8.5 — C5) | §8.3 (validée par G2) | D43 |
 | Choix des signaux, suivi technique des processus dans `.orchestrator/` (§8.5) | §8.2, §8.4 — groupe de processus, `runs/`, escalade SIGTERM→SIGKILL | D43 |
 | Mécanisme de réconciliation au redémarrage (§8.5) | §8.5 — journal-mémoire, garde anti-réutilisation de PID | D43 |
-| Limites de ressources entre projets (§8.5 — G6) | §12 (provisoire, porte G6) | D44 |
+| Limites de ressources entre projets (§8.5 — G6) | §12 | D44 |
 | Évolution du schéma `project.yaml` pour la V2 (§9.1 — D34) | §4.3 — aucune évolution, contrat V1 repris tel quel | D44 (constat) |
 | Contrôle d'exécution du gel des exigences (§9.4 — D23) | §4.2 — photographie gelée au journal, détection + restauration | D41 |
 | Sérialisation exacte de `feature.yaml` (§9.4, §14 pt 5) | §4.2 — format canonique, clés toujours présentes | D41 |
@@ -608,22 +826,40 @@ auparavant définies mais non consommées).
 | Sauvegardes périodiques (§11.2 — D24) | §10.3 — non mandatées, consignes d'exploitation | D44 |
 | Contenu exhaustif des critères de validation (§7.1 — D30) | §5.3 — schéma de configuration ; contenu = travail de configuration du propriétaire, hors conception | D44 (périmètre) |
 
-## 15. Points ouverts (arbitrages et spikes)
+**Amendements postérieurs (révision du 2026-12-27, hors soldes §14)** : **D45/ADR-045** — §3.1 et
+§6.2 amendés (les douze positions regroupées sous `states/` ; `chemin_position` unique ;
+attendus du scanner alignés) ; **D46/ADR-046** — §3.2, §5, §7.4, §9.1–§9.3 et §10.3 amendés
+(stock atelier `storage.recipes_root`, plus de `recipes/` par projet, référence
+`<bundle>@<libellé>[#<sha256>]` résolue depuis le stock, journal global `logs/config-changes.jsonl`,
+`task_queue` effective) ; **refonte d'interface du 2026-12-27** — §2.2, §6.3 (retour en backlog
+direct, `vers-ready`) ; **D47/ADR-047** — §2.2, §9.2 précisés (formulaires d'administration
+refondus avec sélection des Recipes par étape, publication par route dédiée sans formulaire
+navigateur — spécification rév. 0.24, amendement d'ADR-046 pts 3–4).
 
-| Réf. | Sujet | Destination |
+## 15. Points ouverts — statut au 27 décembre 2026
+
+| Réf. | Sujet | Statut |
 |---|---|---|
-| O1 | Acceptation des caractères (espaces, accents) dans les identifiants Temporal ; repli par empreinte défini | vérification E10.5 sur serveur de dev (C1) ; repli déjà spécifié (§7.1) |
-| O2 | « Règles de reprise » comme paramètre configurable (§3.4) vs table normative §8.4 (D19) | arbitrage propriétaire si surface de configuration voulue ; lecture retenue : invariant code (§5.1) |
-| O3 | Détection de progression au-delà de la borne de durée (flux d'événements Goose ?) | spike G2 ; ADR technique éventuel (§8.3) |
-| O4 | Valeurs C5 provisoires (7200 s / 60 s) | observations G2 → révision par ADR technique si besoin (§8.3, D36 pt 7) |
-| O5 | Catalogue officiel des canaux d'installation Goose | confirmation à l'ouverture de P0.b (D38 pt 3) |
+| O1 | Acceptation des caractères (espaces, accents) dans les identifiants Temporal | **Soldé en E10.5** (sonde du 2026-12-22 sur C1) : acceptés tels quels (`demo::Mon Projet Café`) ; repli par empreinte défini par D39 mais inutilisé (§7.1) |
+| O2 | « Règles de reprise » comme paramètre configurable (§3.4) vs table normative §8.4 (D19) | Lecture retenue : invariant code, aucune surface de configuration ; arbitrage propriétaire possible (§5.1) |
+| O3 | Détection de progression au-delà de la borne de durée (flux d'événements Goose) | **Résolu par G2** (6ᵉ passage) : `--output-format stream-json` émet `message` puis `complete` après une bannière non-JSON de 4 lignes ; détection de silence = option d'ADR technique **non implémentée** (§8.3), classification §8.1 inchangée |
+| O4 | Valeurs C5 provisoires (7200 s / 60 s) | **Validées par G2** : SIGTERM → mort en 0,02 s, 60 s largement confortable ; valeurs conservées dans la configuration par défaut (§8.3) |
+| O5 | Catalogue officiel des canaux d'installation Goose | **Tranché le 2026-12-23 (ADR-038)** : Goose est un prérequis externe, installation hors périmètre fabrique ; plancher 1.57.0 vérifié à chaque lancement (§8.1) |
 
-## 16. Prochaines étapes
+## 16. État d'avancement et suites
 
-1. **Validation propriétaire** des décisions D39 → D44 (statut « proposé » → « accepté », registre
-   et index mis à jour en conséquence) ; arbitrages O2 si le propriétaire le souhaite.
-2. **P0.b — spike G2** (porte D1) : contrat d'invocation Goose sur le CLI réel — rendu, codes de
-   sortie, signaling, arbre de processus ; confirmation O5. Les valeurs C5 seront revérifiées (O4).
-3. **P0.c — spike G6** (parallélisable) : limites de ressources inter-projets → affinement §12.
-4. **E10.1** peut démarrer dès validation (Phase 1 non gatée — les fondations filesystem
-   n'importent ni Temporal ni Goose).
+1. **Livré** : E10.1 → E10.11 (jalon vert continu), lot du 27 décembre 2026 (D45/D46 + refonte de
+   l'interface), version **0.2.0** (`CHANGELOG.md`, `pyproject.toml`).
+2. **Reste à produire pour la livraison 0.2.0** :
+   - sections **E et F** de la recette E10.11 — archive `software-factory-v2-e10.zip` (le script
+     `scripts/livrer_e10_11.py` embarque désormais `recipes/` et `CHANGELOG.md`, exclut les
+     dotfiles), empreinte SHA-256 hors archive, preuve en venv frais ;
+   - option : tests de cohérence du stock livré (placeholders ↔ paramètres, présence des
+     références mappées) et épinglage `#<sha256>` des références par défaut.
+3. **Dettes à arbitrer ou à inscrire au plan** : §11 (lien symbolique sur le point d'entrée d'une
+   Recipe, journalisation avant suppression de projet, verrou de configuration, empreinte
+   d'exécution partielle) ; écart de clé `factory.projets` / `factory.projects` (§5.1) ;
+   journalisation des modifications du registre (D44 pt 8, §5.4). Les maquettes de thèmes sont
+   conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran
+   usine, non intégrées ; les fichiers `*-projet.html` en erreur 404 ont été supprimés le
+   2026-12-27) — l'intégration de thèmes reste une décision à prendre.
