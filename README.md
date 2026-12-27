@@ -144,12 +144,12 @@ est réutilisé tel quel par l'assistant.
 
 | Script | Rôle |
 |---|---|
-| `scripts/audit_confinement_e10_11.py` | audit §11.3 de toutes les surfaces E10 + balayage statique D3 (Tier 1 — sans Temporal ni Goose) |
-| `scripts/probe_concurrence_multi_projet.py` | probes de concurrence scanner vs exécuteurs multi-projets (serveur Temporal réel requis) |
-| `scripts/parcours_fonctionnel_e10.py` | parcours fonctionnel scripté sur projet dédié jetable et tracé (E2 — `--goose` pour le Tier 3) |
-| `scripts/livrer_e10_11.py` | livraison : archive + empreinte SHA-256 consignée hors archive, preuve de reproductibilité en venv frais |
-| `scripts/spike_g2_contrat_invoquer.py` | spike G2 — contrat d'invocation Goose (clôturé, `docs/rapport-spike-g2.md`) |
-| `scripts/spike_g6_limites_projets.py` | spike G6 — limites inter-projets (clôturé, `docs/rapport-spike-g6.md`) |
+| `scripts/archive/audit_confinement_e10_11.py` | audit §11.3 E10 — **archivé post-D45/D46** ; couverture reprise par `tests/test_security_paths.py` + tests de publication |
+| `scripts/archive/probe_concurrence_multi_projet.py` | concurrence multi-projets — **archivé** ; reprise par `tests/test_concurrency.py` + intégrations à files isolées |
+| `scripts/archive/parcours_fonctionnel_e10.py` | parcours fonctionnel scripté — **archivé** ; reprise par les intégrations Temporal réelles |
+| `scripts/livrer_e10_11.py` | livraison : archive + empreinte SHA-256 consignée hors archive, preuve de reproductibilité en venv frais (réutilisable pour toute release) |
+| `scripts/archive/spike_g2_contrat_invoquer.py` | spike G2 — contrat d'invocation Goose (clôturé, `docs/rapport-spike-g2.md` — archivé) |
+| `scripts/archive/spike_g6_limites_projets.py` | spike G6 — limites inter-projets (clôturé, `docs/rapport-spike-g6.md` — archivé) |
 | `scripts/e2e_demo.sh` | démo API V1 (jalon E5 — conservée) |
 
 ## Documentation

@@ -23,3 +23,8 @@ logs/*
 
 # Système de fichiers macOS
 .DS_Store
+
+# NB : le stock atelier recipes/ est VOLONTAIREMENT versionné (décision propriétaire
+# du 2026-12-27 — point B4 de l'analyse pré-release) : write-once §9.2 + historique
+# git = stock auditable et reproductible. À l'inverse, projects/ et logs/ demeurent
+# des données d'exécution exclues du dépôt.
