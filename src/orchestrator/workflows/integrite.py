@@ -24,7 +24,7 @@ from orchestrator.features.mouvements import (
     rechercher_dossier,
     verrou_projet,
 )
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import Position, chemin_position
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal, EvenementJournal
 
@@ -112,7 +112,7 @@ def reconstruire(racine: Path, nom: str, cible: Position | None) -> tuple[bool, 
         # Le dossier doit être absent — sinon ce n'est pas une suppression (intention
         # périmée ; l'investigation §10.1 prime et le scanner redétectera la condition).
         for position in Position:
-            chemin = racine / str(position) / nom
+            chemin = chemin_position(racine, position) / nom
             if chemin.exists() or chemin.is_symlink():
                 return (
                     False,
@@ -127,7 +127,7 @@ def reconstruire(racine: Path, nom: str, cible: Position | None) -> tuple[bool, 
                 False,
                 f"dossier présent en « {relative} » — investigation §10.1 prime (§11.2)",
             )
-        dossier_cible = racine / str(cible)
+        dossier_cible = chemin_position(racine, cible)
         if not dossier_cible.is_dir() or dossier_cible.is_symlink():
             return False, f"répertoire de position « {cible.value} » absent ou non sûr (§11.3)"
         ecrivain = EcrivainJournal(racine)
@@ -151,8 +151,8 @@ def reconstruire(racine: Path, nom: str, cible: Position | None) -> tuple[bool, 
             document = FeatureYaml(
                 description=description, criteres_acceptation=criteres or []
             )
-        (racine / str(cible) / nom).mkdir()
-        _ecrire_contrat_atomique(racine / str(cible) / nom / "feature.yaml", document)
+        (dossier_cible / nom).mkdir()
+        _ecrire_contrat_atomique(dossier_cible / nom / "feature.yaml", document)
         # Régime non-électible signalé aux journaux seulement (D31 — aucun champ ajouté au
         # contrat clos §9.4 ; visibilité journal/interface seules, D5/D16).
         ecrivain.consigner_constat(

@@ -40,15 +40,16 @@ CONTRAT_COMPLET = "description: Décrire\ncriteres_acceptation:\n- critère un\n
 
 
 def _racine(tmp_path: Path) -> Path:
-    """Racine de projet avec les douze répertoires de position (§9.1)."""
+    """Racine de projet — douze positions sous ``states/`` (§9.1 amendé, ADR-045)."""
     racine = tmp_path / "projet-demo"
+    (racine / "states").mkdir(parents=True)
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir()
     return racine
 
 
 def _deposer(racine: Path, nom: str, position: Position, contrat: str | None = None) -> Path:
-    dossier = racine / str(position) / nom
+    dossier = racine / "states" / str(position) / nom
     dossier.mkdir(parents=True)
     if contrat is not None:
         (dossier / FICHIER_CONTRAT).write_text(contrat, encoding="utf-8")
@@ -68,7 +69,7 @@ def test_deplacement_nominal_ready_vers_analysis(tmp_path: Path) -> None:
     assert deplacer_vers(racine, "export-csv", Position.ANALYSIS, ARCS_DEFAUT) is (
         Position.ANALYSIS
     )
-    deplace = racine / "analysis" / "export-csv"
+    deplace = racine / "states" / "analysis" / "export-csv"
     assert deplace.is_dir() and not dossier.exists()  # atomicité du rename
     assert (deplace / "livrable.txt").read_text(encoding="utf-8") == "contenu\n"
 
@@ -78,7 +79,7 @@ def test_arc_absent_du_graphe_effectif_refuse(tmp_path: Path) -> None:
     _deposer(racine, "fonctionnalite", Position.READY, CONTRAT_COMPLET)
     with pytest.raises(MouvementRefuseError, match="graphe effectif"):
         deplacer_vers(racine, "fonctionnalite", Position.DELIVERY, ARCS_DEFAUT)
-    assert (racine / "ready" / "fonctionnalite").is_dir()  # rien n'a bougé
+    assert (racine / "states" / "ready" / "fonctionnalite").is_dir()  # rien n'a bougé
 
 
 def test_arc_interdit_refuse_meme_hors_configuration(tmp_path: Path) -> None:
@@ -121,7 +122,7 @@ def test_entree_blocked_ecrit_la_position_pre_blocage(tmp_path: Path) -> None:
         racine, "fonctionnalite", Position.BLOCKED, ARCS_DEFAUT, raison_blocage="Échec fonctionnel"
     )
 
-    bloque = racine / "blocked" / "fonctionnalite"
+    bloque = racine / "states" / "blocked" / "fonctionnalite"
     assert bloque.is_dir() and not dossier.exists()
     document = decharger((bloque / FICHIER_CONTRAT).read_text(encoding="utf-8"))
     assert document.position_pre_blocage is Position.TEST  # D21 — écrit avant le mouvement
@@ -136,7 +137,7 @@ def test_entree_blocked_depuis_delivery_refus_humain(tmp_path: Path) -> None:
     racine = _racine(tmp_path)
     _deposer(racine, "fonctionnalite", Position.DELIVERY, CONTRAT_COMPLET)
     deplacer_vers(racine, "fonctionnalite", Position.BLOCKED, ARCS_DEFAUT, raison_blocage="Refus")
-    assert (racine / "blocked" / "fonctionnalite").is_dir()
+    assert (racine / "states" / "blocked" / "fonctionnalite").is_dir()
 
 
 def test_entree_blocked_depuis_backlog_refusee(tmp_path: Path) -> None:
@@ -155,7 +156,9 @@ def test_entree_blocked_sans_contrat_existant_creer_le_minimal(tmp_path: Path) -
     deplacer_vers(racine, "fonctionnalite", Position.BLOCKED, ARCS_DEFAUT)
 
     document = decharger(
-        (racine / "blocked" / "fonctionnalite" / FICHIER_CONTRAT).read_text(encoding="utf-8")
+        (
+            racine / "states" / "blocked" / "fonctionnalite" / FICHIER_CONTRAT
+        ).read_text(encoding="utf-8")
     )
     assert document.position_pre_blocage is Position.ANALYSIS
     assert document.description is None and document.criteres_acceptation is None
@@ -178,7 +181,7 @@ def test_ecriture_atomique_sans_residu(tmp_path: Path) -> None:
 def _bloquer(racine: Path, nom: str, pre_blocage: Position) -> Path:
     _deposer(racine, nom, pre_blocage, CONTRAT_COMPLET)
     deplacer_vers(racine, nom, Position.BLOCKED, ARCS_DEFAUT)
-    return racine / "blocked" / nom
+    return racine / "states" / "blocked" / nom
 
 
 def test_sortie_blocked_vers_position_consignee(tmp_path: Path) -> None:
@@ -188,7 +191,9 @@ def test_sortie_blocked_vers_position_consignee(tmp_path: Path) -> None:
     assert deplacer_vers(racine, "fonctionnalite", Position.TEST, ARCS_DEFAUT) is Position.TEST
 
     document = decharger(
-        (racine / "test" / "fonctionnalite" / FICHIER_CONTRAT).read_text(encoding="utf-8")
+        (
+            racine / "states" / "test" / "fonctionnalite" / FICHIER_CONTRAT
+        ).read_text(encoding="utf-8")
     )
     # Invariant §9.4 hors blocked : champs remis à null, contenu préservé.
     assert document.position_pre_blocage is None and document.raison_blocage is None
@@ -201,14 +206,14 @@ def test_sortie_blocked_vers_autre_position_refusee(tmp_path: Path) -> None:
     _bloquer(racine, "fonctionnalite", Position.TEST)
     with pytest.raises(MouvementRefuseError, match="position consignée"):
         deplacer_vers(racine, "fonctionnalite", Position.ARCHITECTURE, ARCS_DEFAUT)
-    assert (racine / "blocked" / "fonctionnalite").is_dir()  # rien n'a bougé
+    assert (racine / "states" / "blocked" / "fonctionnalite").is_dir()  # rien n'a bougé
 
 
 def test_sortie_blocked_sans_contrat_refusee(tmp_path: Path) -> None:
     # Anomalie d'intégrité : blocked sans position pré-blocage (D21 violée) —
     # le moteur refuse ; la remise en état relève du scanner (E10.4/E10.9).
     racine = _racine(tmp_path)
-    dossier = racine / "blocked" / "orphelin"
+    dossier = racine / "states" / "blocked" / "orphelin"
     dossier.mkdir(parents=True)
     with pytest.raises(MouvementRefuseError, match="D21"):
         deplacer_vers(racine, "orphelin", Position.TEST, ARCS_DEFAUT)
@@ -216,7 +221,7 @@ def test_sortie_blocked_sans_contrat_refusee(tmp_path: Path) -> None:
 
 def test_sortie_blocked_contrat_invalide_refuse(tmp_path: Path) -> None:
     racine = _racine(tmp_path)
-    dossier = racine / "blocked" / "casse"
+    dossier = racine / "states" / "blocked" / "casse"
     dossier.mkdir(parents=True)
     (dossier / FICHIER_CONTRAT).write_text("description: [non fermé\n", encoding="utf-8")
     with pytest.raises(MouvementRefuseError, match="illisible ou non conforme"):
@@ -267,7 +272,7 @@ def test_annulation_depuis_toute_position_sauf_completed(
     assert deplacer_vers(racine, "annulee", Position.CANCELLED, ARCS_DEFAUT) is (
         Position.CANCELLED
     )
-    assert (racine / "cancelled" / "annulee").is_dir()
+    assert (racine / "states" / "cancelled" / "annulee").is_dir()
 
 
 def test_annulation_depuis_completed_refusee(tmp_path: Path) -> None:
@@ -288,7 +293,7 @@ def test_retour_backlog_dossier_non_admis(tmp_path: Path) -> None:
     dossier = _deposer(racine, "incomplet", Position.READY, "description: seule\n")
 
     revenir_en_backlog(racine, "incomplet")
-    assert (racine / "backlog" / "incomplet").is_dir() and not dossier.exists()
+    assert (racine / "states" / "backlog" / "incomplet").is_dir() and not dossier.exists()
 
 
 def test_retour_backlog_dossier_admis_refuse(tmp_path: Path) -> None:
@@ -321,7 +326,7 @@ def test_lien_symbolique_de_fonctionnalite_refuse(tmp_path: Path) -> None:
     racine = _racine(tmp_path)
     exeriee = tmp_path / "exterieure"  # hors du projet — jamais touchée
     exeriee.mkdir()
-    (racine / "ready" / "piege").symlink_to(exeriee, target_is_directory=True)
+    (racine / "states" / "ready" / "piege").symlink_to(exeriee, target_is_directory=True)
 
     with pytest.raises(UnsafePathError, match="traversée refusée"):
         deplacer_vers(racine, "piege", Position.ANALYSIS, ARCS_DEFAUT)
@@ -331,10 +336,10 @@ def test_lien_symbolique_de_fonctionnalite_refuse(tmp_path: Path) -> None:
 def test_lien_symbolique_de_repertoire_position_refuse(tmp_path: Path) -> None:
     # Le parcours atteint « blocked » (lié) avant « cancelled » où se trouve le nom.
     racine = _racine(tmp_path)
-    (racine / "blocked").rmdir()
+    (racine / "states" / "blocked").rmdir()
     exeriee = tmp_path / "exterieure"
     exeriee.mkdir()
-    (racine / "blocked").symlink_to(exeriee, target_is_directory=True)
+    (racine / "states" / "blocked").symlink_to(exeriee, target_is_directory=True)
     _deposer(racine, "nom", Position.CANCELLED)
 
     with pytest.raises(UnsafePathError):
@@ -353,7 +358,7 @@ def test_destination_occupee_refusee_sans_ecrasement(tmp_path: Path) -> None:
 
 def test_racine_position_absente_refusee(tmp_path: Path) -> None:
     racine = _racine(tmp_path)
-    (racine / "cancelled").rmdir()
+    (racine / "states" / "cancelled").rmdir()
     _deposer(racine, "fonctionnalite", Position.READY)
     with pytest.raises(MouvementRefuseError, match="répertoire de position"):
         deplacer_vers(racine, "fonctionnalite", Position.CANCELLED, ARCS_DEFAUT)
@@ -389,7 +394,7 @@ def test_verrou_projet_contention(tmp_path: Path) -> None:
         with pytest.raises(VerrouIndisponibleError, match="délai"):
             deplacer_vers(racine, "fonctionnalite", Position.ANALYSIS, ARCS_DEFAUT,
                           attente_verrou_s=0.15)
-        assert (racine / "ready" / "fonctionnalite").is_dir()  # rien n'a bougé
+        assert (racine / "states" / "ready" / "fonctionnalite").is_dir()  # rien n'a bougé
     finally:
         descripteur.close()
 
@@ -413,7 +418,7 @@ def test_scenario_position_physique_reference_metier(tmp_path: Path) -> None:
     deplacer_vers(racine, "export-csv", Position.ANALYSIS, ARCS_DEFAUT)
 
     assert not dossier.exists()
-    fonctionnalite = construire_feature(racine / "analysis" / "export-csv")
+    fonctionnalite = construire_feature(racine / "states" / "analysis" / "export-csv")
     assert fonctionnalite.position is Position.ANALYSIS
 
 
@@ -432,7 +437,7 @@ def test_scenario_deplacements_tenus_par_la_sf_seule(tmp_path: Path) -> None:
         Position.TEST,
     ):
         deplacer_vers(racine, "chaine", cible, ARCS_DEFAUT)
-    assert (racine / "test" / "chaine").is_dir()
+    assert (racine / "states" / "test" / "chaine").is_dir()
 
     with pytest.raises(MouvementRefuseError):  # arc arrière hors graphe effectif (§3.5)
         deplacer_vers(racine, "chaine", Position.SPECIFICATIONS, ARCS_DEFAUT)

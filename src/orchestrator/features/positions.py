@@ -18,6 +18,7 @@ Classification retenue en conception (décision D44, validée le 2026-12-21) :
 from __future__ import annotations
 
 from enum import StrEnum
+from pathlib import Path
 
 
 class Position(StrEnum):
@@ -35,6 +36,23 @@ class Position(StrEnum):
     COMPLETED = "completed"  # terminal (§4.4) — nœud structurel (D44)
     BLOCKED = "blocked"  # suspension (§3.6, D21) — nœud structurel (D44)
     CANCELLED = "cancelled"  # terminal (§4.5, D22) — nœud structurel (D44)
+
+
+#: Dossier unique regroupant les douze répertoires de positions à la racine d'un projet
+#: géré (décision D45, ADR-045 — amendement du dessin §9.1/D33 : racine allégée). Les
+#: noms physiques des positions restent ceux du catalogue (§3.1) : la position métier
+#: d'une fonctionnalité EST toujours le nom du répertoire qui la porte (§9.2/D17).
+DOSSIER_ETATS = "states"
+
+
+def repertoire_etats(racine: Path) -> Path:
+    """Répertoire contenant les douze dossiers de positions d'un projet géré."""
+    return racine / DOSSIER_ETATS
+
+
+def chemin_position(racine: Path, position: Position) -> Path:
+    """Chemin du dossier de ``position`` — ``<racine>/states/<position>`` (ADR-045)."""
+    return racine / DOSSIER_ETATS / str(position)
 
 
 #: Les sept étapes d'exécution soumises à activation/désactivation (§3.4).

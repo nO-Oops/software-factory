@@ -43,7 +43,7 @@ from temporalio.client import Client
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
-from orchestrator.config import Settings, resoudre_bornes, resoudre_workflow
+from orchestrator.config import Settings, load_settings, resoudre_bornes, resoudre_workflow
 from orchestrator.errors import StorageError
 from orchestrator.features.admission import evaluer_dossier_ready
 from orchestrator.features.contract import decharger, verifier_invariants
@@ -57,7 +57,11 @@ from orchestrator.features.mouvements import (
     revenir_en_backlog,
     verrou_projet,
 )
-from orchestrator.features.positions import ETAPES_EXECUTION, Position
+from orchestrator.features.positions import (
+    ETAPES_EXECUTION,
+    Position,
+    chemin_position,
+)
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
 from orchestrator.scanner.intentions import Intention, NatureIntention
@@ -116,12 +120,15 @@ class LanceurTemporalReel:
         self._client = client
 
     async def demarrer(self, entree: DonneesLancement) -> str | None:
+        # File venue de la configuration (défaut : la file normative D39 pt 3) — relue
+        # à chaque appel (§3.5/D20) ; une simulation d'intégration peut donc s'isoler.
+        file = load_settings().factory.temporal.task_queue
         try:
             handle = await self._client.start_workflow(
                 FeatureWorkflow.run,  # méthode @workflow.run — forme attendue par le SDK
                 entree,
                 id=identifiant_workflow(entree.slug, entree.fonctionnalite),
-                task_queue=FILE_DE_TACHES,
+                task_queue=file,
                 id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
             )
         except WorkflowAlreadyStartedError:
@@ -149,7 +156,7 @@ def _arret_global_ou_sequentialite(racine: Path) -> str | None:
     """(e) — §5.1/§5.3 dérivés du filesystem : aucune fonctionnalité en ``blocked``
     (arrêt global) ni occupant une étape d'exécution (§5.1). Aucune lecture d'état
     Temporal (D39 pt 3 — le filesystem demeure la source de vérité, §9.2)."""
-    dossier_bloque = racine / str(Position.BLOCKED)
+    dossier_bloque = chemin_position(racine, Position.BLOCKED)
     if dossier_bloque.is_dir() and not dossier_bloque.is_symlink():
         for entree in sorted(dossier_bloque.iterdir(), key=lambda e: e.name):
             if entree.is_dir() and not entree.is_symlink():
@@ -158,7 +165,7 @@ def _arret_global_ou_sequentialite(racine: Path) -> str | None:
                     "intervention humaine explicite"
                 )
     for etape in ETAPES_EXECUTION:
-        dossier = racine / str(etape)
+        dossier = chemin_position(racine, etape)
         if not dossier.is_dir() or dossier.is_symlink():
             continue
         for entree in sorted(dossier.iterdir(), key=lambda e: e.name):
@@ -180,7 +187,7 @@ def _workflows_ouverts(reglages: Settings) -> int:
     for inscrit in reglages.factory.projets.values():
         racine = Path(inscrit.root)
         for position in (*ETAPES_EXECUTION, Position.BLOCKED):
-            dossier = racine / str(position)
+            dossier = chemin_position(racine, position)
             if not dossier.is_dir() or dossier.is_symlink():
                 continue
             total += sum(
@@ -209,7 +216,7 @@ def _valider_toctou(
         # (a inversée) — le dossier doit être absent ; sinon ce n'est pas une suppression
         # (l'investigation §10.1 prime, le scanner redétectera la condition).
         for position in Position:
-            chemin = racine / str(position) / nom
+            chemin = chemin_position(racine, position) / nom
             if chemin.exists() or chemin.is_symlink():
                 return (
                     f"dossier présent en « {position.value} » — reconstruction sans objet (§10.2)",
@@ -251,7 +258,7 @@ def _valider_toctou(
     # (b) — feature.yaml se parse et respecte les invariants (§9.4/D7)
     try:
         document = decharger(
-            (racine / str(position) / nom / "feature.yaml").read_text(encoding="utf-8")
+            (chemin_position(racine, position) / nom / "feature.yaml").read_text(encoding="utf-8")
         )
     except (OSError, UnicodeDecodeError):
         return "feature.yaml illisible — intention périmée (§6.3 b)", {}

@@ -1,8 +1,8 @@
-"""Jalon E10.1 — Recipes (D37/D42) et manifeste projet (D34).
+"""Jalon E10.1 — stock atelier de Recipes (D42/D46) et manifeste projet (D34).
 
-Vérifie la reconnaissance du dossier ``recipes/`` racine — l'agencement est le
-registre (listes = résolutions, doctrine du calculé-non-stocké) — et la lecture
-du ``project.yaml`` au contrat V1 repris tel quel (aucune évolution de schéma).
+Vérifie la reconnaissance du stock atelier — l'agencement est le registre
+(listes = résolutions, doctrine du calculé-non-stocké) — et la lecture du
+``project.yaml`` au contrat V1 repris tel quel (aucune évolution de schéma).
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import pytest
 from orchestrator.errors import CorruptProjectDataError
 from orchestrator.features.projet import FICHIER_PROJET, lire_projet
 from orchestrator.features.recipes import (
-    DOSSIER_RECIPES,
     POINT_ENTREE,
     VersionReconnue,
     motif_libelle,
@@ -55,12 +54,12 @@ def test_libelles_invalides(libelle: str) -> None:
 
 
 def test_reconnaissance_arborescence_valide(tmp_path: Path) -> None:
-    recipes = tmp_path / DOSSIER_RECIPES
-    (recipes / "analyse-besoin" / "v1").mkdir(parents=True)
-    (recipes / "analyse-besoin" / "v1" / POINT_ENTREE).write_text("# point d'entrée\n")
-    (recipes / "analyse-besoin" / "v2").mkdir(parents=True)  # sans point d'entrée
+    stock = tmp_path / "recipes"
+    (stock / "analyse-besoin" / "v1").mkdir(parents=True)
+    (stock / "analyse-besoin" / "v1" / POINT_ENTREE).write_text("# point d'entrée\n")
+    (stock / "analyse-besoin" / "v2").mkdir(parents=True)  # sans point d'entrée
 
-    versions, motifs = reconnaitre(recipes)
+    versions, motifs = reconnaitre(stock)
     assert motifs == []
     assert versions == (
         VersionReconnue(
@@ -79,21 +78,21 @@ def test_reconnaissance_arborescence_valide(tmp_path: Path) -> None:
 
 
 def test_reconnaissance_dossier_absent(tmp_path: Path) -> None:
-    # Un projet peut précéder sa première publication : le dossier absent n'est
+    # Le stock peut précéder sa première publication : le dossier absent n'est
     # pas une anomalie de reconnaissance (le contrôle d'intégrité relève d'E10.4).
-    versions, motifs = reconnaitre(tmp_path / DOSSIER_RECIPES)
+    versions, motifs = reconnaitre(tmp_path / "recipes")
     assert (versions, motifs) == ((), [])
 
 
 def test_reconnaissance_anomalies_d_agencement(tmp_path: Path) -> None:
-    recipes = tmp_path / DOSSIER_RECIPES
-    (recipes / "Mon Bundle").mkdir(parents=True)  # espace : slug invalide
-    (recipes / "notes.txt").write_text("hors agencement\n")  # fichier à la racine
-    valide = recipes / "bundle-ok" / "v1"
+    stock = tmp_path / "recipes"
+    (stock / "Mon Bundle").mkdir(parents=True)  # espace : slug invalide
+    (stock / "notes.txt").write_text("hors agencement\n")  # fichier à la racine
+    valide = stock / "bundle-ok" / "v1"
     valide.mkdir(parents=True)
     (valide.parent / "fichier-orphelin.txt").write_text("hors agencement\n")
 
-    versions, motifs = reconnaitre(recipes)
+    versions, motifs = reconnaitre(stock)
     # Le bundle valide est reconnu malgré les anomalies ailleurs — aucune
     # suppression automatique (§11), les motifs sont retournés pour journalisation.
     assert versions == (

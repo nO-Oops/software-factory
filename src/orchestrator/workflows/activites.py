@@ -46,7 +46,7 @@ from orchestrator.features.mouvements import (
     deplacer_vers,
     localiser,
 )
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import Position, chemin_position
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import (
     CategorieJournal,
@@ -102,7 +102,7 @@ def _contrat(racine: Path, position: Position, nom: str) -> Any:
     est signalé par le scanner (constat D31) et réparé par l'humain, les rejeux restent
     visibles en attendant.
     """
-    chemin = racine / str(position) / nom / "feature.yaml"
+    chemin = chemin_position(racine, position) / nom / "feature.yaml"
     try:
         texte = chemin.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -317,11 +317,11 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
         )
 
         # Cycle de vie réel (E10.7) — bornes C5 épinglées à la source du lanceur
-        # (D43) et racine projet pour la résolution D42 ; le factice ignore ces clés
-        # supplémentaires (contrat §8.1 inchangé).
+        # (D43) et stock atelier de Recipes pour la résolution D46 ; le factice
+        # ignore ces clés supplémentaires (contrat §8.1 inchangé).
         parametres = {
             "reference": reference,
-            "racine_projet": str(racine),
+            "racine_recettes": str(load_settings().storage.recipes_root),
             "borne_execution_s": str(reglages.execution.max_duration_s),
             "grace_period_s": str(reglages.execution.grace_period_s),
         }
@@ -411,7 +411,7 @@ async def validate_step(
         # Contrôle déterministe — §7.1 « exécuteur et juge » : activité propriétaire de
         # la SF, jamais déléguée à Goose. Plancher (§3.1) : Recipe conclue + marqueur
         # livrable attendu de l'étape présent.
-        livrable = racine / etape_pos.value / fonctionnalite / LIVRABLE_MARQUEUR
+        livrable = chemin_position(racine, etape_pos) / fonctionnalite / LIVRABLE_MARQUEUR
         deterministe = bool(succes_recipe) and livrable.is_file()
 
         # Rattachement aux exigences gelées (§4.3/§7.1) — types concernés (test,

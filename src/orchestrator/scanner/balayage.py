@@ -4,9 +4,9 @@ Le scanner ne mute jamais le filesystem des fonctionnalités : il parcourt, dét
 consigne les constats persistants (§12/D31) et émet des intentions (C4). Ordre
 déterministe en sept passes par projet (D40, conception §6.2) :
 
-1. inventaire de la racine — éléments attendus §9.1/§10 (``recipes/``,
-   ``project.yaml``, ``.orchestrator/`` reconnus) ; élément inattendu signalé,
-   jamais supprimé ;
+1. inventaire de la racine — éléments attendus §9.1/§10 (``states/``,
+   ``project.yaml``, ``.orchestrator/`` reconnus — les Recipes vivent désormais au
+   stock atelier, D46/ADR-046) ; élément inattendu signalé, jamais supprimé ;
 2. listing des dossiers d'étapes → fonctionnalités — validité de nom et jumeaux
    (§4.1/D28, au niveau du répertoire) ;
 3. recalcul d'admission des dossiers en ``ready`` (§4.2 — contrat §9.4 strict,
@@ -61,7 +61,13 @@ from orchestrator.features.admission import FICHIER_CONTRAT, evaluer_admission
 from orchestrator.features.contract import FeatureYaml, decharger, verifier_invariants
 from orchestrator.features.mouvements import rechercher_dossier
 from orchestrator.features.names import detecter_jumeaux, motif_invalidite
-from orchestrator.features.positions import ETAPES_EXECUTION, POSITIONS_ENTREE, Position
+from orchestrator.features.positions import (
+    DOSSIER_ETATS,
+    ETAPES_EXECUTION,
+    POSITIONS_ENTREE,
+    Position,
+    chemin_position,
+)
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import (
     CategorieJournal,
@@ -288,10 +294,11 @@ def balayer_projet(
     connus_journal = {e.fonctionnalite for e in journal if e.fonctionnalite is not None}
 
     # -- Passe 1 : inventaire de la racine (§9.1/§10 — signalé, jamais supprimé)
-    attendus = {str(position) for position in Position} | {
+    attendus = {  # racine allégée : positions sous states/ (ADR-045) ; les Recipes
+        # appartiennent au stock atelier (ADR-046/D46) — plus attendues dans un projet
+        DOSSIER_ETATS,
         "project.yaml",
         _DOSSIER_MACHINE,
-        "recipes",
     }
     for entree in sorted(racine.iterdir(), key=lambda e: e.name):
         if entree.name not in attendus:
@@ -306,7 +313,7 @@ def balayer_projet(
     jumeaux_par_position: dict[Position, frozenset[str]] = {}
     noms_vus: set[str] = set()  # toute entrée listée — pour la passe 5 (suppressions)
     for position in Position:  # ordre de déclaration — déterministe
-        dossier_position = racine / str(position)
+        dossier_position = chemin_position(racine, position)
         dossiers_par_position[position] = []
         jumeaux_par_position[position] = frozenset()
         if dossier_position.is_symlink():

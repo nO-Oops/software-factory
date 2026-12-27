@@ -28,6 +28,7 @@ from orchestrator.config import (
     FactorySettings,
     ProjetInscrit,
     Settings,
+    StorageSettings,
     WorkflowGlobal,
 )
 from orchestrator.executors import goose as module_goose
@@ -44,38 +45,39 @@ from orchestrator.workflows import activites
 # -- Résolution de référence épinglée (D42/D29) ----------------------------------
 
 
-def _projet_recettes(tmp_path: Path, contenu: str = "title: R\n") -> tuple[Path, Path]:
-    racine = tmp_path / "demo"
-    bundle = racine / "recipes" / "recette-demo" / "v1"
+def _stock_recettes(tmp_path: Path, contenu: str = "title: R\n") -> tuple[Path, Path]:
+    """Stock atelier de Recipes (D46/ADR-046) — ``<bundle>/<libellé>/recipe.yaml``."""
+    stock = tmp_path / "stock"
+    bundle = stock / "recette-demo" / "v1"
     bundle.mkdir(parents=True)
     point = bundle / "recipe.yaml"
     point.write_text(contenu, encoding="utf-8")
-    return racine, point
+    return stock, point
 
 
 def test_resoudre_reference_valide(tmp_path: Path) -> None:
-    racine, point = _projet_recettes(tmp_path)
+    stock, point = _stock_recettes(tmp_path)
 
-    chemin, empreinte = module_goose.resoudre_reference("recette-demo@v1", racine)
+    chemin, empreinte = module_goose.resoudre_reference("recette-demo@v1", stock)
 
     assert chemin == point
     assert empreinte == hashlib.sha256(point.read_bytes()).hexdigest()
 
 
 def test_resoudre_reference_empreinte_verifiee(tmp_path: Path) -> None:
-    racine, point = _projet_recettes(tmp_path)
+    stock, point = _stock_recettes(tmp_path)
     empreinte = hashlib.sha256(point.read_bytes()).hexdigest()
 
-    chemin, _ = module_goose.resoudre_reference(f"recette-demo@v1#{empreinte}", racine)
+    chemin, _ = module_goose.resoudre_reference(f"recette-demo@v1#{empreinte}", stock)
 
     assert chemin == point
 
 
 def test_resoudre_reference_empreinte_divergente(tmp_path: Path) -> None:
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
 
     with pytest.raises(ErreurExecution) as excinfo:
-        module_goose.resoudre_reference("recette-demo@v1#" + "0" * 64, racine)
+        module_goose.resoudre_reference("recette-demo@v1#" + "0" * 64, stock)
 
     # Déterministe — le rejeu ne répare pas une référence épinglée violée (D29).
     assert excinfo.value.nature == NATURE_FONCTIONNELLE
@@ -86,19 +88,19 @@ def test_resoudre_reference_empreinte_divergente(tmp_path: Path) -> None:
     "reference", ["sans-arobase", "Espace Bundle@v1", "recette-demo@", "@v1"]
 )
 def test_resoudre_reference_invalide_d42(tmp_path: Path, reference: str) -> None:
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
 
     with pytest.raises(ErreurExecution) as excinfo:
-        module_goose.resoudre_reference(reference, racine)
+        module_goose.resoudre_reference(reference, stock)
 
     assert excinfo.value.nature == NATURE_FONCTIONNELLE
 
 
 def test_resoudre_reference_introuvable(tmp_path: Path) -> None:
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
 
     with pytest.raises(ErreurExecution):
-        module_goose.resoudre_reference("absente@v1", racine)
+        module_goose.resoudre_reference("absente@v1", stock)
 
 
 # -- Plancher de version (D38 pt 1) ------------------------------------------------
@@ -122,7 +124,7 @@ def test_lancer_goose_injoignable_prerequis_explicite(
 ) -> None:
     # O5 tranché le 23 décembre 2026 (décision propriétaire) : Goose est un prérequis
     # externe — son absence est signalée explicitement, pas laissée au Popen.
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
 
     def faux_run(*a: Any, **k: Any) -> Any:
         raise FileNotFoundError(2, "No such file or directory: 'goose'")
@@ -131,7 +133,7 @@ def test_lancer_goose_injoignable_prerequis_explicite(
     executeur = module_goose.ExeciteurGoose()
 
     with pytest.raises(ErreurExecution) as excinfo:
-        _lancer(executeur, racine)
+        _lancer(executeur, stock)
 
     assert "prérequis externe" in excinfo.value.motif
     assert excinfo.value.nature == NATURE_TECHNIQUE
@@ -209,21 +211,24 @@ def _installer_environnement(
     return signaux
 
 
-def _lancer(executeur: module_goose.ExeciteurGoose, racine: Path, **sur: str) -> str:
-    parametres = {"racine_projet": str(racine), **sur}
-    return executeur.lancer("recette-demo@v1", racine / "analysis" / "f", parametres)
+def _lancer(executeur: module_goose.ExeciteurGoose, stock: Path, **sur: str) -> str:
+    parametres = {"racine_recettes": str(stock), **sur}
+    # Dossier fonctionnel — simple cwd du Popen (mocker dans les tests) ; D46 : le
+    # stock atelier est découplé de tout projet.
+    dossier = stock.parent / "demo" / "states" / "analysis" / "f"
+    return executeur.lancer("recette-demo@v1", dossier, parametres)
 
 
 # -- Classification §8.1 des issues (codes de sortie G2) ---------------------------
 
 
 def test_surveiller_succes_et_metadonnees(tmp_path: Path, monkeypatch) -> None:
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
     etat = _EtatProcessus(code_final=0)
     signaux = _installer_environnement(monkeypatch, etat)
     executeur = module_goose.ExeciteurGoose()
 
-    handle = _lancer(executeur, racine)
+    handle = _lancer(executeur, stock)
     # §8.2 — métadonnées de suivi technique (pid, pgid, version Goose — D38 pt 1).
     assert executeur.metadonnees(handle) == {
         "pid": 4242, "pgid": 4242, "goose_version": "goose 1.57.0"}
@@ -251,12 +256,12 @@ def test_surveiller_succes_et_metadonnees(tmp_path: Path, monkeypatch) -> None:
 def test_surveiller_classification_81(
     tmp_path: Path, monkeypatch, code_final: int, stderr_attendu: str, nature: str
 ) -> None:
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
     etat = _EtatProcessus(code_final=code_final)
     _installer_environnement(monkeypatch, etat, stderr_attendu)
     executeur = module_goose.ExeciteurGoose()
 
-    resultat = executeur.surveiller(_lancer(executeur, racine))
+    resultat = executeur.surveiller(_lancer(executeur, stock))
 
     assert not resultat.succes
     assert resultat.nature == nature
@@ -267,14 +272,14 @@ def test_surveiller_borne_depassee_escalade_complete(
 ) -> None:
     """§8.3/§8.4 — exécution sans terme : erreur technique + escalade complète
     SIGTERM → grace bornée (0 s ici) → SIGKILL, crans tracés dans le motif (D16)."""
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
     etat = _EtatProcessus(code_final=None)  # ne se termine jamais seul
     etat.ignores_term = True  # TERM ignoré — chemin SIGKILL forcé
     signaux = _installer_environnement(monkeypatch, etat)
     executeur = module_goose.ExeciteurGoose()
 
     resultat = executeur.surveiller(
-        _lancer(executeur, racine, borne_execution_s="1", grace_period_s="0")
+        _lancer(executeur, stock, borne_execution_s="1", grace_period_s="0")
     )
 
     assert not resultat.succes and resultat.nature == NATURE_TECHNIQUE
@@ -288,12 +293,12 @@ def test_arreter_escalade_gracieuse_puis_surveiller(
 ) -> None:
     """§8.4/§8.5 — arrêt depuis l'interface : SIGTERM au groupe (gracieux, G2 mesuré
     en 0,02 s), idempotence ; la résolution ultérieure est une interruption technique."""
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
     etat = _EtatProcessus(code_final=None)  # ne se termine pas seul — TERM le tue
     signaux = _installer_environnement(monkeypatch, etat)
     executeur = module_goose.ExeciteurGoose()
 
-    handle = _lancer(executeur, racine)
+    handle = _lancer(executeur, stock)
     executeur.arreter(handle)
     executeur.arreter(handle)  # idempotence (§8.5)
 
@@ -305,13 +310,13 @@ def test_arreter_escalade_gracieuse_puis_surveiller(
 
 
 def test_escalade_vivant_apres_sigkill_arbitrage(tmp_path: Path, monkeypatch) -> None:
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
     etat = _EtatProcessus(code_final=None)
     etat.inassimilable = True  # vivant après SIGKILL — arbitrage propriétaire (§8.5)
     signaux = _installer_environnement(monkeypatch, etat)
     executeur = module_goose.ExeciteurGoose()
 
-    handle = _lancer(executeur, racine, grace_period_s="0")
+    handle = _lancer(executeur, stock, grace_period_s="0")
     executeur.arreter(handle)
 
     assert signaux == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
@@ -329,7 +334,7 @@ def test_arreter_handle_inconnu_est_un_noop() -> None:
     module_goose.ExeciteurGoose().arreter("goose-inexistant")  # aucune exception
 
 
-def test_lancer_sans_racine_projet() -> None:
+def test_lancer_sans_racine_recettes() -> None:
     executeur = module_goose.ExeciteurGoose()
 
     with pytest.raises(ErreurExecution) as excinfo:
@@ -339,13 +344,13 @@ def test_lancer_sans_racine_projet() -> None:
 
 
 def test_lancer_version_inferieure_plancher(tmp_path: Path, monkeypatch) -> None:
-    racine, _ = _projet_recettes(tmp_path)
+    stock, _ = _stock_recettes(tmp_path)
     etat = _EtatProcessus()
     _installer_environnement(monkeypatch, etat, version="goose 1.50.0")
     executeur = module_goose.ExeciteurGoose()
 
     with pytest.raises(ErreurExecution) as excinfo:  # D38 pt 1 — plancher vérifié
-        _lancer(executeur, racine)
+        _lancer(executeur, stock)
 
     assert excinfo.value.nature == NATURE_FONCTIONNELLE
 
@@ -366,25 +371,31 @@ def test_moteur_config_valide() -> None:
 
 
 @pytest.fixture()
-def projet_goose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def projet_goose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     racine = tmp_path / "demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
-    dossier = racine / "ready" / "f"
+        (racine / "states" / str(position)).mkdir(parents=True)
+    dossier = racine / "states" / "ready" / "f"
     dossier.mkdir()
     (dossier / "feature.yaml").write_text(
         serialiser(FeatureYaml(description="d", criteres_acceptation=["c"])), encoding="utf-8"
     )
+    stock = tmp_path / "stock-recettes"  # D46 — stock atelier de Recipes (hermétique)
+    bundle = stock / "recette-demo" / "v1"
+    bundle.mkdir(parents=True)
+    (bundle / "recipe.yaml").write_text("title: R\n", encoding="utf-8")
     reglages = Settings(
+        storage=StorageSettings(recipes_root=stock),
         factory=FactorySettings(
             workflow=WorkflowGlobal(recipes={Position.ANALYSIS: "recette-demo@v1"}),
             execution=ExecutionReglages(moteur="goose"),
             projets={"demo": ProjetInscrit(root=racine)},
-        )
+        ),
     )
     monkeypatch.setattr(activites, "_reglages_factory", lambda: reglages.factory)
     monkeypatch.setattr(activites, "_racine", lambda slug: racine)
-    return racine
+    monkeypatch.setattr(activites, "load_settings", lambda: reglages)
+    return SimpleNamespace(racine=racine, stock=stock)
 
 
 class _EspionGoose:
@@ -411,9 +422,10 @@ class _EspionGoose:
 
 
 def test_run_recipe_selectionne_goose_et_epigne_metadonnees(
-    projet_goose: Path, monkeypatch: pytest.MonkeyPatch
+    projet_goose: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    racine = projet_goose
+    espace = projet_goose
+    racine = espace.racine
     espion = _EspionGoose()
     monkeypatch.setattr(activites, "EXECUTEUR_GOOSE", espion)
 
@@ -421,8 +433,8 @@ def test_run_recipe_selectionne_goose_et_epigne_metadonnees(
 
     assert resultat["succes"] is True
     assert espion.reference_recue == "recette-demo@v1"
-    # Paramètres épinglés — racine projet (D42) + bornes C5 à la source du lanceur.
-    assert espion.parametres_recus["racine_projet"] == str(racine)
+    # Paramètres épinglés — stock atelier (D46) + bornes C5 à la source du lanceur.
+    assert espion.parametres_recus["racine_recettes"] == str(espace.stock)
     assert espion.parametres_recus["borne_execution_s"] == "7200"
     assert espion.parametres_recus["grace_period_s"] == "60"
     # runs/<run-id>.json — pid/pgid/version épinglés (§8.2/D38).
@@ -434,13 +446,13 @@ def test_run_recipe_selectionne_goose_et_epigne_metadonnees(
 
 
 def test_run_recipe_erreur_amorcage_fonctionnelle(
-    projet_goose: Path, monkeypatch: pytest.MonkeyPatch
+    projet_goose: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class _EspionEnErreur(_EspionGoose):
         def lancer(
             self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
         ) -> str:
-            raise ErreurExecution("Recipe introuvable (D42)", NATURE_FONCTIONNELLE)
+            raise ErreurExecution("Recipe introuvable (D46)", NATURE_FONCTIONNELLE)
 
     monkeypatch.setattr(activites, "EXECUTEUR_GOOSE", _EspionEnErreur())
 

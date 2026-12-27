@@ -38,7 +38,7 @@ def _racine_projet(tmp_path: Path) -> Path:
     """Arborescence de workflow complète (§9.1) : les douze répertoires."""
     racine = tmp_path / "projet-demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     return racine
 
 
@@ -49,7 +49,7 @@ def _racine_projet(tmp_path: Path) -> Path:
 
 def test_scenario_creation_en_backlog(tmp_path: Path) -> None:
     racine = _racine_projet(tmp_path)
-    dossier = racine / "backlog" / "nouvelle-fonctionnalite"
+    dossier = racine / "states" / "backlog" / "nouvelle-fonctionnalite"
     dossier.mkdir()  # aucun fichier descriptif n'est obligatoire dans backlog (§4.1)
 
     assert position_depuis_chemin(dossier) is Position.BACKLOG
@@ -61,7 +61,7 @@ def test_position_dérivée_du_chemin_seul(tmp_path: Path) -> None:
     # §9.2 : la position physique EST l'état métier — aucune colonne d'état nulle part.
     racine = _racine_projet(tmp_path)
     for position in (Position.READY, Position.TEST, Position.BLOCKED):
-        dossier = racine / str(position) / "fonctionnalité-x"
+        dossier = racine / "states" / str(position) / "fonctionnalité-x"
         dossier.mkdir()
         assert position_depuis_chemin(dossier) is position
 
@@ -82,12 +82,12 @@ def test_dossier_hors_arborescence_connu(tmp_path: Path) -> None:
 def test_scenario_admission_ready_exigeante(tmp_path: Path) -> None:
     racine = _racine_projet(tmp_path)
 
-    complet = racine / "ready" / "export-csv"
+    complet = racine / "states" / "ready" / "export-csv"
     complet.mkdir()
     (complet / FICHIER_CONTRAT).write_text(CONTRAT_COMPLET, encoding="utf-8")
     assert evaluer_dossier_ready(complet).admis
 
-    incomplet = racine / "ready" / "depot-direct-sans-criteres"
+    incomplet = racine / "states" / "ready" / "depot-direct-sans-criteres"
     incomplet.mkdir()  # dépôt direct soumis aux mêmes contrôles (§4.2)
     (incomplet / FICHIER_CONTRAT).write_text("description: seule\n", encoding="utf-8")
     verdict = evaluer_dossier_ready(incomplet)
@@ -97,7 +97,7 @@ def test_scenario_admission_ready_exigeante(tmp_path: Path) -> None:
 def test_scenario_verdict_recalcule_jamais_stocke(tmp_path: Path) -> None:
     # Doctrine D27 : recalculé à chaque évaluation, aucun état supplémentaire stocké.
     racine = _racine_projet(tmp_path)
-    dossier = racine / "ready" / "a-completer"
+    dossier = racine / "states" / "ready" / "a-completer"
     dossier.mkdir()
     (dossier / FICHIER_CONTRAT).write_text("description: incomplète\n", encoding="utf-8")
     assert not evaluer_dossier_ready(dossier).admis  # première évaluation : non admis
@@ -112,7 +112,7 @@ def test_scenario_verdict_recalcule_jamais_stocke(tmp_path: Path) -> None:
 
 def test_scenario_contrat_conforme(tmp_path: Path) -> None:
     racine = _racine_projet(tmp_path)
-    dossier = racine / "ready" / "conforme"
+    dossier = racine / "states" / "ready" / "conforme"
     dossier.mkdir()
     (dossier / FICHIER_CONTRAT).write_text(CONTRAT_COMPLET, encoding="utf-8")
 
@@ -129,7 +129,7 @@ def test_scenario_contrat_conforme(tmp_path: Path) -> None:
 
 def test_scenario_noms_invalides_detectes_en_ready(tmp_path: Path) -> None:
     racine = _racine_projet(tmp_path)
-    dossier = racine / "ready" / ".cache"  # point en bordure : nom invalide (§4.1)
+    dossier = racine / "states" / "ready" / ".cache"  # point en bordure : nom invalide (§4.1)
     dossier.mkdir()
     (dossier / FICHIER_CONTRAT).write_text(CONTRAT_COMPLET, encoding="utf-8")
 

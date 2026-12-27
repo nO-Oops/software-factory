@@ -30,7 +30,16 @@ factory:
     enabled_steps: [analysis, specifications, architecture, development, test, correction, delivery]
     # transitions omises → arcs par défaut §3.2/§3.3 + décision backlog→ready (D14) ;
     # les arcs interdits (§3.6, sept interdictions) bloquent le démarrage (D44).
-    # recipes: {analysis: "bundle@v1", ...} — sélection §6.1, agencement D42.
-    # validation: {test: {mode: mixte, criteres: [...]}} — §7.2/D30 ; l'ancre
-    #   humaine de delivery (§7.4) n'est jamais supprimable par surcharge métier.
-  projets: {}                     # registre D44 — alimenté via l'interface (E10.10)
+    recipes:
+      analysis: "010-analysis@v1"
+      specifications: "020-specifications@v1"
+      architecture: "030-architecture@v1"
+      development: "040-development@v1"
+      test: "050-test@v1"
+      correction: "060-correction@v1"
+      delivery: "080-delivery@v1"
+  projets: # registre D44 — alimenté via l'interface (E10.10)
+    second-life:
+      root: "/Users/oops/Projects/second-life"
+    mon-premier-projet:
+      root: "/Users/oops/Projects/mon-premier-projet"

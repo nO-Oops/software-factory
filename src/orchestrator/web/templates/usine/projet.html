@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block titre %}{{ slug }} — projet{% endblock %}
+{% block contenu %}
+
+{#- Écran projet — plusieurs informations réunies sur une seule page : liste des états
+    par position, constats persistants (D31) et
+    historique des modifications :
+    <details>/<summary> natifs + formulaires POST explicites. L'URL historique
+    « /usine/<slug>/journal » est conservée (surface V1 testée). -#}
+
+{#- En-tête : retour au registre, titre du projet, action Modifier (crayon — icônes à
+    dimensions strictement identiques partout dans l'usine : h-4 w-4 shrink-0) -#}
+<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="/usine"
+       class="rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-sm font-medium text-gris shadow-sm transition hover:border-accent hover:text-accent">← Usine</a>
+    <h1 class="text-2xl font-bold tracking-tight">{{ slug }}</h1>
+  </div>
+  <a href="/usine/{{ slug }}/modifier"
+     title="Modifier le projet « {{ slug }} »"
+     class="inline-flex items-center gap-1.5 rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-xs font-semibold text-accent shadow-sm transition hover:border-accent">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.75" class="h-4 w-4 shrink-0" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82l-4.512.51.51-4.512 14.032-14.031Z" />
+    </svg>
+    Modifier
+  </a>
+</div>
+
+{#- Légende des états sémantiques -#}
+<div class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-ligne bg-carte px-4 py-3 text-xs text-gris shadow-sm">
+  <span class="font-semibold uppercase tracking-wide">Légende</span>
+  <span class="inline-flex items-center gap-1.5">
+    <span class="inline-flex items-center whitespace-nowrap rounded-full bg-orange-doux px-2 py-0.5 text-xs font-semibold text-orange">bloquée</span>
+    reprise à autoriser depuis l'interface
+  </span>
+  <span class="inline-flex items-center gap-1.5">
+    <span class="inline-flex items-center whitespace-nowrap rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-semibold text-rouge">non admis</span>
+    motifs de non-admission visibles
+  </span>
+  <span>lignes atténuées : positions vides</span>
+</div>
+
+{#- Liste des états — fonctionnalités par position, avec les portes humaines -#}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold">Liste des états</h2>
+  <p class="mt-1 text-sm text-gris">
+    {{ projet.total }} fonctionnalité{{ "s" if projet.total > 1 else "" }} — verdicts READY recalculés, jamais stockés ; le filesystem fait autorité.
+  </p>
+  {% if projet.positions %}
+  <table class="mt-3 w-full border-t border-ligne">
+    <tbody>
+      {% for groupe in projet.positions %}
+      <tr class="border-b border-ligne align-top last:border-0 {% if groupe.position == 'blocked' %}bg-orange-doux/40{% elif groupe.position in ('completed', 'cancelled') %}{% else %}{% endif %}{% if not groupe.membres %} opacity-45{% endif %}">
+        <th class="w-44 py-3 pr-4 text-left align-top text-xs font-semibold uppercase tracking-wider {% if groupe.position == 'blocked' %}text-orange{% elif groupe.position in ('completed', 'cancelled') %}text-vert{% else %}text-gris{% endif %}">
+          {{ groupe.position }}
+        </th>
+        <td class="py-3 align-top">
+          {% for f in groupe.membres %}
+          <div class="mb-3 flex flex-wrap items-start gap-3 last:mb-0">
+            {#- Pastille de fonctionnalité — teinte d'état -#}
+            <div class="inline-flex max-w-full flex-col gap-1 rounded-lg border px-3 py-2 text-sm {% if f.bloquee %}border-orange bg-orange-doux/60{% elif f.retournable %}border-rouge bg-rouge-doux/60{% else %}border-ligne bg-fond{% endif %}">
+              <span class="flex flex-wrap items-center gap-2 font-medium">
+                {{ f.nom }}
+                {%- if f.bloquee %}<span class="inline-flex items-center whitespace-nowrap rounded-full bg-orange-doux px-2 py-0.5 text-xs font-semibold text-orange">bloquée — reprise à autoriser</span>{% endif %}
+                {%- if f.retournable %}<span class="inline-flex items-center whitespace-nowrap rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-semibold text-rouge">non admis</span>{% endif %}
+              </span>
+              {% if f.motifs %}
+              <ul class="motifs">{% for m in f.motifs %}<li>{{ m }}</li>{% endfor %}</ul>
+              {% endif %}
+            </div>
+
+            {#- Zone d'actions à droite (choix explicite du propriétaire) : les boutons
+                restent groupés à droite, l'information fonctionnalité à gauche. -#}
+            <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {#- Actions primaires dégagées — une critique, jamais repliée -#}
+            {% if f.bloquee %}
+            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/reprise">
+              <button type="submit" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Autoriser la reprise</button>
+            </form>
+            {% endif %}
+            {% if f.en_etape %}
+            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/approbation">
+              <button type="submit" class="rounded-lg bg-vert px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-vert/85">Approuver</button>
+            </form>
+            {% endif %}
+            {% if f.retournable %}
+            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/retour-backlog">
+              <button type="submit" class="rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-medium shadow-sm transition hover:border-accent hover:text-accent">Retour en backlog</button>
+            </form>
+            {% endif %}
+            {% if f.en_backlog %}
+            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/vers-ready">
+              <button type="submit" class="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Passer à ready</button>
+            </form>
+            {% endif %}
+
+            {#- Actions secondaires affichées directement (plus de liste déroulante — choix
+                explicite §12) : refus motivé (§7.3), arrêt (§8.5), annulation (§4.5/D22). -#}
+            {% if f.en_etape %}
+            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/refus" class="flex flex-wrap items-center gap-1.5">
+              <input type="text" name="motif" placeholder="Motif du refus" required aria-label="Motif du refus (§7.3)"
+                     class="w-44 rounded-lg border border-ligne bg-carte px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30">
+              <input type="text" name="observations" placeholder="Observations" aria-label="Observations (conservées)"
+                     class="w-36 rounded-lg border border-ligne bg-carte px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30">
+              <button type="submit" class="rounded-lg border border-rouge/40 bg-carte px-3 py-2 text-sm font-medium text-rouge transition hover:bg-rouge-doux">Refuser</button>
+            </form>
+            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/arret">
+              <button type="submit" class="rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">Arrêt</button>
+            </form>
+            {% endif %}
+            {% if f.annulable %}
+            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/annulation">
+              <button type="submit" class="rounded-lg border border-rouge/40 bg-carte px-3 py-2 text-sm font-medium text-rouge transition hover:bg-rouge-doux">Annuler</button>
+            </form>
+            {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="mt-3 rounded-lg border border-ligne bg-fond px-4 py-6 text-center text-sm text-gris">
+    Aucune position peuplée pour le moment.
+  </p>
+  {% endif %}
+</section>
+
+{#- Constats persistants (D31) — état courant recalculé par relecture du journal -#}
+{% if projet.constats %}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold text-orange">Constats persistants (D31)</h2>
+  <ul class="mt-2 space-y-1 text-sm text-orange">
+    {% for c in projet.constats %}
+    <li><code class="rounded bg-orange-doux px-1.5 py-0.5 font-mono text-xs">{{ c.cle }}</code>{% if c.fonctionnalite %} — {{ c.fonctionnalite }}{% endif %} :
+      {{ c.message }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{#- Historique des modifications -#}
+<section class="rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold">Historique des modifications</h2>
+  <p class="mt-1 text-sm italic text-gris">Les informations les plus récentes sont situées en haut — cent derniers événements.</p>
+  {% if lignes %}
+  <div class="mt-4 overflow-hidden rounded-xl border border-ligne shadow-sm">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-ligne bg-fond text-left">
+          <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Horodatage</th>
+          <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Catégorie</th>
+          <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Fonctionnalité</th>
+          <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Données</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-ligne">
+        {% for ligne in lignes %}
+        <tr class="align-top transition-colors odd:bg-carte even:bg-fond/50 hover:bg-accent-doux/40">
+          <td class="whitespace-nowrap px-3 py-2 font-mono text-xs text-gris">{{ ligne.horodatage }}</td>
+          <td class="px-3 py-2 font-medium">{{ ligne.categorie }}</td>
+          <td class="px-3 py-2">{{ ligne.fonctionnalite or "—" }}</td>
+          <td class="w-1/2 px-3 py-2">
+            {#- JSONL brut, défilement borné — D24 : la donnée est montrée telle que consignée -#}
+            <code class="block max-h-24 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-fond px-2 py-1.5 font-mono text-xs leading-relaxed">{{ ligne.donnees }}</code>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="mt-4 rounded-xl border border-ligne bg-fond px-4 py-8 text-center text-sm text-gris">Aucun événement consigné.</p>
+  {% endif %}
+</section>
+
+{% endblock %}

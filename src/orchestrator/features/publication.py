@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import subprocess
@@ -25,15 +26,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from orchestrator.errors import StorageError
 from orchestrator.features.recipes import (
-    DOSSIER_RECIPES,
     POINT_ENTREE,
     motif_libelle,
     motif_nom_bundle,
 )
-from orchestrator.journal.ecrivain import EcrivainJournal
-from orchestrator.journal.evenements import CategorieJournal
+from orchestrator.journal.evenements import horodatage_courant
 
 logger = logging.getLogger(__name__)
 
@@ -132,21 +130,39 @@ def _ecrire_atomique(chemin: Path, contenu: str) -> None:
         raise
 
 
+def consigner_changement_global(payload: dict[str, object], *, repertoire_logs: Path) -> None:
+    """D44/ADR-046 — traçage global des changements fabrique : JSONL append-only
+    ``<repertoire_logs>/config-changes.jsonl``. Ajout en mode append (atomique pour une
+    ligne bornée), flush + fsync — rien n'est perdu, rien n'est réécrit."""
+    repertoire_logs.mkdir(parents=True, exist_ok=True)
+    ligne = json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n"
+    with open(repertoire_logs / "config-changes.jsonl", "a", encoding="utf-8") as flux:
+        flux.write(ligne)
+        flux.flush()
+        os.fsync(flux.fileno())
+
+
 def publier_recipe(
-    racine: Path,
+    stock: Path,
     bundle: str,
     libelle: str,
     fichiers: dict[str, str],
     *,
     validateur: Callable[[Path], str] = valider_recipe,
+    repertoire_logs: Path,
 ) -> ResultatPublication:
-    """§9.2 — publication write-once avec emprientement et traçage au journal (D37 pts 2/3).
+    """§9.2/D46 — publication write-once dans le **stock atelier** (version unique
+    partagée par tous les projets), avec emprientement SHA-256 et traçage global
+    ``logs/config-changes.jsonl`` (D37 pts 2/3 amendés par ADR-046).
 
-    ``fichiers`` : chemin relatif → contenu (le point d'entrée conventionnel ``recipe.yaml``
-    est requis). Ordre : noms valides (§4.1) → confinement des chemins (§11.3) → validation du
-    contenu (refus **avant toute écriture**) → création exclusive du dossier (write-once —
-    refusée s'il existe) → écritures atomiques → empreinte du manifeste canonique → traçage au
-    journal (« Modifications de configuration », nature « publication de recipe »)."""
+    ``stock`` : répertoire du dépôt de Recipes (``storage.recipes_root``) ; ``fichiers`` :
+    chemin relatif → contenu (le point d'entrée conventionnel ``recipe.yaml`` est requis) ;
+    ``repertoire_logs`` : racine du journal global (``logging.root``, D46) — obligatoire,
+    sans repli silencieux vers le dépôt (traçage hermétisable par injection).
+    Ordre : noms valides (§4.1) → confinement des chemins (§11.3) → validation du contenu
+    (refus **avant toute écriture**) → création exclusive du dossier (write-once — refusée
+    s'il existe) → écritures atomiques → empreinte du manifeste canonique → traçage global
+    (nature « publication de recipe »)."""
     refus = motif_nom_bundle(bundle)
     if refus is not None:
         return ResultatPublication(False, motif=f"nom de bundle invalide — {refus}")
@@ -170,7 +186,7 @@ def publier_recipe(
     if statut.startswith("invalide"):
         return ResultatPublication(False, motif=f"recipe invalide — {statut}", validation=statut)
     # Création EXCLUSIVE du dossier (write-once §9.2 — refusée s'il existe déjà).
-    dossier_recette = racine / DOSSIER_RECIPES / bundle / libelle
+    dossier_recette = stock / bundle / libelle
     try:
         dossier_recette.mkdir(parents=True)  # FileExistsError → refus write-once
     except FileExistsError:
@@ -184,21 +200,23 @@ def publier_recipe(
         cible.parent.mkdir(parents=True, exist_ok=True)  # sous-dossiers du dossier neuf
         _ecrire_atomique(cible, contenu)
     empreinte, relatifs = empreinte_manifeste(dossier_recette)
-    try:  # traçage initial au journal (§9.2 — D16 : aucune identité d'acteur)
-        EcrivainJournal(racine).consigner(
-            CategorieJournal.MODIFICATIONS_CONFIGURATION,
-            None,  # niveau projet — aucune fonctionnalité concernée
-            nature=NATURE_PUBLICATION,
-            bundle=bundle,
-            libelle=libelle,
-            empreinte=empreinte,
-            fichiers=list(relatifs),
-            validation=statut,
+    try:  # traçage global D44/ADR-046 — D16 : aucune identité d'acteur
+        consigner_changement_global(
+            {
+                "horodatage": horodatage_courant(),
+                "nature": NATURE_PUBLICATION,
+                "bundle": bundle,
+                "libelle": libelle,
+                "empreinte": empreinte,
+                "fichiers": list(relatifs),
+                "validation": statut,
+            },
+            repertoire_logs=repertoire_logs,
         )
-    except (OSError, StorageError) as exc:
+    except OSError as exc:
         return ResultatPublication(
             False,
-            motif=f"recipe publiée mais non consignée — journal : {exc}",  # honnête
+            motif=f"recipe publiée mais non consignée — journal global : {exc}",  # honnête
             empreinte=empreinte,
             validation=statut,
         )

@@ -64,6 +64,9 @@ class StorageSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     projects_root: Path = Path("projects")
+    #: Stock atelier de Recipes (D46/ADR-046) — version unique partagée par tous les
+    #: projets ; chemin relatif ancré sur la racine du dépôt comme ``projects_root``.
+    recipes_root: Path = Path("recipes")
 
 
 class LoggingSettings(BaseModel):
@@ -72,6 +75,9 @@ class LoggingSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     level: str = "INFO"
+    #: Racine du journal global fabrique (D46/ADR-046) — héberge
+    #: ``config-changes.jsonl`` ; chemin relatif ancré sur la racine du dépôt.
+    root: Path = Path("logs")
 
 
 # ---------------------------------------------------------------------------
@@ -445,6 +451,12 @@ class Settings(BaseModel):
         root = self.storage.projects_root
         if not root.is_absolute():
             self.storage.projects_root = (REPO_ROOT / root).resolve()
+        stock = self.storage.recipes_root
+        if not stock.is_absolute():
+            self.storage.recipes_root = (REPO_ROOT / stock).resolve()
+        journal = self.logging.root
+        if not journal.is_absolute():
+            self.logging.root = (REPO_ROOT / journal).resolve()
         return self
 
 

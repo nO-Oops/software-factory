@@ -58,7 +58,7 @@ def _workflow(actifs: frozenset[Position] | None = None) -> WorkflowResolu:
 def _projet(tmp_path: Path, nom: str = "demo") -> Path:
     racine = tmp_path / nom
     for position in Position:  # les douze répertoires de position (§9.1)
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     return racine
 
 
@@ -71,7 +71,7 @@ def _deposer(
     criteres: list[str] | None = None,
     pre_blocage: Position | None = None,
 ) -> Path:
-    dossier = racine / str(position) / nom
+    dossier = racine / "states" / str(position) / nom
     dossier.mkdir(parents=True, exist_ok=True)
     if description is not None or criteres is not None or pre_blocage is not None:
         document = FeatureYaml(
@@ -206,7 +206,7 @@ def test_inventaire_element_inattendu_signale(tmp_path: Path) -> None:
 
 def test_fichier_dans_repertoire_d_etape_signale(tmp_path: Path) -> None:
     racine = _projet(tmp_path)
-    (racine / "analysis" / "notes.txt").write_text("bruit", encoding="utf-8")
+    (racine / "states" / "analysis" / "notes.txt").write_text("bruit", encoding="utf-8")
     rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
     assert _cles(rapport) == {"fichier-en-position:analysis/notes.txt"}
 
@@ -218,7 +218,7 @@ def test_fichier_dans_repertoire_d_etape_signale(tmp_path: Path) -> None:
 
 def test_nom_invalide_en_backlog_constate(tmp_path: Path) -> None:
     racine = _projet(tmp_path)
-    (racine / "backlog" / ".cache").mkdir()  # point interdit partout (§4.1)
+    (racine / "states" / "backlog" / ".cache").mkdir()  # point interdit partout (§4.1)
     rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
     assert _cles(rapport) == {"nom-invalide:backlog/.cache"}
     assert rapport.intentions == ()  # détecté et tracé — aucune intention
@@ -696,7 +696,7 @@ def test_racine_absente_refusee(tmp_path: Path) -> None:
 def test_lien_symbolique_dans_position_refuse_jamais_suivi(tmp_path: Path) -> None:
     racine = _projet(tmp_path)
     cible = _deposer(racine, "vraie", Position.BACKLOG, description="d", criteres=["c"])
-    (racine / "ready" / "copie").symlink_to(cible, target_is_directory=True)
+    (racine / "states" / "ready" / "copie").symlink_to(cible, target_is_directory=True)
     rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
     assert "lien-symbolique:ready/copie" in _cles(rapport)  # signalé, jamais suivi
     assert NatureIntention.ELECTION not in _especes(rapport)  # le lien n'est pas électible

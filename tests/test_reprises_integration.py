@@ -86,12 +86,23 @@ def _ecrire_configuration(
         modes[str(etape)] = {"mode": "humain"}
     modes["delivery"] = {"mode": "humain"}  # ancre §7.4/D30
     recipes = {str(etape): "recette-demo@v1" for etape in ETAPES_EXECUTION}
+    stock = tmp_path / "stock-recettes"  # D46 — stock atelier hermétyique
+    (stock / "recette-demo" / "v1").mkdir(parents=True, exist_ok=True)
+    (stock / "recette-demo" / "v1" / "recipe.yaml").write_text(
+        'version: "1.0"\ntitle: Démo intégration\nprompt: |\n  Travaille.\n',
+        encoding="utf-8",
+    )
     configuration = {
+        "storage": {"recipes_root": str(stock)},
+        "logging": {"root": str(tmp_path / "logs")},  # D46 — traçage global hermétisé
         "factory": {
+            "temporal": {  # file dédiée à la simulation — n'intercepte pas un worker réel
+                "task_queue": f"software-factory-it-{uuid.uuid4().hex[:8]}"
+            },
             "execution": {"max_duration_s": 60, "grace_period_s": 5},
             "workflow": {"recipes": recipes, "validation": modes},
             "projets": {"demo": {"root": str(racine)}},
-        }
+        },
     }
     chemin = tmp_path / "config.yaml"
     chemin.write_text(yaml.safe_dump(configuration, allow_unicode=True), encoding="utf-8")
@@ -102,14 +113,14 @@ def _ecrire_configuration(
 def projet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     racine = tmp_path / "demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     _ecrire_configuration(tmp_path, monkeypatch, racine)
     return racine, f"f-{uuid.uuid4().hex[:8]}"  # identifiant de workflow unique par exécution
 
 
 def _deposer(racine: Path, nom: str) -> None:
-    dossier = racine / "ready" / nom
+    dossier = racine / "states" / "ready" / nom
     dossier.mkdir()
     document = FeatureYaml(description="d", criteres_acceptation=["critère A"])
     (dossier / "feature.yaml").write_text(serialiser(document), encoding="utf-8")
@@ -204,7 +215,7 @@ def _position(racine: Path, nom: str) -> Position | None:
 
 def _contrat_bloque(racine: Path, nom: str) -> FeatureYaml:
     return decharger(
-        (racine / "blocked" / nom / "feature.yaml").read_text(encoding="utf-8")
+        (racine / "states" / "blocked" / nom / "feature.yaml").read_text(encoding="utf-8")
     )
 
 
@@ -288,7 +299,7 @@ def test_echec_fonctionnel_analysis_bloque_puis_reprise_chaine_complete(
                 await _un_cycle(client)  # cycle 1 — élection (mouvement synchrone §5.1)
                 # §7.2 — analysis rouge : le routage précède la porte humaine, aucune
                 # relance automatique → blocked avec position pré-blocage (§8.4/D21).
-                await _attendre(lambda: (racine / "blocked" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 contrat = _contrat_bloque(racine, nom)
                 assert contrat.position_pre_blocage is Position.ANALYSIS  # D21 — avant mouvement
                 assert contrat.raison_blocage and "§8.4" in contrat.raison_blocage
@@ -307,7 +318,7 @@ def test_echec_fonctionnel_analysis_bloque_puis_reprise_chaine_complete(
                 # La chaîne reprend — porte de delivery (ancre humaine D30), puis approbation.
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
                 await client.get_workflow_handle(identifiant).signal("approbation", {})
-                await _attendre(lambda: (racine / "completed" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"  # D17
                 recettes = [
                     e["donnees"]["succes"]
@@ -358,7 +369,7 @@ def test_boucle_correction_obligatoire_sans_porte_humaine(
                 await client.get_workflow_handle(identifiant).signal("approbation", {})
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
                 await client.get_workflow_handle(identifiant).signal("approbation", {})
-                await _attendre(lambda: (racine / "completed" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
                 # Séquence exacte — boucle une seule fois, retour obligatoire respecté.
                 assert _deplacements(racine, nom) == [
@@ -403,7 +414,7 @@ def test_echec_fonctionnel_correction_bloque_puis_reprise_obligatoire(
                 assert NatureIntention.ELECTION in [i.kind for i in _tick(racine)]
                 await _un_cycle(client)
                 # Suite rouge → correction ; rouge en correction (§8.4 hors test) → blocked.
-                await _attendre(lambda: (racine / "blocked" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 contrat = _contrat_bloque(racine, nom)
                 assert contrat.position_pre_blocage is Position.CORRECTION  # D21 — ligne de table
                 assert ("test", "correction") in _deplacements(racine, nom)  # §3.3 d'abord
@@ -417,7 +428,7 @@ def test_echec_fonctionnel_correction_bloque_puis_reprise_obligatoire(
                 await _attendre(lambda: ("correction", "test") in _deplacements(racine, nom))
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
                 await client.get_workflow_handle(identifiant).signal("approbation", {})
-                await _attendre(lambda: (racine / "completed" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
         finally:
             with contextlib.suppress(Exception):  # hygiène serveur — jamais bloquant
@@ -449,18 +460,18 @@ def test_circuit_reprise_delivery_approbation_puis_completed(
                 # Chaîne jusqu'à la porte de delivery (ancre humaine D30), puis refus (§7.3).
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
                 await client.get_workflow_handle(identifiant).signal("refus", {})
-                await _attendre(lambda: (racine / "blocked" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 contrat = _contrat_bloque(racine, nom)
                 assert contrat.position_pre_blocage is Position.DELIVERY  # ligne de table delivery
                 # Autorisation → reprise : retour en DELIVERY — le circuit reprend.
                 _autorisation_deblocage(racine, nom)
                 assert NatureIntention.REPRISE_BLOQUEE in [i.kind for i in _tick(racine)]
                 await _un_cycle(client)
-                await _attendre(lambda: (racine / "delivery" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "delivery" / nom).is_dir())
                 assert ("blocked", "delivery") in _deplacements(racine, nom)  # D21 — inverse
                 # La porte rouvre — approbation → completed (D17 : le mouvement précède).
                 await client.get_workflow_handle(identifiant).signal("approbation", {})
-                await _attendre(lambda: (racine / "completed" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
         finally:
             with contextlib.suppress(Exception):  # hygiène serveur — jamais bloquant
@@ -491,7 +502,7 @@ def test_refus_en_test_bloque_arbitrage_73_et_livrables_remplaces(
     async def scenario() -> None:
         client = await construire_client()
         identifiant = f"demo::{nom}"
-        livrable = racine / "test" / nom / LIVRABLE_MARQUEUR
+        livrable = racine / "states" / "test" / nom / LIVRABLE_MARQUEUR
         try:
             async with construire_worker(client):
                 assert NatureIntention.ELECTION in [i.kind for i in _tick(racine)]
@@ -500,7 +511,7 @@ def test_refus_en_test_bloque_arbitrage_73_et_livrables_remplaces(
                 await _attendre(lambda: _validation_pour(racine, nom, Position.TEST))
                 assert livrable.read_text(encoding="utf-8") == "# Livrable v1\n"  # v1 initial
                 await client.get_workflow_handle(identifiant).signal("refus", {})  # §7.3
-                await _attendre(lambda: (racine / "blocked" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 contrat = _contrat_bloque(racine, nom)
                 # Arbitrage §7.3 — la position consignée est test, pas correction.
                 assert contrat.position_pre_blocage is Position.TEST
@@ -516,7 +527,7 @@ def test_refus_en_test_bloque_arbitrage_73_et_livrables_remplaces(
                 await client.get_workflow_handle(identifiant).signal("approbation", {})  # porte
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
                 await client.get_workflow_handle(identifiant).signal("approbation", {})  # ancre
-                await _attendre(lambda: (racine / "completed" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
         finally:
             with contextlib.suppress(Exception):  # hygiène serveur — jamais bloquant
@@ -547,7 +558,7 @@ def test_absence_de_comptateur_deux_cycles_echec_bloque_reprise(
             async with construire_worker(client):
                 assert NatureIntention.ELECTION in [i.kind for i in _tick(racine)]
                 await _un_cycle(client)  # cycle 1 — élection ; analysis rouge → blocked (#1)
-                await _attendre(lambda: (racine / "blocked" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 # Autorisation 1 → reprise → rejeu… encore rouge (second échec injecté).
                 _autorisation_deblocage(racine, nom)
                 assert NatureIntention.REPRISE_BLOQUEE in [i.kind for i in _tick(racine)]
@@ -564,7 +575,7 @@ def test_absence_de_comptateur_deux_cycles_echec_bloque_reprise(
                 await _un_cycle(client)  # cycle 3 — second signal de reprise (même workflow)
                 await _attendre(lambda: _validation_pour(racine, nom, Position.DELIVERY))
                 await client.get_workflow_handle(identifiant).signal("approbation", {})
-                await _attendre(lambda: (racine / "completed" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await client.get_workflow_handle(identifiant).result() == "completed"
                 # Séquence exacte — deux cycles complets, aucun comptateur nulle part (§8.2).
                 assert _deplacements(racine, nom) == [
@@ -600,7 +611,7 @@ def test_blocage_global_jusqu_a_completion_puis_election(
     # redémarrage défensif (aucun workflow ouvert — historique perdu, §8.4).
     racine, nom_f = projet  # f — bloquée à la main (position pré-blocage analysis)
     nom_g = f"g-{uuid.uuid4().hex[:8]}"  # g — attend en ready
-    dossier_f = racine / "blocked" / nom_f
+    dossier_f = racine / "states" / "blocked" / nom_f
     dossier_f.mkdir()
     (dossier_f / "feature.yaml").write_text(
         serialiser(
@@ -632,7 +643,7 @@ def test_blocage_global_jusqu_a_completion_puis_election(
                 await _un_cycle(client)
                 await _attendre(lambda: _validation_pour(racine, nom_f, Position.DELIVERY))
                 await client.get_workflow_handle(identifiant_f).signal("approbation", {})
-                await _attendre(lambda: (racine / "completed" / nom_f).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom_f).is_dir())
                 # Projet libéré — le tick 2 élit g (§5.1 : seulement après f completed).
                 intentions = _tick(racine)
                 assert any(

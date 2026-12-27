@@ -45,8 +45,9 @@ def _reglages(racine: Path, *, surcharges: SurchargesProjet | None = None) -> Se
 
 def _projet(tmp_path: Path) -> tuple[Path, Settings]:
     racine = tmp_path / "demo"
+    (racine / "states").mkdir(parents=True)  # ADR-045/D45 — positions nestées sous states/
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir()
     (racine / "recipes").mkdir()
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     return racine, _reglages(racine)
@@ -61,7 +62,7 @@ def _deposer(
     criteres: list[str] | None = None,
     pre_blocage: Position | None = None,
 ) -> Path:
-    dossier = racine / str(position) / nom
+    dossier = racine / "states" / str(position) / nom
     dossier.mkdir()
     document = FeatureYaml(
         description=description,
@@ -124,7 +125,7 @@ def _journal(racine: Path) -> list[dict[str, Any]]:
 
 def _deplace(racine: Path, nom: str) -> tuple[Position, dict[str, Any]]:
     position, _ = localiser(racine, nom)
-    contrat_path = racine / str(position) / nom / "feature.yaml"
+    contrat_path = racine / "states" / str(position) / nom / "feature.yaml"
     document = (
         decharger(contrat_path.read_text(encoding="utf-8")) if contrat_path.exists() else None
     )
@@ -270,8 +271,9 @@ def test_election_compression_graphe_a_la_consommation(tmp_path: Path) -> None:
         ]
     )
     racine = tmp_path / "demo"
+    (racine / "states").mkdir(parents=True)  # ADR-045/D45 — positions nestées sous states/
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir()
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     reglages = _reglages(racine, surcharges=surcharges)
     _deposer(racine, "f", Position.READY)
@@ -353,7 +355,7 @@ def test_election_consommee_des_que_projet_libere(tmp_path: Path) -> None:
     asyncio.run(boucle_lancement(obtenir_reglages_occupe, premier_arret, lanceur))
     assert chemin.is_file() and lanceur.demarrages == []  # attend silencieusement
 
-    dossier_g.rename(racine / "completed" / "g")  # g achevé — étape libérée
+    dossier_g.rename(racine / "states" / "completed" / "g")  # g achevé — étape libérée
     second_arret = asyncio.Event()
 
     def obtenir_reglages_libre() -> Settings:
@@ -459,8 +461,9 @@ def test_desactivation_sans_workflow_mouvement_direct(tmp_path: Path) -> None:
         ]
     )
     racine = tmp_path / "demo"
+    (racine / "states").mkdir(parents=True)  # ADR-045/D45 — positions nestées sous states/
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir()
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     reglages = _reglages(racine, surcharges=surcharges)
     _deposer(racine, "f", Position.ANALYSIS)
@@ -487,8 +490,9 @@ def test_desactivation_workflow_ouvert_signal(tmp_path: Path) -> None:
                        Position.TEST, Position.CORRECTION, Position.DELIVERY]
     )
     racine = tmp_path / "demo"
+    (racine / "states").mkdir(parents=True)  # ADR-045/D45 — positions nestées sous states/
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir()
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     reglages = _reglages(racine, surcharges=surcharges)
     _deposer(racine, "f", Position.ANALYSIS)
@@ -570,7 +574,7 @@ def test_reconstruction_pre_gel_yaml_vide_non_electible(tmp_path: Path) -> None:
     resultat = _consommer(chemin, reglages, FauxLanceur())
 
     assert resultat.statut == "consomme"
-    contrat = racine / "ready" / "f" / "feature.yaml"
+    contrat = racine / "states" / "ready" / "f" / "feature.yaml"
     assert contrat.is_file()  # squelette reconstruit — nom et position d'origine (§10.2)
     document = decharger(contrat.read_text(encoding="utf-8"))
     assert document.description is None and document.criteres_acceptation == []  # cas pré-gel
@@ -603,7 +607,7 @@ def test_reconstruction_exigences_gelees_restaurtees_telles_quelles(tmp_path: Pa
 
     assert resultat.statut == "consomme"
     document = decharger(
-        (racine / "analysis" / "f" / "feature.yaml").read_text(encoding="utf-8")
+        (racine / "states" / "analysis" / "f" / "feature.yaml").read_text(encoding="utf-8")
     )
     assert document.description == "d gelée"  # jamais réécrit, aucun contenu inventé (D24)
     assert document.criteres_acceptation == ["c1", "c2"]
@@ -634,7 +638,7 @@ def test_reconstruction_investigation_racine_rejetee(tmp_path: Path) -> None:
     resultat = _consommer(chemin, reglages, FauxLanceur())
     assert resultat.statut == "rejete" and "investigation" in (resultat.motif or "")
     assert (racine / "f").is_dir()  # jamais supprimé (§11)
-    assert not (racine / "analysis" / "f").exists()  # aucune duplication
+    assert not (racine / "states" / "analysis" / "f").exists()  # aucune duplication
 
 
 def test_reconstruction_livrables_non_recopies(tmp_path: Path) -> None:
@@ -657,7 +661,7 @@ def test_reconstruction_livrables_non_recopies(tmp_path: Path) -> None:
     resultat = _consommer(chemin, reglages, FauxLanceur())
 
     assert resultat.statut == "consomme"
-    dossier = racine / "analysis" / "f"
+    dossier = racine / "states" / "analysis" / "f"
     assert (dossier / "feature.yaml").is_file()  # contrat gelé restauré (§4.3)
     assert not (dossier / "livrable.md").exists()  # livrables régénérés, jamais recopiés (§8.3)
 
@@ -744,8 +748,9 @@ def _projet_multi(tmp_path: Path, *, cap: int = 4) -> tuple[dict[str, Path], Set
     inscrits: dict[str, ProjetInscrit] = {}
     for slug in ("alpha", "bravo", "charlie"):
         racine = tmp_path / slug
+        (racine / "states").mkdir(parents=True)  # ADR-045/D45
         for position in Position:
-            (racine / str(position)).mkdir(parents=True)
+            (racine / "states" / str(position)).mkdir()
         (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
         racines[slug] = racine
         inscrits[slug] = ProjetInscrit(root=racine)
@@ -805,7 +810,7 @@ def test_plafond_atteint_election_reportee_silencieusement(tmp_path: Path) -> No
 
     assert lanceur.demarrages == []  # plafond atteint — aucune ouverture
     assert chemin.exists()  # pending conservé — ni rejet, ni trace (§5.1/§12)
-    assert (racines["alpha"] / "ready" / "f-alpha").is_dir()  # intact
+    assert (racines["alpha"] / "states" / "ready" / "f-alpha").is_dir()  # intact
 
 
 def test_plafond_libere_une_election(tmp_path: Path) -> None:
@@ -825,7 +830,7 @@ def test_plafond_libere_une_election(tmp_path: Path) -> None:
     (entree,) = lanceur.demarrages
     assert entree.slug == "alpha" and entree.fonctionnalite == "f-alpha"
     assert not chemin.exists()  # consommée → renamed (D40)
-    assert (racines["alpha"] / "analysis" / "f-alpha").is_dir()  # mouvement synchrone
+    assert (racines["alpha"] / "states" / "analysis" / "f-alpha").is_dir()  # mouvement synchrone
 
 
 def test_plafond_ne_garde_que_les_elections(tmp_path: Path) -> None:
@@ -866,7 +871,7 @@ def test_comptage_workflows_ouverts(tmp_path: Path) -> None:
     ):
         _deposer(racines["charlie"], nom, position)  # non comptés — structurels/terminaux
     assert _workflows_ouverts(reglages) == 3
-    os.symlink(racines["alpha"], racines["bravo"] / "analysis" / "lien")  # §11.3
+    os.symlink(racines["alpha"], racines["bravo"] / "states" / "analysis" / "lien")  # §11.3
     assert _workflows_ouverts(reglages) == 3
 
 

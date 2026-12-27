@@ -81,12 +81,23 @@ def _ecrire_configuration(
         modes[str(etape)] = {"mode": "humain"}
     modes["delivery"] = {"mode": "humain"}  # ancre §7.4/D30
     recipes = {str(etape): "recette-demo@v1" for etape in ETAPES_EXECUTION}
+    stock = tmp_path / "stock-recettes"  # D46 — stock atelier hermétyique
+    (stock / "recette-demo" / "v1").mkdir(parents=True, exist_ok=True)
+    (stock / "recette-demo" / "v1" / "recipe.yaml").write_text(
+        'version: "1.0"\ntitle: Démo intégration\nprompt: |\n  Travaille.\n',
+        encoding="utf-8",
+    )
     configuration = {
+        "storage": {"recipes_root": str(stock)},
+        "logging": {"root": str(tmp_path / "logs")},  # D46 — traçage global hermétisé
         "factory": {
+            "temporal": {  # file dédiée à la simulation — n'intercepte pas un worker réel
+                "task_queue": f"software-factory-it-{uuid.uuid4().hex[:8]}"
+            },
             "execution": {"max_duration_s": 60, "grace_period_s": 5},
             "workflow": {"recipes": recipes, "validation": modes},
             "projets": {"demo": {"root": str(racine)}},
-        }
+        },
     }
     chemin = tmp_path / "config.yaml"
     chemin.write_text(yaml.safe_dump(configuration, allow_unicode=True), encoding="utf-8")
@@ -97,14 +108,14 @@ def _ecrire_configuration(
 def projet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     racine = tmp_path / "demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     _ecrire_configuration(tmp_path, monkeypatch, racine)
     return racine, f"f-{uuid.uuid4().hex[:8]}"  # identifiant de workflow unique par exécution
 
 
 def _deposer(racine: Path, nom: str) -> None:
-    dossier = racine / "ready" / nom
+    dossier = racine / "states" / "ready" / nom
     dossier.mkdir()
     document = FeatureYaml(description="d", criteres_acceptation=["critère A"])
     (dossier / "feature.yaml").write_text(serialiser(document), encoding="utf-8")
@@ -197,13 +208,13 @@ def test_election_chaine_complete_jusqu_a_completed(
             async with construire_worker(client):
                 handle = client.get_workflow_handle(identifiant)
                 await _attendre(
-                    lambda: (racine / "delivery" / nom).is_dir()
+                    lambda: (racine / "states" / "delivery" / nom).is_dir()
                     and any(
                         e["donnees"].get("etape") == "delivery" for e in _validations(racine, nom)
                     )
                 )
                 await handle.signal("approbation", {})  # §7.4 — porte humaine de delivery
-                await _attendre(lambda: (racine / "completed" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "completed" / nom).is_dir())
                 assert await handle.result() == "completed"  # D17 — clôture du workflow
             recettes = _evenements(racine, CategorieJournal.RESULTATS_RECETTES)
             assert len(recettes) == 6 and all(r["donnees"]["succes"] for r in recettes)
@@ -218,7 +229,11 @@ def test_election_chaine_complete_jusqu_a_completed(
 # -- Exactement-fois natif par identifiant de workflow (§6.3 d / D12 / D39 pt 2) ---------
 
 
-def test_exactly_fois_identifiant_de_workflow_unique() -> None:
+def test_exactly_fois_identifiant_de_workflow_unique(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ecrire_configuration(tmp_path, monkeypatch, tmp_path / "demo")  # file isolée
+
     async def scenario() -> None:
         client = await construire_client()
         nom = f"f-{uuid.uuid4().hex[:8]}"  # identifiant unique par exécution
@@ -286,7 +301,7 @@ def test_sequentialite_une_election_a_la_fois_puis_levee(
                 assert sorties_ready[0]["donnees"]["cible"] == "analysis"
                 # Annulation §4.5/D22 — alpha sort du workflow, l'étape est libérée
                 await client.get_workflow_handle(identifiant_a).signal("annulation", {})
-                await _attendre(lambda: (racine / "cancelled" / nom_a).is_dir())
+                await _attendre(lambda: (racine / "states" / "cancelled" / nom_a).is_dir())
                 # Cycle 2 — projet libéré : l'élection pending de zebre est consommée
                 arreter_z = asyncio.Event()
 
@@ -329,9 +344,11 @@ def test_refus_humain_bloque_puis_reprise(
                 # Porte humaine en analysis — refus (§7.4/D21) → blocked, pré-blocage consigné
                 await _attendre(lambda: len(_validations(racine, nom)) >= 1)
                 await handle.signal("refus", {})
-                await _attendre(lambda: (racine / "blocked" / nom).is_dir())
+                await _attendre(lambda: (racine / "states" / "blocked" / nom).is_dir())
                 document = decharger(
-                    (racine / "blocked" / nom / "feature.yaml").read_text(encoding="utf-8")
+                    (
+                        racine / "states" / "blocked" / nom / "feature.yaml"
+                    ).read_text(encoding="utf-8")
                 )
                 assert document.position_pre_blocage is Position.ANALYSIS  # D21 — avant mouvement
                 # Reprise (§8.4) — intention REPRISE_BLOQUEE : signal au workflow ouvert
@@ -346,13 +363,15 @@ def test_refus_humain_bloque_puis_reprise(
                     chemin_reprise, load_settings(), LanceurTemporalReel(client)
                 )
                 assert resultat.statut == "consomme"  # signal délivré — attente durable réveillée
-                await _attendre(lambda: (racine / "analysis" / nom).is_dir())  # position consignée
+                await _attendre(lambda: (racine / "states" / "analysis" / nom).is_dir())
                 # Seconde porte — l'approbation relance la chaîne vers specifications (§3.6).
                 # Le contrat n'est lu qu'à ce stade : la nullification du pré-blocage (D21)
                 # suit le rename de quelques millisecondes — poll sur la seconde validation.
                 await _attendre(lambda: len(_validations(racine, nom)) >= 2)
                 document = decharger(
-                    (racine / "analysis" / nom / "feature.yaml").read_text(encoding="utf-8")
+                    (
+                        racine / "states" / "analysis" / nom / "feature.yaml"
+                    ).read_text(encoding="utf-8")
                 )
                 assert document.position_pre_blocage is None  # nullifié après rename (D21)
                 await handle.signal("approbation", {})

@@ -9,7 +9,8 @@ l'accueil redirige vers l'usine.
 
 from __future__ import annotations
 
-import json
+import re
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,7 +39,7 @@ class FauxLanceurUsine:  # LanceurTemporal déterministe — enregistre les sign
 
 
 def _deposer(racine: Path, nom: str, position: Position, *, contrat: bool = True) -> None:
-    dossier = racine / str(position) / nom
+    dossier = racine / "states" / str(position) / nom
     dossier.mkdir(parents=True)
     if contrat:
         (dossier / "feature.yaml").write_text(
@@ -51,7 +52,7 @@ def _deposer(racine: Path, nom: str, position: Position, *, contrat: bool = True
 def usine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
     racine = tmp_path / "projet-demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     storage = tmp_path / "storage"
     storage.mkdir()
@@ -74,7 +75,41 @@ def usine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNam
 # -- Visibilité : positions, motifs de non-admission, constats (§9.1/§4.2/D31) --------------
 
 
-def test_tableau_positions_motifs_et_constats(usine: SimpleNamespace) -> None:
+def test_tableau_registre_synthese_sans_liste_des_etats(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f-admise", Position.READY)  # contrat conforme — admis
+    EcrivainJournal(usine.racine).consigner_constat(  # D31 — persistant jusqu'à résolution
+        "element-inattendu:zebre", message="élément inattendu à la racine"
+    )
+
+    corps = usine.client.get("/usine").text
+
+    assert "demo" in corps  # le projet reste visible au registre
+    assert "ready : 1" in corps  # pastille de synthèse — seul l'état peuplé est indiqué
+    assert "Liste des états" not in corps  # le détail vit dans l'écran projet
+    assert "element-inattendu:zebre" not in corps  # constats détaillés déplacés
+    assert 'href="/usine"' in corps  # navigation intégrée aux écrans V1
+
+
+def test_tableau_repartition_seuls_etats_peuples_indiques(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f-ready", Position.READY)
+    _deposer(usine.racine, "f-bloquee", Position.BLOCKED)
+
+    corps = usine.client.get("/usine").text
+
+    assert "ready : 1" in corps  # état peuplé — indiqué dans la synthèse
+    assert "blocked : 1" in corps
+    assert "backlog" not in corps  # état à zéro fonctionnalité — rien
+    assert "analysis" not in corps
+
+
+def test_tableau_projet_sans_fonctionnalite_naffiche_rien(usine: SimpleNamespace) -> None:
+    corps = usine.client.get("/usine").text  # fixture : toutes positions vides
+
+    assert "fonctionnalité" not in corps  # nombre à zéro — aucun compteur
+    assert "ready" not in corps  # aucune répartition non plus
+
+
+def test_ecran_projet_positions_motifs_et_constats(usine: SimpleNamespace) -> None:
     _deposer(usine.racine, "f-admise", Position.READY)  # contrat conforme — admis
     _deposer(usine.racine, "f-sans-contrat", Position.READY, contrat=False)  # non admis §4.2
     _deposer(usine.racine, "f-analyse", Position.ANALYSIS)
@@ -82,20 +117,20 @@ def test_tableau_positions_motifs_et_constats(usine: SimpleNamespace) -> None:
         "element-inattendu:zebre", message="élément inattendu à la racine"
     )
 
-    corps = usine.client.get("/usine").text
+    corps = usine.client.get("/usine/demo/journal").text
 
     for nom in ("f-admise", "f-sans-contrat", "f-analyse"):
         assert nom in corps  # fonctionnalités par position (§9.1)
     assert 'class="motifs"' in corps  # motifs de non-admission visibles (§4.2/D27)
     assert "element-inattendu:zebre" in corps  # constats persistants (D31)
-    assert 'href="/usine"' in corps  # navigation intégrée aux écrans V1
+    assert "Historique des modifications" in corps  # journal intégré à l'écran projet
 
 
 def test_retour_backlog_propose_seulement_aux_non_admis(usine: SimpleNamespace) -> None:
     _deposer(usine.racine, "f-admise", Position.READY)  # admis — sans objet (§4.2)
     _deposer(usine.racine, "f-sans-contrat", Position.READY, contrat=False)  # non admis
 
-    corps = usine.client.get("/usine").text
+    corps = usine.client.get("/usine/demo/journal").text  # écran projet — liste des états
 
     assert corps.count("retour-backlog") == 1  # §4.2/D14 — formulaire réservé aux non-admis
 
@@ -109,7 +144,7 @@ def test_approbation_signale(usine: SimpleNamespace) -> None:
 
     reponse = usine.client.post("/usine/demo/f/approbation", follow_redirects=False)
 
-    assert reponse.status_code == 303 and "/usine?info=" in reponse.headers["location"]
+    assert reponse.status_code == 303 and "/usine/demo/journal?info=" in reponse.headers["location"]
     assert usine.lanceur.signaux == [("demo", "f", "approbation", {})]  # §7.3 — D16
 
 
@@ -119,7 +154,7 @@ def test_approbation_consigne_decision_humaine(usine: SimpleNamespace) -> None:
 
     reponse = usine.client.post("/usine/demo/f/approbation", follow_redirects=False)
 
-    assert reponse.status_code == 303 and "/usine?info=" in reponse.headers["location"]
+    assert reponse.status_code == 303 and "/usine/demo/journal?info=" in reponse.headers["location"]
     decisions = [
         e
         for e in EcrivainJournal(usine.racine).lire_evenements()
@@ -180,7 +215,7 @@ def test_reprise_autorisation_journal_deblocage(usine: SimpleNamespace) -> None:
     _deposer(  # blocked avec position pré-blocage consignée (D21)
         usine.racine, "f", Position.BLOCKED
     )
-    contrat = usine.racine / str(Position.BLOCKED) / "f" / "feature.yaml"
+    contrat = usine.racine / "states" / "blocked" / "f" / "feature.yaml"
     document = FeatureYaml(
         description="d", criteres_acceptation=["c"], position_pre_blocage=Position.ANALYSIS
     )
@@ -234,7 +269,7 @@ def test_annulation_workflow_ouvert_signale(usine: SimpleNamespace) -> None:
 
     assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
     assert usine.lanceur.signaux == [("demo", "f", "annulation", {})]
-    assert (usine.racine / str(Position.ANALYSIS) / "f").is_dir()  # aucun mouvement direct
+    assert (usine.racine / "states" / "analysis" / "f").is_dir()  # aucun mouvement direct
 
 
 def test_annulation_sans_workflow_deplace_directement(usine: SimpleNamespace) -> None:
@@ -243,8 +278,8 @@ def test_annulation_sans_workflow_deplace_directement(usine: SimpleNamespace) ->
     reponse = usine.client.post("/usine/demo/f/annulation", follow_redirects=False)
 
     assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
-    assert (usine.racine / str(Position.CANCELLED) / "f").is_dir()  # §4.5 — mouvement direct
-    assert not (usine.racine / str(Position.ANALYSIS) / "f").exists()
+    assert (usine.racine / "states" / "cancelled" / "f").is_dir()  # §4.5 — mouvement direct
+    assert not (usine.racine / "states" / "analysis" / "f").exists()
     mouvements = [
         e
         for e in EcrivainJournal(usine.racine).lire_evenements()
@@ -259,13 +294,13 @@ def test_annulation_completed_refusee(usine: SimpleNamespace) -> None:
     reponse = usine.client.post("/usine/demo/f/annulation", follow_redirects=False)
 
     assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
-    assert (usine.racine / str(Position.COMPLETED) / "f").is_dir()  # jamais supprimé
+    assert (usine.racine / "states" / "completed" / "f").is_dir()  # jamais supprimé
 
 
-# -- Retour manuel en backlog (§4.2/D14) -------------------------------------------------------
+# -- Retour manuel en backlog (§4.2 — exécution synchrone contrôlée) ---------------------------
 
 
-def test_retour_backlog_intention_emise(usine: SimpleNamespace) -> None:
+def test_retour_backlog_deplace_directement_et_trouve(usine: SimpleNamespace) -> None:
     _deposer(usine.racine, "f-sans-contrat", Position.READY, contrat=False)  # non admis
 
     reponse = usine.client.post(
@@ -273,11 +308,16 @@ def test_retour_backlog_intention_emise(usine: SimpleNamespace) -> None:
     )
 
     assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
-    pending = list((usine.racine / ".orchestrator" / "intents" / "pending").iterdir())
-    assert len(pending) == 1
-    contenu = json.loads(pending[0].read_text(encoding="utf-8"))
-    assert contenu["kind"] == "retour_backlog"  # émise par l'interface — jamais scanner
-    assert "ready" in pending[0].read_text(encoding="utf-8")  # position source consignée
+    assert (usine.racine / "states" / "backlog" / "f-sans-contrat").is_dir()  # §4.2 — mouvement
+    assert not (usine.racine / "states" / "ready" / "f-sans-contrat").exists()
+    mouvements = [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.DEPLACEMENTS_DOSSIERS
+    ]
+    assert mouvements and mouvements[0].donnees.get("cible") == "backlog"  # D24 — journal
+    # Plus d'intention asynchrone : le canal Temporal est abandonné pour cette action.
+    assert list((usine.racine / ".orchestrator" / "intents" / "pending").iterdir()) == []
 
 
 def test_retour_backlog_admis_sans_objet(usine: SimpleNamespace) -> None:
@@ -292,6 +332,60 @@ def test_retour_backlog_admis_sans_objet(usine: SimpleNamespace) -> None:
 
 
 # -- Réglage de l'intervalle (§10/D26) et accueil (surface V1 supprimée) ------------------------
+
+
+# -- Passage explicite backlog → ready (§4.2/D14) --------------------------------------------
+
+
+def test_vers_ready_deplace_directement_et_trouve(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f", Position.BACKLOG)  # lanceur : aucun workflow ouvert
+
+    reponse = usine.client.post("/usine/demo/f/vers-ready", follow_redirects=False)
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    assert (usine.racine / "states" / "ready" / "f").is_dir()  # §4.2/D14 — mouvement direct
+    assert not (usine.racine / "states" / "backlog" / "f").exists()
+    mouvements = [
+        e
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.DEPLACEMENTS_DOSSIERS
+    ]
+    assert mouvements and mouvements[0].donnees.get("cible") == "ready"  # D24 — journal
+
+
+def test_vers_ready_hors_backlog_sans_objet(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f", Position.ANALYSIS)
+
+    reponse = usine.client.post("/usine/demo/f/vers-ready", follow_redirects=False)
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert (usine.racine / "states" / "analysis" / "f").is_dir()  # jamais déplacé
+
+
+def test_vers_ready_propose_seulement_en_backlog(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "dans-backlog", Position.BACKLOG)
+    _deposer(usine.racine, "dans-analysis", Position.ANALYSIS)
+
+    corps = usine.client.get("/usine/demo/journal").text
+
+    assert 'action="/usine/demo/dans-backlog/vers-ready"' in corps  # slug complet
+    assert corps.count("/vers-ready") == 1  # action primaire réservée aux membres du backlog
+
+
+def test_ecran_projet_toutes_les_actions_portent_le_slug_complet(usine: SimpleNamespace) -> None:
+    """Régression terrain — chaque formulaire d'action doit porter le slug entier :
+    une clé ``projet.slug`` indéfinie rendait vide et produisait une URL « //»
+    donc un 404 au clic, sur TOUTES les actions de l'écran projet."""
+    _deposer(usine.racine, "f-backlog", Position.BACKLOG)
+    _deposer(usine.racine, "f-etape", Position.ANALYSIS)
+
+    corps = usine.client.get("/usine/demo/journal").text
+
+    actions = re.findall(r'action="(/usine/[^"]*)"', corps)
+    assert actions, "aucun formulaire d'action trouvé sur l'écran projet"
+    assert all("//" not in a for a in actions), f"URL suspecte (segment vide) : {actions}"
+    assert "/usine/demo/f-backlog/vers-ready" in actions  # §4.2/D14
+    assert "/usine/demo/f-etape/approbation" in actions  # §7.3
 
 
 def test_reglage_intervalle_ecrit_et_valide(usine: SimpleNamespace) -> None:
@@ -319,3 +413,103 @@ def test_acueil_redirige_vers_usine(usine: SimpleNamespace) -> None:
     reponse = usine.client.get("/", follow_redirects=False)
 
     assert reponse.status_code == 307 and reponse.headers["location"] == "/usine"
+
+
+# -- Suppression d'un projet (§5.1/D44 — corbeille du tableau, confirmation explicite) ----------
+
+
+def test_tableau_propose_la_corbeille_de_suppression(usine: SimpleNamespace) -> None:
+    corps = usine.client.get("/usine").text
+
+    assert 'action="/usine/demo/suppression"' in corps  # corbeille à droite du nom (§5.1/D44)
+    assert 'name="confirmation"' in corps  # confirmation explicite par saisie (§12 V1)
+
+
+def test_suppression_retire_registre_et_donnees(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "f", Position.ANALYSIS)  # contenu existant — tout part
+
+    reponse = usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "demo"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert configuration["factory"]["projets"] == {}  # registre vidé (D44)
+    assert not usine.racine.exists()  # données supprimées physiquement (§12 V1 — confirmé)
+    assert "/usine/demo/journal" not in usine.client.get("/usine").text  # plus visible
+
+
+def test_suppression_confirmation_inexacte_refusee(usine: SimpleNamespace) -> None:
+    reponse = usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "Demo"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert "demo" in configuration["factory"]["projets"]  # registre intact — §12 V1
+    assert usine.racine.is_dir()  # données intactes
+
+
+def test_suppression_projet_absent_du_registre(usine: SimpleNamespace) -> None:
+    reponse = usine.client.post(
+        "/usine/inconnu/suppression", data={"confirmation": "inconnu"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert usine.racine.is_dir()  # rien n'est touché — l'usine connaît ses projets par registre
+
+
+def test_suppression_preserve_le_reste_de_la_configuration(usine: SimpleNamespace) -> None:
+    usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "demo"}, follow_redirects=False
+    )
+
+    texte_apres = usine.chemin_config.read_text(encoding="utf-8")
+    assert "projects_root" in texte_apres  # reste conservé (édition chirurgicale, §5.1)
+    assert "scan_interval_s: 60" in texte_apres
+    assert str(usine.racine) not in texte_apres  # entrée du projet retirée
+
+
+def test_suppression_dernier_projet_registre_replier_valide(usine: SimpleNamespace) -> None:
+    reponse = usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "demo"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert configuration["factory"]["projets"] == {}  # replié en `{}` — nullité refusée (D7)
+    assert usine.client.get("/usine").status_code == 200  # l'usine continue de fonctionner
+
+
+def test_suppression_racine_non_projet_donnees_conservees(usine: SimpleNamespace) -> None:
+    root_orphelin = usine.racine.parent / "racine-orpheline"
+    root_orphelin.mkdir()  # dossier nu — ni manifeste (D34) ni positions (§9.1)
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    configuration["factory"]["projets"]["orphelin"] = {"root": str(root_orphelin)}
+    usine.chemin_config.write_text(yaml.safe_dump(configuration), encoding="utf-8")
+
+    reponse = usine.client.post(
+        "/usine/orphelin/suppression", data={"confirmation": "orphelin"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert root_orphelin.is_dir()  # garde anti-erreur de registre — données conservées
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert "orphelin" not in configuration["factory"]["projets"]  # retiré du registre
+    assert "demo" in configuration["factory"]["projets"]  # voisin intact (chirurgical)
+
+
+def test_suppression_entree_obsolete_racine_deja_absente(usine: SimpleNamespace) -> None:
+    shutil.rmtree(usine.racine)  # racine manquante — entrée en erreur sur le tableau
+    corps = usine.client.get("/usine").text
+
+    assert "racine manquante" in corps  # entrée obsolète visible (D44)
+    assert 'action="/usine/demo/suppression"' in corps  # corbeille proposée aussi ici
+
+    reponse = usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "demo"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert configuration["factory"]["projets"] == {}  # nettoyage effectif du registre

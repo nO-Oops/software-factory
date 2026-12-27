@@ -117,7 +117,7 @@ def test_resoudre_workflow_surcharge_projet_cle_par_cle() -> None:
 def projet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Settings]:
     racine = tmp_path / "demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     reglages = Settings(factory=FactorySettings(projets={"demo": ProjetInscrit(root=racine)}))
     # Les activités relisent la configuration à chaque appel (§3.5/D20) — injection
     # déterministe ici (motif E10.6) ; le chemin réel est exercé en intégration.
@@ -134,7 +134,7 @@ def _deposer(
     criteres: list[str] | None = None,
     livrable: bool = True,
 ) -> Path:
-    dossier = racine / position.value / nom
+    dossier = racine / "states" / position.value / nom
     dossier.mkdir(parents=True)
     accepte = ["critère A"] if criteres is None else criteres
     (dossier / "feature.yaml").write_text(
@@ -210,7 +210,7 @@ def test_validate_step_hors_types_geles_inchange(projet: tuple[Path, Settings]) 
     """§7.1 — types non concernés (development ici) : le plancher s'applique telle
     quelle (Recipe + marqueur), sans contrôle de contrat ajouté."""
     racine, _ = projet
-    dossier = racine / "development" / "f"
+    dossier = racine / "states" / "development" / "f"
     dossier.mkdir(parents=True)
     (dossier / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
     # Pas de feature.yaml — le plancher des types sans exigences gelées ne le lit pas.
@@ -228,7 +228,7 @@ def test_validate_step_criteres_configuration_consignes(
     (interface E10.10 ; §12 — le journal est la mémoire, D24)."""
     racine = tmp_path / "demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     reglages = Settings(
         factory=FactorySettings(
             workflow=WorkflowGlobal(
@@ -271,7 +271,7 @@ def test_validate_step_deux_etages_distincts(
     jamais les critères d'acceptation gelés (contrat inchangé), et inversement."""
     racine = tmp_path / "demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
+        (racine / "states" / str(position)).mkdir(parents=True)
     reglages = Settings(
         factory=FactorySettings(
             workflow=WorkflowGlobal(

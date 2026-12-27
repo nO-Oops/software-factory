@@ -26,8 +26,8 @@ from orchestrator.workflows import activites
 def projet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Settings]:
     racine = tmp_path / "demo"
     for position in Position:
-        (racine / str(position)).mkdir(parents=True)
-    dossier = racine / "ready" / "f"
+        (racine / "states" / str(position)).mkdir(parents=True)
+    dossier = racine / "states" / "ready" / "f"
     dossier.mkdir()
     (dossier / "feature.yaml").write_text(
         serialiser(FeatureYaml(description="d", criteres_acceptation=["c"])), encoding="utf-8"
@@ -67,13 +67,14 @@ def test_move_folder_deja_en_place_est_un_noop(projet: tuple[Path, Settings]) ->
     # du workflow retrouve le dossier en place ; pas de refus, pas de trace fantôme (D24 :
     # aucun mouvement sans trace — ici il n'y a plus de mouvement à tracer).
     racine, _ = projet
-    (racine / "ready" / "f").rename(racine / "analysis" / "f")  # déjà à la cible
+    # déjà à la cible — aucun mouvement n'est émis
+    (racine / "states" / "ready" / "f").rename(racine / "states" / "analysis" / "f")
 
     resultat = asyncio.run(activites.move_folder("demo", "f", Position.ANALYSIS.value))
 
     assert resultat == {"source": "analysis", "cible": "analysis"}
     assert _journal(racine) == []  # no-op — aucune trace, aucun gel rejoué
-    assert (racine / "analysis" / "f" / "feature.yaml").is_file()  # dossier intact
+    assert (racine / "states" / "analysis" / "f" / "feature.yaml").is_file()  # dossier intact
 
 
 def test_move_folder_mouvement_nominal_avec_gel(projet: tuple[Path, Settings]) -> None:
@@ -84,7 +85,8 @@ def test_move_folder_mouvement_nominal_avec_gel(projet: tuple[Path, Settings]) -
     resultat = asyncio.run(activites.move_folder("demo", "f", Position.ANALYSIS.value))
 
     assert resultat == {"source": "ready", "cible": "analysis"}
-    assert (racine / "analysis" / "f").is_dir() and not (racine / "ready" / "f").exists()
+    assert (racine / "states" / "analysis" / "f").is_dir()
+    assert not (racine / "states" / "ready" / "f").exists()
     deplacements = [e for e in _journal(racine) if e["categorie"] == "Déplacements de dossiers"]
     assert [(e["donnees"]["source"], e["donnees"]["cible"]) for e in deplacements] == [
         ("ready", "analysis")
@@ -101,12 +103,13 @@ def test_move_folder_completed_consigne_livraisons(projet: tuple[Path, Settings]
     # §12 — « Livraisons » : l'arc unique vers ``completed`` (verrou humain D17,
     # approbation préalable §7.4/D30) porte son événement — avant le mouvement (D24).
     racine, _ = projet
-    (racine / "ready" / "f").rename(racine / "delivery" / "f")
+    (racine / "states" / "ready" / "f").rename(racine / "states" / "delivery" / "f")
 
     resultat = asyncio.run(activites.move_folder("demo", "f", Position.COMPLETED.value))
 
     assert resultat == {"source": "delivery", "cible": "completed"}
-    assert (racine / "completed" / "f").is_dir() and not (racine / "delivery" / "f").exists()
+    assert (racine / "states" / "completed" / "f").is_dir()
+    assert not (racine / "states" / "delivery" / "f").exists()
     livraisons = [e for e in _journal(racine) if e["categorie"] == "Livraisons"]
     assert len(livraisons) == 1
     assert livraisons[0]["donnees"] == {"source": "delivery", "cible": "completed"}
@@ -116,7 +119,8 @@ def test_move_folder_sans_gel_hors_analysis(projet: tuple[Path, Settings]) -> No
     # Le gel D41 ne concerne que l'entrée dans analysis (§4.3) — mouvement direct
     # vers une autre étape : trace du déplacement seule.
     racine, _ = projet
-    (racine / "ready" / "f").rename(racine / "specifications" / "f")  # en place à specifications
+    # en place à specifications — aucun mouvement n'est émis
+    (racine / "states" / "ready" / "f").rename(racine / "states" / "specifications" / "f")
 
     resultat = asyncio.run(activites.move_folder("demo", "f", Position.ARCHITECTURE.value))
 
@@ -150,7 +154,8 @@ def test_validate_step_echec_fonctionnel_route_par_position(
     projet: tuple[Path, Settings], etape: Position, attendue: str | None
 ) -> None:
     racine, _ = projet
-    (racine / "ready" / "f").rename(racine / etape.value / "f")  # la fonctionnalité à l'étape
+    # la fonctionnalité à l'étape
+    (racine / "states" / "ready" / "f").rename(racine / "states" / etape.value / "f")
 
     resultat = asyncio.run(activites.validate_step("demo", "f", etape.value, False))
 
@@ -176,8 +181,8 @@ def test_validate_step_succes_route_par_position(
     # Succès déterministe = Recipe conclue + livrable marqueur présent (plancher §7 —
     # le squelette par type de tâche est le livrable d'E10.8).
     racine, _ = projet
-    (racine / "ready" / "f").rename(racine / etape.value / "f")
-    dossier = racine / etape.value / "f"  # rebound après le déplacement
+    (racine / "states" / "ready" / "f").rename(racine / "states" / etape.value / "f")
+    dossier = racine / "states" / etape.value / "f"  # rebound après le déplacement
     (dossier / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
 
     resultat = asyncio.run(activites.validate_step("demo", "f", etape.value, True))

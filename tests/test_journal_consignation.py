@@ -191,7 +191,7 @@ def test_conservation_independante_du_remplacement_des_livrables(tmp_path: Path)
     # livrables (§8.3) : remplacer un livrable ne touche pas une ligne du journal.
     racine = _racine(tmp_path)
     ecrivain = EcrivainJournal(racine)
-    dossier = racine / "ready" / "fonctionnalite"
+    dossier = racine / "states" / "ready" / "fonctionnalite"
     dossier.mkdir(parents=True)
     livrable = dossier / "livrable.txt"
     ecrivain.consigner(CategorieJournal.LIVRAISONS, fonctionnalite="fonctionnalite")
@@ -338,7 +338,7 @@ def test_scenario_sonde_de_non_repetition_D31(tmp_path: Path) -> None:
     # ADR-031 — sonde prévue : dossier persistant non admis ⇒ une seule entrée
     # jusqu'à résolution, sans répétition aux ticks du scanner (§12/D31).
     racine = _racine(tmp_path)
-    (racine / "ready" / "incomplet").mkdir(parents=True)  # dossier non admis persistant
+    (racine / "states" / "ready" / "incomplet").mkdir(parents=True)  # dossier non admis persistant
     ecrivain = EcrivainJournal(racine)
     for _tick in range(5):  # cinq ticks du scanner (D26)
         ecrivain.consigner_constat("non-admis:incomplet", fonctionnalite="incomplet")

@@ -4,10 +4,13 @@ Visibilité et décisions humaines (§7.3/§8.4) : fonctionnalités par position
 non-admission (§4.2 — verdicts recalculés D27), constats persistants (D31), formulaires
 d'approbation/refus, autorisations de reprise (§8.4 — événement journal « deblocage »
 détecté par le scanner au tick suivant : **aucune intention n'est émise directement par
-l'interface**), bouton d'arrêt (§8.5), retour manuel en ``backlog`` des non-admis
-(§4.2/D14 — atomique/tracé/loggué via le lanceur), annulation (§4.5 — signal si workflow
+l'interface**), bouton d'arrêt (§8.5), retour manuel en ``backlog`` des non-admis (§4.2 —
+mouvement contrôlé, atomique et tracé, journal d'abord), passage explicite ``backlog → ready``
+(§4.2/D14 — mouvement direct tracé journal d'abord), annulation (§4.5 — signal si workflow
 ouvert, sinon mouvement direct tracé), réglage de l'intervalle (§10/D26 — appliqué au
-tick suivant).
+tick suivant), suppression d'un projet depuis le tableau (§5.1/D44 — corbeille à droite
+du nom, confirmation explicite par saisie de l'identifiant : retrait chirurgical du
+registre puis données supprimées sous garde anti-erreur de registre).
 
 Le glisser-déposer manuel n'autorise jamais rien (§4.2) : seuls des formulaires explicites
 existent, chacun tracé sans identité d'acteur (D16). Les écrans projets V1 sont préservés —
@@ -20,13 +23,14 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import yaml
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
@@ -38,7 +42,7 @@ from orchestrator.config import (
     load_settings,
     resoudre_workflow,
 )
-from orchestrator.errors import StorageError
+from orchestrator.errors import CorruptProjectDataError, StorageError
 from orchestrator.features.admission import FICHIER_CONTRAT, evaluer_dossier_ready
 from orchestrator.features.contract import decharger
 from orchestrator.features.graph import construire_graphe_effectif
@@ -47,13 +51,23 @@ from orchestrator.features.mouvements import (
     MouvementRefuseError,
     VerrouIndisponibleError,
     localiser,
+    revenir_en_backlog,
 )
-from orchestrator.features.positions import ETAPES_EXECUTION, Position
-from orchestrator.features.publication import publier_recipe
+from orchestrator.features.positions import (
+    ETAPES_EXECUTION,
+    Position,
+    chemin_position,
+)
+from orchestrator.features.projet import FICHIER_PROJET, lire_projet, modifier_projet
+from orchestrator.features.publication import POINT_ENTREE, publier_recipe
+from orchestrator.features.recipes import (
+    motif_libelle,
+    motif_nom_bundle,
+    reconnaitre,
+)
 from orchestrator.features.squelette import creer_squelette
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
-from orchestrator.scanner.intentions import NatureIntention, emettre, nouvelle_intention
 from orchestrator.workflows.activites import deplacer_fonctionnalite
 
 if TYPE_CHECKING:  # pragma: no cover — les vues ne touchent jamais Temporal (import local)
@@ -77,6 +91,69 @@ def _reglages_factory() -> FactorySettings:
     return load_settings().factory
 
 
+def _stock_recettes() -> Path:
+    """Stock atelier de Recipes (D46/ADR-046) — version unique partagée par tous les
+    projets ; relu à chaque requête comme les autres réglages (§10/D26)."""
+    return load_settings().storage.recipes_root
+
+
+def _catalogue_recettes(
+    defaits: dict[Position, str] | None = None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Catalogue des Recipes pour les formulaires de création et de modification
+    (D46/D42 — lister = résoudre).
+
+    Une entrée par étape exécutable : références plates ``bundle@libellé`` reconnues au
+    stock, réparties en « principales » (même famille que la référence de pré-cochage).
+    ``defaits`` : map étape→référence du pré-cochage — défauts globaux (création) ou
+    valeurs effectuelles du projet (modification, §3.4). Les anomalies d'agencement
+    sont retournées telles quelles — affichées honnêtement, jamais corrigées
+    silencieusement (§11)."""
+    versions, anomalies = reconnaitre(_stock_recettes())
+    par_bundle: dict[str, list[str]] = {}
+    for version in versions:
+        if version.point_entree:  # sans recipe.yaml la résolution échouerait — non proposée
+            par_bundle.setdefault(version.bundle, []).append(version.libelle)
+    base = _reglages_factory().workflow.recipes if defaits is None else defaits
+    etapes: list[dict[str, Any]] = []
+    for position in ETAPES_EXECUTION:
+        defaut = base.get(position)
+        toutes = sorted(
+            f"{nom}@{libelle}" for nom, libelles in par_bundle.items() for libelle in libelles
+        )
+        famille = defaut.partition("@")[0] if defaut else ""  # bundle mappé au yaml (D42)
+        principales = [r for r in toutes if famille and r.startswith(famille + "@")]
+        autres = [r for r in toutes if r not in principales]
+        if defaut is not None and defaut not in toutes:
+            principales.insert(0, defaut)  # défaut affiché même hors stock — le POST validera
+        etapes.append(
+            {
+                "position": str(position),
+                "defaut": defaut,
+                "principales": principales,
+                "autres": autres,
+            }
+        )
+    return etapes, anomalies
+
+
+def _reference_refusee(reference: str, stock: Path) -> str | None:
+    """Motif de refus D42/D46 d'une référence soumise par le formulaire, ou ``None``.
+
+    Format strict ``<bundle>@<libellé>`` (pas d'empreinte — l'épinglage relève du
+    lancement, D29), puis existence réelle au stock : toute référence invraisemblable
+    est refusée avant tout effet de bord (§11.3)."""
+    if reference.count("@") != 1 or "#" in reference:
+        return "format attendu <bundle>@<libellé>"
+    bundle, _, libelle = reference.partition("@")
+    motif = motif_nom_bundle(bundle) or motif_libelle(libelle)
+    if motif is not None:
+        return motif
+    if not (stock / bundle / libelle / POINT_ENTREE).is_file():
+        return "absent du stock atelier"
+    return None
+
+
 def _racine_projet(reglages: FactorySettings, slug: str) -> Path | None:
     """Racine du projet depuis le registre (D44) — ``None`` si absent ou racine manquante."""
     projet = reglages.projets.get(slug)  # type: ignore[arg-type]
@@ -85,11 +162,15 @@ def _racine_projet(reglages: FactorySettings, slug: str) -> Path | None:
     return Path(projet.root)
 
 
-def _retour(message: str | None, *, erreur: bool = False) -> RedirectResponse:
-    """303 vers l'écran usine avec bandeau (pattern V1 — formulaires utilisables sans
-    JavaScript)."""
+def _retour(
+    message: str | None, *, erreur: bool = False, projet: str | None = None
+) -> RedirectResponse:
+    """303 avec bandeau (pattern V1 — formulaires utilisables sans JavaScript) : vers
+    l'écran usine par défaut, ou vers l'écran du ``projet`` donné — les actions sur
+    une fonctionnalité ne font jamais quitter sa fiche (§12)."""
     cle = "erreur" if erreur else "info"
-    return RedirectResponse(f"/usine?{cle}={quote(message or '')}", status_code=303)
+    base = f"/usine/{projet}/journal" if projet else "/usine"
+    return RedirectResponse(f"{base}?{cle}={quote(message or '')}", status_code=303)
 
 
 async def _lanceur(request: Request) -> LanceurTemporal:
@@ -147,6 +228,56 @@ def _constats_ouverts(racine: Path) -> list[dict[str, str]]:
     return [etats[cle] for cle in sorted(etats)]
 
 
+def _donnees_projet(racine: Path) -> dict[str, Any]:
+    """État courant d'un projet lu depuis le filesystem (§9.1 — le filesystem fait
+    autorité) : groupes par position avec leurs membres (verdicts READY recalculés D27,
+    jamais stockés), totaux et constats persistants (D31). Partagé par l'écran usine
+    (compteurs de synthèse) et l'écran projet (liste des états complète)."""
+    positions: list[dict[str, Any]] = []
+    for position in Position:  # ordre de déclaration — déterministe (D27)
+        dossier_position = chemin_position(racine, position)
+        if not dossier_position.is_dir() or dossier_position.is_symlink():  # §11.3
+            continue
+        membres: list[dict[str, Any]] = []
+        for chemin in sorted(dossier_position.iterdir(), key=lambda e: e.name):
+            if not chemin.is_dir() or chemin.is_symlink():  # §11.3 — jamais suivi
+                continue
+            nom = chemin.name
+            motifs: list[str] = []
+            retournable = False
+            if position is Position.READY:
+                verdict = evaluer_dossier_ready(chemin)  # recalculé D27 — jamais stocké
+                if not verdict.admis:
+                    motifs = list(verdict.motifs)
+                    retournable = True  # §4.2/D14 — les non-admis sont retournables
+            membres.append(
+                {
+                    "nom": nom,
+                    "motifs": motifs,
+                    # §7.2 — portes humaines : approbation/refus/arrêt proposés sur les
+                    # étapes d'exécution ; feedback honnête si aucun workflow n'est ouvert.
+                    "en_etape": position in ETAPES_EXECUTION,
+                    "bloquee": position is Position.BLOCKED,  # §8.4 — reprise
+                    "retournable": retournable,
+                    # §4.2/D14 — décision explicite : le passage backlog → ready est un arc
+                    # structurel hors graphe ; mouvement direct tracé journal d'abord (D24).
+                    "en_backlog": position is Position.BACKLOG,
+                    # §4.5/D22 — annulation depuis tout état sauf completed ; cancelled
+                    # est déjà terminal (idempotence D40).
+                    "annulable": position not in (Position.COMPLETED, Position.CANCELLED),
+                }
+            )
+        positions.append({"position": position.value, "membres": membres})
+    return {
+        "positions": positions,
+        "total": sum(len(groupe["membres"]) for groupe in positions),
+        "nb_bloquees": next(
+            (len(groupe["membres"]) for groupe in positions
+             if groupe["position"] == Position.BLOCKED.value), 0),
+        "constats": _constats_ouverts(racine),
+    }
+
+
 # -- Écran usine (§9.1 — le filesystem fait autorité) --------------------------------------
 
 
@@ -160,49 +291,26 @@ def usine_tableau(request: Request) -> HTMLResponse:
     projets: list[dict[str, Any]] = []
     for slug in sorted(reglages.projets):  # ordre déterministe (D27)
         entree: dict[str, Any] = {
-            "slug": str(slug), "positions": [], "constats": [], "total": 0, "nb_bloquees": 0}
+            "slug": str(slug), "total": 0, "nb_bloquees": 0, "nb_constats": 0,
+            "repartition": []}
         racine = _racine_projet(reglages, str(slug))
         if racine is None:
             entree["erreur"] = f"projet « {slug} » absent du registre ou racine manquante (D44)"
             projets.append(entree)
             continue
         entree["racine"] = str(racine)
-        for position in Position:  # ordre de déclaration — déterministe (D27)
-            dossier_position = racine / str(position)
-            if not dossier_position.is_dir() or dossier_position.is_symlink():  # §11.3
-                continue
-            membres: list[dict[str, Any]] = []
-            for chemin in sorted(dossier_position.iterdir(), key=lambda e: e.name):
-                if not chemin.is_dir() or chemin.is_symlink():  # §11.3 — jamais suivi
-                    continue
-                nom = chemin.name
-                motifs: list[str] = []
-                retournable = False
-                if position is Position.READY:
-                    verdict = evaluer_dossier_ready(chemin)  # recalculé D27 — jamais stocké
-                    if not verdict.admis:
-                        motifs = list(verdict.motifs)
-                        retournable = True  # §4.2/D14 — les non-admis sont retournables
-                membres.append(
-                    {
-                        "nom": nom,
-                        "motifs": motifs,
-                        # §7.2 — portes humaines : approbation/refus/arrêt proposés sur les
-                        # étapes d'exécution ; feedback honnête si aucun workflow n'est ouvert.
-                        "en_etape": position in ETAPES_EXECUTION,
-                        "bloquee": position is Position.BLOCKED,  # §8.4 — reprise
-                        "retournable": retournable,
-                        # §4.5/D22 — annulation depuis tout état sauf completed ; cancelled
-                        # est déjà terminal (idempotence D40).
-                        "annulable": position not in (Position.COMPLETED, Position.CANCELLED),
-                    }
-                )
-            entree["positions"].append({"position": position.value, "membres": membres})
-        entree["total"] = sum(len(groupe["membres"]) for groupe in entree["positions"])
-        entree["nb_bloquees"] = next(
-            (len(groupe["membres"]) for groupe in entree["positions"]
-             if groupe["position"] == Position.BLOCKED.value), 0)
-        entree["constats"] = _constats_ouverts(racine)
+        # Compteurs de synthèse uniquement — la liste des états, les constats et
+        # l'historique vivent dans l'écran projet (/usine/<slug>/journal).
+        synthese = _donnees_projet(racine)
+        entree["total"] = synthese["total"]
+        entree["nb_bloquees"] = synthese["nb_bloquees"]
+        entree["nb_constats"] = len(synthese["constats"])
+        # Répartition par état — seuls les états peuplés sont indiqués ; un état à
+        # zéro fonctionnalité disparaît de la synthèse (projet vide : rien du tout).
+        entree["repartition"] = [
+            {"position": groupe["position"], "nb": len(groupe["membres"])}
+            for groupe in synthese["positions"] if groupe["membres"]
+        ]
         projets.append(entree)
     return templates.TemplateResponse(
         request,
@@ -217,9 +325,15 @@ def usine_tableau(request: Request) -> HTMLResponse:
 
 
 @router.get("/usine/{slug}/journal", response_model=None)  # union — doctrine V1
-def usine_journal(request: Request, slug: str) -> HTMLResponse | RedirectResponse:
-    """Journal du projet (§12/D24 — mémoire indépendante) : les plus récents d'abord,
-    cent dernières lignes."""
+def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectResponse:
+    """Écran projet — plusieurs informations réunies sur une seule page : liste des
+    états par position (portes humaines §7.2/§8.4 incluses), constats persistants
+    (D31) et historique des modifications du projet (§12/D24 — mémoire indépendante,
+    cent derniers événements, les plus récents d'abord).
+
+    L'URL historique « /journal » est conservée (surface V1 testée ; une route nue
+    « /usine/<slug>» masquerait « /usine/administration » — ordre d'enregistrement
+    FastAPI)."""
     reglages = _reglages_factory()
     racine = _racine_projet(reglages, slug)
     if racine is None:
@@ -238,7 +352,16 @@ def usine_journal(request: Request, slug: str) -> HTMLResponse | RedirectRespons
         for evenement in reversed(evenements[-100:])  # les plus récents d'abord
     ]
     return templates.TemplateResponse(
-        request, "usine/journal.html", {"slug": slug, "lignes": lignes}
+        request,
+        "usine/projet.html",
+        {
+            "slug": slug,
+            "projet": _donnees_projet(racine),
+            "lignes": lignes,
+            # Bandeaux après 303 (pattern V1 — formulaires utilisables sans JavaScript).
+            "info": request.query_params.get("info"),
+            "erreur": request.query_params.get("erreur"),
+        },
     )
 
 
@@ -252,17 +375,22 @@ async def approbation(request: Request, slug: str, nom: str) -> RedirectResponse
 
     Le signal précède la consignation (miroir du refus) : une approbation ne s'applique
     qu'à une porte ouverte — sans workflow ouvert, aucune entrée fantôme n'est écrite."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
     delivered, erreur = await _delivre_signal(request, slug, nom, "approbation", {})
     if erreur is not None:
-        return _retour(f"approbation de « {nom} » impossible — {erreur}", erreur=True)
+        return _retour_projet(f"approbation de « {nom} » impossible — {erreur}", erreur=True)
     if not delivered:
-        return _retour(
+        return _retour_projet(
             f"« {nom} » — aucun workflow ouvert, rien à approuver (§6.3 d).", erreur=True
         )
     reglages = _reglages_factory()
     racine = _racine_projet(reglages, slug)
     if racine is None:  # registre modifié entre-temps — traçabilité impossible, bandeau honnête
-        return _retour(
+        return _retour_projet(
             f"« {nom} » approuvé mais journal inaccessible (projet absent du registre).",
             erreur=True,
         )
@@ -271,10 +399,12 @@ async def approbation(request: Request, slug: str, nom: str) -> RedirectResponse
             CategorieJournal.DECISIONS_HUMAINES, nom, decision="approbation"
         )  # clé distincte de « deblocage » — détection passe 6 du scanner inchangée
     except (OSError, StorageError) as exc:
-        return _retour(
+        return _retour_projet(
             f"« {nom} » approuvé mais décision non consignée — journal : {exc}", erreur=True
         )
-    return _retour(f"« {nom} » approuvé — décision consignée (§7.3/§12), le workflow continue.")
+    return _retour_projet(
+        f"« {nom} » approuvé — décision consignée (§7.3/§12), le workflow continue."
+    )
 
 
 @router.post("/usine/{slug}/{nom}/refus")
@@ -286,19 +416,26 @@ async def refus(
 
     Le signal précède la consignation : un refus ne s'applique qu'à une porte ouverte —
     sans workflow ouvert, aucune entrée fantôme n'est écrite (bandeau honnête)."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
     if not motif.strip():
-        return _retour("refus sans motif — le §7.3 exige un motif consigné.", erreur=True)
+        return _retour_projet("refus sans motif — le §7.3 exige un motif consigné.", erreur=True)
     delivered, erreur = await _delivre_signal(
         request, slug, nom, "refus", {"motif": motif.strip()}
     )
     if erreur is not None:
-        return _retour(f"refus de « {nom} » impossible — {erreur}", erreur=True)
+        return _retour_projet(f"refus de « {nom} » impossible — {erreur}", erreur=True)
     if not delivered:
-        return _retour(f"« {nom} » — aucun workflow ouvert, rien à refuser (§6.3 d).", erreur=True)
+        return _retour_projet(
+            f"« {nom} » — aucun workflow ouvert, rien à refuser (§6.3 d).", erreur=True
+        )
     reglages = _reglages_factory()
     racine = _racine_projet(reglages, slug)
     if racine is None:  # registre modifié entre-temps — tracé impossible, bandeau honnête
-        return _retour(
+        return _retour_projet(
             f"« {nom} » refusé mais journal inaccessible (projet absent du registre).",
             erreur=True,
         )
@@ -310,8 +447,10 @@ async def refus(
             observations=observations.strip() or None,  # D16 — aucune identité d'acteur
         )
     except (OSError, StorageError) as exc:
-        return _retour(f"« {nom} » refusé mais motif non consigné — journal : {exc}", erreur=True)
-    return _retour(f"« {nom} » refusé — motif consigné (§7.3), workflow en blocked (D21).")
+        return _retour_projet(
+            f"« {nom} » refusé mais motif non consigné — journal : {exc}", erreur=True
+        )
+    return _retour_projet(f"« {nom} » refusé — motif consigné (§7.3), workflow en blocked (D21).")
 
 
 @router.post("/usine/{slug}/{nom}/arret")
@@ -319,12 +458,19 @@ async def arret(request: Request, slug: str, nom: str) -> RedirectResponse:
     """§8.5 — bouton d'arrêt : signal au workflow ; l'exécution en cours se termine
     normalement puis l'étape est rejouée (§8.3). Retour d'escalade = bandeau honnête
     (délévré / non délivré)."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
     delivered, erreur = await _delivre_signal(request, slug, nom, "arret", {})
     if erreur is not None:
-        return _retour(f"arrêt de « {nom} » impossible — {erreur}", erreur=True)
+        return _retour_projet(f"arrêt de « {nom} » impossible — {erreur}", erreur=True)
     if not delivered:
-        return _retour(f"« {nom} » — aucun workflow ouvert, rien à arrêter (§6.3 d).", erreur=True)
-    return _retour(
+        return _retour_projet(
+            f"« {nom} » — aucun workflow ouvert, rien à arrêter (§6.3 d).", erreur=True
+        )
+    return _retour_projet(
         f"arrêt demandé pour « {nom} » — l'exécution se termine normalement puis "
         "l'étape est rejouée (§8.5)."
     )
@@ -342,25 +488,34 @@ async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
     Conditions miroir de la passe 6 : dossier en ``blocked/`` + contrat lisible portant
     une position pré-blocage consignée (D21). Aucun compteur (§8.2) ; blocage global
     §5.3 appliqué jusqu'à la reprise effective."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
     reglages = _reglages_factory()
     racine = _racine_projet(reglages, slug)
     if racine is None:
-        return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
+        return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
     try:
         position, dossier = localiser(racine, nom)
     except FonctionnaliteIntrouvableError:
-        return _retour(f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True)
+        return _retour_projet(
+            f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True
+        )
     if position is not Position.BLOCKED:
-        return _retour(
+        return _retour_projet(
             f"« {nom} » est en « {position.value} », pas bloquée — reprise sans objet (§8.4).",
             erreur=True,
         )
     try:
         document = decharger((dossier / FICHIER_CONTRAT).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError, yaml.YAMLError):
-        return _retour(f"« {nom} » — contrat illisible : reprise impossible (D21).", erreur=True)
+        return _retour_projet(
+            f"« {nom} » — contrat illisible : reprise impossible (D21).", erreur=True
+        )
     if document.position_pre_blocage is None:
-        return _retour(
+        return _retour_projet(
             f"« {nom} » bloquée sans position pré-blocage consignée (D21) — reprise impossible.",
             erreur=True,
         )
@@ -369,8 +524,8 @@ async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
             CategorieJournal.DECISIONS_HUMAINES, nom, autorisation="deblocage"
         )  # D16 — aucune identité d'acteur ; passe 6 du scanner au tick suivant
     except (OSError, StorageError) as exc:
-        return _retour(f"autorisation non consignée — journal : {exc}", erreur=True)
-    return _retour(
+        return _retour_projet(f"autorisation non consignée — journal : {exc}", erreur=True)
+    return _retour_projet(
         f"reprise de « {nom} » autorisée — détectée au tick suivant (§8.4), retour en "
         f"« {document.position_pre_blocage.value} »."
     )
@@ -383,25 +538,33 @@ async def annulation(request: Request, slug: str, nom: str) -> RedirectResponse:
     (§9.3/D24 — journal d'abord).
 
     ``completed`` n'est jamais annulable — la primitive refuse elle-même (double garde)."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
     delivered, erreur = await _delivre_signal(request, slug, nom, "annulation", {})
     if erreur is not None:
-        return _retour(f"Temporal injoignable — annulation de « {nom} » impossible : {erreur}",
-                       erreur=True)
+        return _retour_projet(
+            f"Temporal injoignable — annulation de « {nom} » impossible : {erreur}", erreur=True
+        )
     if delivered:
-        return _retour(f"annulation demandée pour « {nom} » — terminaison gracieuse (§4.5).")
+        return _retour_projet(f"annulation demandée pour « {nom} » — terminaison gracieuse (§4.5).")
     # Aucun workflow ouvert — mouvement direct tracé (journal d'abord D24).
     reglages = _reglages_factory()
     racine = _racine_projet(reglages, slug)
     if racine is None:
-        return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
+        return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
     try:
         position, _ = localiser(racine, nom)
     except FonctionnaliteIntrouvableError:
-        return _retour(f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True)
+        return _retour_projet(
+            f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True
+        )
     if position is Position.CANCELLED:
-        return _retour(f"« {nom} » déjà annulée (idempotence — D40).")
+        return _retour_projet(f"« {nom} » déjà annulée (idempotence — D40).")
     if position is Position.COMPLETED:
-        return _retour(
+        return _retour_projet(
             f"« {nom} » terminée — annulation refusée (§4.5/D22).", erreur=True
         )
     workflow_resolu = resoudre_workflow(reglages, slug)
@@ -409,48 +572,118 @@ async def annulation(request: Request, slug: str, nom: str) -> RedirectResponse:
     try:
         deplacer_fonctionnalite(racine, nom, Position.CANCELLED, arcs)
     except MouvementRefuseError as exc:
-        return _retour(f"annulation de « {nom} » refusée — {exc}", erreur=True)
+        return _retour_projet(f"annulation de « {nom} » refusée — {exc}", erreur=True)
     except (FonctionnaliteIntrouvableError, VerrouIndisponibleError) as exc:
-        return _retour(f"annulation de « {nom} » impossible — {type(exc).__name__}.", erreur=True)
+        return _retour_projet(
+            f"annulation de « {nom} » impossible — {type(exc).__name__}.", erreur=True
+        )
     except (OSError, StorageError) as exc:
-        return _retour(
+        return _retour_projet(
             f"annulation de « {nom} » refusée — journal inaccessible (D24) : {exc}", erreur=True
         )
-    return _retour(f"« {nom} » annulée — tracée aux journaux (D24, §4.5).")
+    return _retour_projet(f"« {nom} » annulée — tracée aux journaux (D24, §4.5).")
 
 
 @router.post("/usine/{slug}/{nom}/retour-backlog")
 async def retour_backlog(request: Request, slug: str, nom: str) -> RedirectResponse:
-    """§4.2/D14 — retour manuel en ``backlog`` des non-admis : intention émise ici
-    (**jamais par le scanner**), consommée sous validation TOCTOU (§6.3) — atomique,
-    tracé et loggué par le lanceur."""
+    """§4.2/D14 — retour manuel en ``backlog`` des non-admis.
+
+    Décision humaine explicite exécutée **synchronement** par Software Factory de
+    manière contrôlée, atomique et tracée (§4.2) : journal d'abord (D24 — catégorie
+    « Déplacements de dossiers »), puis remède du §4.2 (``revenir_en_backlog`` —
+    verdict recalculé D27, verrou projet, renommage atomique). Le canal asynchrone
+    par intention (consommation Temporal) est abandonné pour cette action : la
+    spécification ne l'imposait jamais, et sans worker l'intention demeurait en
+    attente indéfiniment (incident de terrain du 26/12/2026)."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
     reglages = _reglages_factory()
     racine = _racine_projet(reglages, slug)
     if racine is None:
-        return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
-    dossier_ready = racine / str(Position.READY) / nom
+        return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
+    dossier_ready = chemin_position(racine, Position.READY) / nom
     if not dossier_ready.is_dir() or dossier_ready.is_symlink():  # §11.3
-        return _retour(f"« {nom} » n'est pas en ``ready`` — retour backlog sans objet (§4.2).",
-                       erreur=True)
+        return _retour_projet(
+            f"« {nom} » n'est pas en ``ready`` — retour backlog sans objet (§4.2).", erreur=True
+        )
     verdict = evaluer_dossier_ready(dossier_ready)  # recalculé D27 — jamais stocké
     if verdict.admis:
-        return _retour(f"« {nom} » est admis — retour backlog sans objet (§4.2).", erreur=True)
-    intention = nouvelle_intention(
-        slug, nom, NatureIntention.RETOUR_BACKLOG,
-        position_source=Position.READY.value, tick_id="interface",
+        return _retour_projet(
+            f"« {nom} » est admis — retour backlog sans objet (§4.2).", erreur=True
+        )
+    try:  # journal d'abord (D24) — convention source/cible du rejeu E10.4
+        EcrivainJournal(racine).consigner(
+            CategorieJournal.DEPLACEMENTS_DOSSIERS, nom,
+            source=Position.READY.value, cible=Position.BACKLOG.value,
+        )
+    except (OSError, StorageError) as exc:
+        return _retour_projet(
+            f"retour de « {nom} » refusé — journal inaccessible (D24) : {exc}", erreur=True
+        )
+    try:  # remède du §4.2 — revérifie position et verdict à l'exécution (D27)
+        revenir_en_backlog(racine, nom)
+    except MouvementRefuseError as exc:
+        return _retour_projet(f"retour de « {nom} » en backlog refusé — {exc}", erreur=True)
+    except (FonctionnaliteIntrouvableError, VerrouIndisponibleError) as exc:
+        return _retour_projet(
+            f"retour de « {nom} » impossible — {type(exc).__name__}.", erreur=True
+        )
+    except OSError as exc:
+        return _retour_projet(
+            f"retour de « {nom} » refusé — système de fichiers : {exc}", erreur=True
+        )
+    return _retour_projet(
+        f"« {nom} » retournée en backlog — décision tracée aux journaux (§4.2/D14)."
     )
+
+
+@router.post("/usine/{slug}/{nom}/vers-ready")
+async def vers_ready(request: Request, slug: str, nom: str) -> RedirectResponse:
+    """§4.2/D14 — décision explicite : faire passer une fonctionnalité du ``backlog``
+    au ``ready``.
+
+    Arc structurel hors graphe configurable (D14) : aucun workflow n'est ouvert en
+    backlog — mouvement direct tracé journal d'abord par la primitive (D24), bandeau
+    honnête si la fonctionnalité n'est pas en backlog (sans objet sinon)."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
     try:
-        emitted = emettre(racine, intention)  # déduplication par couple (D40)
-    except StorageError as exc:  # espace machine illisible ou lié (§11.3)
-        return _retour(f"intention non émise — espace machine : {exc}", erreur=True)
-    if not emitted:
-        return _retour(
-            f"« {nom} » — intention déjà en attente (D40 — déduplication par couple).",
+        position, _ = localiser(racine, nom)
+    except FonctionnaliteIntrouvableError:
+        return _retour_projet(
+            f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True
+        )
+    if position is not Position.BACKLOG:
+        return _retour_projet(
+            f"« {nom} » n'est pas en backlog — passage à « ready » sans objet (§4.2/D14).",
             erreur=True,
         )
-    return _retour(
-        f"retour de « {nom} » en backlog demandé — intention émise (§4.2/D14), "
-        "consommée sous TOCTOU."
+    workflow_resolu = resoudre_workflow(reglages, slug)
+    arcs = construire_graphe_effectif(workflow_resolu.etapes_activees, workflow_resolu.arcs)
+    try:
+        deplacer_fonctionnalite(racine, nom, Position.READY, arcs)
+    except MouvementRefuseError as exc:
+        return _retour_projet(f"passage de « {nom} » en « ready » refusé — {exc}", erreur=True)
+    except (FonctionnaliteIntrouvableError, VerrouIndisponibleError) as exc:
+        return _retour_projet(
+            f"passage de « {nom} » impossible — {type(exc).__name__}.", erreur=True
+        )
+    except (OSError, StorageError) as exc:
+        return _retour_projet(
+            f"passage de « {nom} » refusé — journal inaccessible (D24) : {exc}", erreur=True
+        )
+    return _retour_projet(
+        f"« {nom} » passée en « ready » — décision tracée aux journaux (§4.2/D14)."
     )
 
 
@@ -507,10 +740,16 @@ async def reglage_intervalle(request: Request, intervalle_s: str = Form(...)) ->
 # -- Assistant de création (E10.10 — enrichissement D37) --------------------------------------
 
 
-def _enregistrer_projet(chemin: Path, slug: str, root: Path) -> tuple[bool, str]:
+def _enregistrer_projet(
+    chemin: Path,
+    slug: str,
+    root: Path,
+    surcharges_recipes: dict[str, str] | None = None,
+) -> tuple[bool, str]:
     """Insertion chirurgicale dans ``factory.projets`` (§5.1) — tout le reste conservé
     octet pour octet, relecture de vérification intégrale, retour arrière en cas d'échec
-    (même doctrine que le réglage de l'intervalle).
+    (même doctrine que le réglage de l'intervalle). ``surcharges_recipes`` : écarts de
+    Recipes choisis au formulaire de création (D46/Lecture A) — absents ⇒ entrée pure.
 
     La configuration applicative n'a pas de journal projet : le filesystem fait foi (D20) —
     la « journalisation » du §5.1 est satisfaite par le fichier lui-même + vérification."""
@@ -518,34 +757,53 @@ def _enregistrer_projet(chemin: Path, slug: str, root: Path) -> tuple[bool, str]
         texte = chemin.read_text(encoding="utf-8")
     except OSError as exc:
         return False, f"configuration illisible — {exc}"
-    def entree(indent: str) -> str:  # entrée `<slug>:\n  root:` indentée sous la clé
-        return f'{indent}  {slug}:\n{indent}    root: "{root}"'
+    def entree(indent: str) -> str:
+        """Entrée `<slug>:` complète sous la clé `projets` (dont on passe l'indentation) :
+        ``root:`` puis, le cas échéant, ``surcharges: recipes:`` — uniquement les écarts
+        au défaut global, triés pour un registre déterministe."""
+        lignes = [f'{indent}  {slug}:', f'{indent}    root: "{root}"']
+        if surcharges_recipes:
+            lignes.append(f"{indent}    surcharges:")
+            lignes.append(f"{indent}      recipes:")
+            lignes.extend(
+                f'{indent}        {cle}: "{ref}"'
+                for cle, ref in sorted(surcharges_recipes.items())
+            )
+        return "\n".join(lignes)
 
-    motif_vide = re.compile(r"^([ \t]*)projets:[ \t]*\{\}[ \t]*$", re.MULTILINE)
-    motif_bare = re.compile(r"^([ \t]*)projets:[ \t]*$", re.MULTILINE)
+    # PyYAML retient la DERNIÈRE clé en cas de doublon (régression terrain E10.11) :
+    # l'insertion vise la dernière occurrence ; commentaire final toléré et préservé.
+    motif_projets = re.compile(
+        r"^([ \t]*)projets:[ \t]*(\{\})?([ \t]*#.*)?[ \t]*$", re.MULTILINE
+    )
     motif_factory = re.compile(r"^([ \t]*)factory:[ \t]*$", re.MULTILINE)
-    if motif_vide.search(texte):  # `projets: {}` — remplacé par le bloc
-        nouveau = motif_vide.sub(
-            lambda m: f"{m.group(1)}projets:\n{entree(m.group(1))}", texte, count=1
-        )
-    elif motif_bare.search(texte):  # `projets:` — insertion après la clé (ordre YAML libre)
-        nouveau = motif_bare.sub(
-            lambda m: f"{m.group(0).rstrip()}\n{entree(m.group(1))}", texte, count=1
-        )
+    candidats = list(motif_projets.finditer(texte))
+    if candidats:
+        dernier = candidats[-1]  # la clé que PyYAML lit réellement — insertion dessus
+        indent, fin = dernier.group(1), dernier.end()
+        if dernier.group(2):  # `projets: {}` — remplacé par le bloc (commentaire conservé)
+            commentaire = (dernier.group(3) or "").rstrip()
+            # YAML : « # » doit être précédé d'un espace pour amorer un commentaire. Une
+            # forme collée (« projets: {}# … », laissée par une édition antérieure ou une
+            # rédaction manuelle) produirait « projets:# … » → ScannerError → retour
+            # arrière à tort : squelette créé mais registre vide (incident terrain 26/12).
+            if commentaire and not commentaire[0].isspace():
+                commentaire = f" {commentaire}"
+            cle = f"{indent}projets:{commentaire}" if commentaire else f"{indent}projets:"
+            nouveau = texte[: dernier.start()] + cle + f"\n{entree(indent)}" + texte[fin:]
+        else:  # `projets:` nu — insertion après la clé (ordre YAML libre)
+            nouveau = texte[:fin] + f"\n{entree(indent)}" + texte[fin:]
     elif motif_factory.search(texte):  # factory sans projets — bloc complet après `factory:`
         nouveau = motif_factory.sub(
             lambda m: (
                 f"{m.group(0).rstrip()}\n{m.group(1)}  projets:\n"
-                f'{m.group(1)}    {slug}:\n{m.group(1)}      root: "{root}"'
+                + entree(f"{m.group(1)}  ")
             ),
             texte,
             count=1,
         )
     else:  # aucune fabrique — bloc complet ajouté en fin de fichier
-        nouveau = (
-            texte.rstrip("\n")
-            + f'\n\nfactory:\n  projets:\n    {slug}:\n      root: "{root}"\n'
-        )
+        nouveau = texte.rstrip("\n") + '\n\nfactory:\n  projets:\n' + entree("  ") + "\n"
     try:  # écriture atomique (§11.3) puis vérification intégrale — aucune dérive silencieuse
         descriptor, temporaire = tempfile.mkstemp(dir=str(chemin.parent), suffix=".tmp")
         with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
@@ -556,12 +814,22 @@ def _enregistrer_projet(chemin: Path, slug: str, root: Path) -> tuple[bool, str]
     except OSError as exc:
         return False, f"écriture impossible — {exc}"
     try:
-        load_settings()  # YAML + pydantic — rejeté → retour arrière (best effort)
+        verification = load_settings(chemin)  # chemin explicite — le fichier qui vient d'être écrit
     except Exception as exc:  # noqa: BLE001 — toute dérive configurée déclenche le rollback
         chemin.write_text(texte, encoding="utf-8")
         return False, (
             f"entrée rejetée par la configuration — retour arrière ({type(exc).__name__})"
         )
+    inscrit = verification.factory.projets.get(slug)  # présence — jamais mentir (régression E10.11)
+    if inscrit is None or str(inscrit.root) != str(root):  # clé dupliquée → entrée invisible
+        chemin.write_text(texte, encoding="utf-8")
+        return False, "entrée non visible après insertion (clés dupliquées ?) — retour arrière"
+    if surcharges_recipes:  # même doctrine : la surcharge doit être EFFECTIVE après relecture
+        brutes = (inscrit.surcharges.recipes or {}) if inscrit.surcharges else {}
+        lues = {str(cle): valeur for cle, valeur in brutes.items()}
+        if lues != surcharges_recipes:
+            chemin.write_text(texte, encoding="utf-8")
+            return False, "surcharges Recipes invisibles après insertion — retour arrière"
     return True, ""
 
 
@@ -570,11 +838,14 @@ def administration(request: Request) -> HTMLResponse:
     """Assistant de création (E10.10/D37) — projet géré (§3.1) + dépôt de Recipes (§9.2)."""
     reglages = _reglages_factory()
     projets = sorted(str(slug) for slug in reglages.projets)  # déterministe (D27)
+    etapes_recettes, anomalies_stock = _catalogue_recettes()  # D46 — choix par étape
     return templates.TemplateResponse(
         request,
         "usine/administration.html",
         {
             "projets": projets,
+            "etapes_recettes": etapes_recettes,
+            "anomalies_stock": anomalies_stock,
             # Bandeaux après 303 (pattern V1 — formulaires utilisables sans JavaScript).
             "info": request.query_params.get("info"),
             "erreur": request.query_params.get("erreur"),
@@ -592,15 +863,37 @@ async def projet_gere(
 ) -> RedirectResponse:
     """§3.1/D33 — squelette géré (arbre §9.1 clos, manifeste V1 D34) + registre (§5.1).
 
+    La racine du projet est la **concaténation « dossier saisi / identifiant »** : le
+    champ « Dossier » désigne le dossier parent qui héberge le projet, jamais sa racine.
     Le dossier parent hébergeant les racines n'est **jamais parcouru** : l'usine ne connaît
     les projets que par son registre. En cas d'échec du registre après création du squelette,
     le bandeau est honnête — aucune suppression automatique (§11)."""
-    chemin_root = Path(dossier.strip())
-    if not chemin_root.is_absolute():
+    chemin_parent = Path(dossier.strip())
+    if not chemin_parent.is_absolute():
         return _retour("le dossier du projet doit être un chemin absolu (§3.1/D33).", erreur=True)
+    # Choix des Recipes par étape (Lecture A/D46) : validés AVANT tout effet de bord ;
+    # seuls les écarts au défaut global deviendront des surcharges (§3.4) — le vide hérite.
+    formulaire = await request.form()
+    reglages_creation = _reglages_factory()
+    stock = _stock_recettes()
+    ecarts: dict[str, str] = {}
+    for position in ETAPES_EXECUTION:
+        soumise = str(formulaire.get(f"recipe_{position}") or "").strip()
+        if not soumise:
+            continue
+        raison = _reference_refusee(soumise, stock)
+        if raison is not None:
+            return _retour(
+                f"recipe « {soumise} » refusée ({position}) — {raison}.", erreur=True
+            )
+        if soumise != reglages_creation.workflow.recipes.get(position):
+            ecarts[str(position)] = soumise
+    # Concaténation chemin + slug — l'identifiant respecte le contrat V1 (SLUG_PATTERN :
+    # [a-z0-9]+(-[a-z0-9]+)*) : ni « .. », ni séparateur, aucune évasion de répertoire.
+    racine_projet = chemin_parent / identifiant.strip()
     try:
         manifeste = creer_squelette(
-            chemin_root, identifiant.strip(), nom.strip(), description.strip() or None
+            racine_projet, identifiant.strip(), nom.strip(), description.strip() or None
         )
     except FileExistsError as exc:  # write-once — aucune réécriture d'une racine peuplée
         return _retour(f"création refusée — {exc}", erreur=True)
@@ -611,16 +904,446 @@ async def projet_gere(
     except OSError as exc:
         return _retour(f"création impossible — {exc}", erreur=True)
     chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
-    ok, motif = _enregistrer_projet(chemin_config, str(manifeste.id), chemin_root)
+    ok, motif = _enregistrer_projet(
+        chemin_config, str(manifeste.id), racine_projet, ecarts or None
+    )
     if not ok:  # squelette créé mais registre non mis à jour — honnête, jamais de suppression
         return _retour(
-            f"squelette créé dans « {chemin_root} » mais registre non mis à jour — {motif}. "
+            f"squelette créé dans « {racine_projet} » mais registre non mis à jour — {motif}. "
             "Ajouter l'entrée manuellement (§5.1).",
             erreur=True,
         )
+    precision = f" — surcharges Recipes : {', '.join(sorted(ecarts))}" if ecarts else ""
     return _retour(
-        f"projet géré « {manifeste.id} » créé et enregistré (§5.1) — visible dans l'usine."
+        f"projet géré « {manifeste.id} » créé et enregistré (§5.1){precision} — "
+        "visible dans l'usine."
     )
+
+
+# -- Suppression d'un projet (§5.1/D44 — corbeille du tableau) ---------------------------------
+
+
+def _suppression_physique_admise(racine: Path) -> bool:
+    """Garde anti-erreur de registre : une racine n'est supprimée physiquement que si
+    elle ressemble à un projet géré — manifeste ``project.yaml`` (D34) ou au moins un
+    dossier de position (§9.1). Une entrée de registre erronée (chemin arbitraire)
+    n'est donc jamais détruite par cette voie ; le retrait du registre seul s'applique."""
+    if (racine / FICHIER_PROJET).is_file():
+        return True
+    return any(chemin_position(racine, position).is_dir() for position in Position)
+
+
+def _retirer_projet(chemin: Path, slug: str) -> tuple[bool, str]:
+    """Retrait chirurgical d'une entrée du registre ``factory.projets`` (§5.1/D44) —
+    tout le reste conservé octet pour octet, écriture atomique puis relecture de
+    vérification intégrale ; échec → retour arrière (même doctrine que l'insertion).
+
+    Toutes les occurrences de la clé sont retirées : PyYAML retient la dernière en cas
+    de doublon, seul le retrait complet garantit la disparition effective. Si une
+    section se vide, ``projets:`` est replié en ``projets: {}`` — la nullité YAML
+    échouerait au contrat pydantic (D7). Seule la forme bloc est reconnue ; toute
+    autre forme (valeur en flux, indentation par tabulation) → retour arrière honnête,
+    édition manuelle requise."""
+    motif_tabs = "indentation par tabulation dans la configuration — édition manuelle requise"
+    try:
+        texte = chemin.read_text(encoding="utf-8")
+    except OSError as exc:
+        return False, f"configuration illisible — {exc}"
+    lignes = texte.splitlines(keepends=True)
+    motif_cle = re.compile(r"^([ \t]*)projets:[ \t]*(\{\})?([ \t]*#.*)?[ \t]*$")
+    motif_entree = re.compile(rf"^([ \t]*){re.escape(slug)}:[ \t]*(#.*)?[ \t]*$")
+    motif_entree_fluide = re.compile(rf"^([ \t]*){re.escape(slug)}:[ \t]+\S")
+    motif_commentaire = re.compile(r"^[ \t]*#")
+
+    def _indent(ligne: str) -> int | None:
+        """Indentation en espaces ; ``None`` si tabulation — forme hors jeu."""
+        prefixe = ligne[: len(ligne) - len(ligne.lstrip())]
+        return None if "\t" in prefixe else len(prefixe)
+
+    a_supprimer: set[int] = set()
+    a_replier: list[tuple[int, re.Match[str]]] = []  # clés de section vidées → `projets: {}`
+    trouve = False
+    for index_cle, ligne_cle in enumerate(lignes):
+        correspondance = motif_cle.match(ligne_cle.rstrip("\r\n"))
+        if correspondance is None:
+            continue
+        indent_cle = _indent(ligne_cle)
+        if indent_cle is None:
+            return False, motif_tabs
+        # Portée de la section (jusqu'à la première ligne d'indentation <= clé) et
+        # niveau des entrées (premier contenu non commentaire).
+        entree_indent: int | None = None
+        fin_section = len(lignes)
+        for index in range(index_cle + 1, len(lignes)):
+            ligne = lignes[index]
+            if not ligne.strip():
+                continue
+            indent = _indent(ligne)
+            if indent is None:
+                return False, motif_tabs
+            if indent <= indent_cle:
+                fin_section = index
+                break
+            if entree_indent is None and not motif_commentaire.match(ligne):
+                entree_indent = indent
+        if entree_indent is None:
+            continue  # section sans contenu — rien à retirer ici
+        # Retrait des blocs d'entrée portant la clé (toutes les occurrences) : ligne
+        # de l'entrée + contenu plus profond absorbé (vides compris).
+        for index in range(index_cle + 1, fin_section):
+            if index in a_supprimer or _indent(lignes[index]) != entree_indent:
+                continue
+            nue = lignes[index].rstrip("\r\n")
+            if not (motif_entree.match(nue) or motif_entree_fluide.match(lignes[index])):
+                continue
+            trouve = True
+            a_supprimer.add(index)
+            for suivant in range(index + 1, fin_section):
+                ligne_suivante = lignes[suivant]
+                indent_suivante = _indent(ligne_suivante)
+                if not ligne_suivante.strip():  # vide — absorbé par le bloc
+                    a_supprimer.add(suivant)
+                elif indent_suivante is not None and indent_suivante > entree_indent:
+                    a_supprimer.add(suivant)  # contenu plus profond — absorbé par le bloc
+                else:  # même niveau ou moins (ou tabulation) — fin du bloc
+                    break
+        # Section vidée → repli de la clé en `projets: {}` (nullité refusée par D7).
+        reste = any(
+            index not in a_supprimer
+            and lignes[index].strip()
+            and not motif_commentaire.match(lignes[index])
+            for index in range(index_cle + 1, fin_section)
+        )
+        if trouve and not reste:
+            a_replier.append((index_cle, correspondance))
+    if not trouve:
+        return False, f"entrée « {slug} » introuvable en forme bloc — édition manuelle requise"
+    for index_cle, correspondance in a_replier:  # commentaire final et fin de ligne préservés
+        indentation = correspondance.group(1)
+        commentaire = correspondance.group(3) or ""
+        if commentaire and not commentaire[0].isspace():  # forme collée → espace restauré
+            commentaire = f" {commentaire}"  # auto-réparation : jamais de « {}# » émis
+        nue = lignes[index_cle].rstrip("\r\n")
+        fin = lignes[index_cle][len(nue):]  # saut de ligne conservé (EOF sans saut toléré)
+        lignes[index_cle] = f"{indentation}projets: {{}}{commentaire}{fin}"
+    nouveau = "".join(ligne for index, ligne in enumerate(lignes) if index not in a_supprimer)
+    try:  # écriture atomique (§11.3) puis vérification intégrale — aucune dérive silencieuse
+        descriptor, temporaire = tempfile.mkstemp(dir=str(chemin.parent), suffix=".tmp")
+        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
+            flux.write(nouveau)
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, chemin)
+    except OSError as exc:
+        return False, f"écriture impossible — {exc}"
+    try:
+        verification = load_settings(chemin)  # chemin explicite — le fichier qui vient d'être écrit
+    except Exception as exc:  # noqa: BLE001 — toute dérive configurée déclenche le rollback
+        chemin.write_text(texte, encoding="utf-8")
+        return False, f"retrait rejeté par la configuration — retour arrière ({type(exc).__name__})"
+    if slug in verification.factory.projets:  # occurrence résiduelle — jamais mentir
+        chemin.write_text(texte, encoding="utf-8")
+        return False, "entrée toujours visible après retrait (doublons ?) — retour arrière"
+    return True, ""
+
+
+@router.post("/usine/{slug}/suppression")
+async def projet_supprimer(
+    request: Request, slug: str, confirmation: str = Form(...)
+) -> RedirectResponse:
+    """§5.1/D44 — suppression d'un projet depuis l'usine : retrait chirurgical du
+    registre puis suppression physique des données, sous **confirmation explicite** —
+    saisie exacte de l'identifiant (§12 V1 : « confirmation explicite avant toute
+    suppression physique »).
+
+    Garde de la suppression physique : la racine doit ressembler à un projet géré
+    (manifeste ``project.yaml`` D34 ou dossiers de positions §9.1) et n'être jamais un
+    lien symbolique (§11.3) — une erreur de registre ne détruit donc jamais un dossier
+    arbitraire ; à défaut, le retrait du registre seul s'applique et le bandeau est
+    honnête. Les workflows Temporal ouverts ne sont pas signalés (aucun workflow
+    projet n'existe) : le scanner cesse de voir le projet dès le retrait du registre."""
+    if confirmation.strip() != slug:  # §12 V1 — confirmation explicite, saisie exacte
+        return _retour(
+            f"suppression annulée — confirmer par la saisie exacte de « {slug} ».",
+            erreur=True,
+        )
+    reglages = _reglages_factory()
+    inscrit = reglages.projets.get(slug)  # type: ignore[arg-type]
+    if inscrit is None:
+        return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
+    racine = Path(inscrit.root)  # root ancré par la validation de configuration (D44)
+    chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
+    ok, motif = _retirer_projet(chemin_config, slug)
+    if not ok:  # registre intact — aucune donnée n'est touchée (§11)
+        return _retour(f"suppression refusée — {motif}", erreur=True)
+    if racine.is_symlink():  # §11.3 — jamais suivi ni supprimé à travers un lien
+        return _retour(
+            f"projet « {slug} » retiré du registre (§5.1/D44) — lien symbolique conservé "
+            "(jamais suivi, §11.3).",
+            erreur=True,
+        )
+    if not racine.is_dir():  # déjà absent — le retrait du registre suffit
+        return _retour(
+            f"projet « {slug} » supprimé — retiré du registre (§5.1/D44) ; "
+            "dossier déjà absent, aucune donnée supprimée."
+        )
+    if not _suppression_physique_admise(racine):  # garde anti-erreur de registre
+        return _retour(
+            f"projet « {slug} » retiré du registre (§5.1/D44) — données conservées : "
+            f"racine sans manifeste {FICHIER_PROJET} ni positions connues (§9.1), "
+            "suppression physique refusée.",
+            erreur=True,
+        )
+    try:
+        shutil.rmtree(racine)  # suppression physique — confirmée par la saisie de l'identifiant
+    except OSError as exc:  # jamais mentir : registre déjà mis à jour, données conservées
+        return _retour(
+            f"projet « {slug} » retiré du registre mais données conservées — "
+            f"suppression impossible : {exc}",
+            erreur=True,
+        )
+    return _retour(
+        f"projet « {slug} » supprimé — retiré du registre (§5.1/D44) et données "
+        "supprimées définitivement."
+    )
+
+
+@router.get("/usine/{slug}/modifier", response_model=None)  # union — doctrine V1
+def projet_modifier_formulaire(request: Request, slug: str) -> HTMLResponse | RedirectResponse:
+    """§3.1/D34 — formulaire d'édition pré-rempli (nom, description, Recipes effectuelles
+    §3.4) ; le dossier d'enregistrement est en lecture seule (§11 — aucun déplacement)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
+    try:
+        manifeste = lire_projet(racine)
+    except CorruptProjectDataError as exc:  # manifeste absent/invalide — motif honnête
+        return _retour(f"manifeste « {slug} » illisible — {exc}", erreur=True)
+    # Pré-cochage sur les valeurs EFFECTIVES du projet (surcharges fusionnées au défaut
+    # global — §3.4/D44) : la modification mirror le catalogue de la création.
+    etapes, anomalies = _catalogue_recettes(resoudre_workflow(reglages, slug).recipes)
+    return templates.TemplateResponse(
+        request,
+        "usine/modifier.html",
+        {
+            "slug": slug,
+            "racine": str(racine),
+            "manifeste": manifeste,
+            "etapes_recettes": etapes,
+            "anomalies_stock": anomalies,
+        },
+    )
+
+
+@router.post("/usine/{slug}/modifier")
+async def projet_modifier_post(
+    request: Request,
+    slug: str,
+    nom: str = Form(...),
+    description: str = Form(""),
+) -> RedirectResponse:
+    """§3.1/D34 — édition du projet : manifeste (nom, description) consigné au journal
+    (« Modifications de configuration », D16 — aucune identité d'acteur) ; le jeu de cases
+    Recipes ajuste les surcharges du projet (§3.4/D44 — validées avant toute écriture).
+    Le dépôt de Recipes vit dans la route dédiée ``/usine/publication`` (§9.2/D46). Sans
+    changement effectif, aucune écriture n'est émise (doctrine V1)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
+    # Choix des Recipes par étape (Lecture A/D46) — mêmes garanties qu'à la création :
+    # validation AVANT tout effet de bord ; seuls les écarts au défaut global deviennent
+    # des surcharges (§3.4). Aucun champ recipe_* soumis → registre laissé intact.
+    formulaire = await request.form()
+    champs_recettes = [cle for cle in formulaire if str(cle).startswith("recipe_")]
+    ecarts: dict[str, str] = {}
+    if champs_recettes:
+        stock = _stock_recettes()
+        for position in ETAPES_EXECUTION:
+            soumise = str(formulaire.get(f"recipe_{position}") or "").strip()
+            if not soumise:
+                continue
+            raison = _reference_refusee(soumise, stock)
+            if raison is not None:
+                return _retour(
+                    f"recipe « {soumise} » refusée ({position}) — {raison}.", erreur=True
+                )
+            if soumise != reglages.workflow.recipes.get(position):
+                ecarts[str(position)] = soumise
+    morceaux: list[str] = []  # bandeau honnête — chaque partie rend son compte
+    try:
+        _, modifies = modifier_projet(racine, nom.strip(), description)
+    except ValidationError as exc:  # contrat V1 (D7) — motif honnête, rien d'écrit
+        erreurs = exc.errors()
+        premier = str(erreurs[0].get("msg", "invalide")) if erreurs else "invalide"
+        return _retour(f"modification refusée — contrat V1 : {premier}", erreur=True)
+    except CorruptProjectDataError as exc:  # manifeste absent/invalide — motif honnête
+        return _retour(f"modification refusée — {exc}", erreur=True)
+    except OSError as exc:  # écriture impossible — rien de partiel sur disque
+        return _retour(f"modification impossible — {exc}", erreur=True)
+    if modifies:
+        try:
+            EcrivainJournal(racine).consigner(
+                CategorieJournal.MODIFICATIONS_CONFIGURATION, projet=slug, champs=modifies
+            )  # D16 — aucune identité d'acteur ; §12 « Modifications de configuration »
+        except (OSError, StorageError) as exc:  # modifié mais non consigné — jamais mentir
+            return _retour(f"projet modifié mais non consigné — journal : {exc}", erreur=True)
+        morceaux.append(f"projet modifié (§3.1/D34) — champs : {', '.join(modifies)}")
+    if champs_recettes:  # surcharges Recipes — mise à jour chirurgicale du registre
+        entree = reglages.projets.get(slug)  # type: ignore[arg-type]
+        courantes = {
+            str(cle): valeur
+            for cle, valeur in (
+                (entree.surcharges.recipes if entree is not None and entree.surcharges else {})
+                or {}
+            ).items()
+        }
+        if ecarts != courantes:
+            chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
+            sauvegarde = chemin_config.read_bytes()  # retour arrière entre les deux opérations
+            ok, motif_registre = _retirer_projet(chemin_config, slug)
+            if not ok:
+                return _retour(
+                    f"projet modifié mais registre non mis à jour — {motif_registre}.",
+                    erreur=True,
+                )
+            ok, motif_registre = _enregistrer_projet(chemin_config, slug, racine, ecarts or None)
+            if not ok:
+                chemin_config.write_bytes(sauvegarde)  # restauration — jamais de demi-mesure
+                return _retour(
+                    f"projet modifié mais registre non mis à jour — {motif_registre} "
+                    "(configuration restaurée).",
+                    erreur=True,
+                )
+            precision = (
+                f" — surcharges Recipes : {', '.join(sorted(ecarts))}"
+                if ecarts
+                else " — surcharges Recipes effacées (entrée pure)"
+            )
+            morceaux.append(f"surcharges Recipes mises à jour (§3.4/D44){precision}")
+    if not morceaux:  # sans changement effectif — aucune écriture (doctrine V1)
+        return _retour(f"projet « {slug} » — aucun changement effectif, manifeste intact.")
+    return _retour(" — ".join(morceaux))
+
+
+def _references_sub_recipes(contenu_recipe: str) -> tuple[list[str] | None, str | None]:
+    """Extrait les chemins référencés par le champ ``sub_recipes`` de recipe.yaml.
+
+    Retourne ``(references, None)`` — chemins relatifs résolus par Goose depuis le
+    dossier du bundle (forme dict ``{name, path, description}`` ou chaîne simple) —
+    ou ``(None, motif)`` pour un champ illisible. Le confinement §11.3 reste garanti
+    côté domaine (``publier_recipe`` refuse absolu et traversée)."""
+    try:
+        brut = yaml.safe_load(contenu_recipe)
+    except yaml.YAMLError as exc:  # motif honnête — évite l'erreur cryptique de l'oracle
+        premiere = str(exc).splitlines()[0][:120] if str(exc) else "illisible"
+        return None, f"recipe.yaml — YAML illisible : {premiere}"
+    if not isinstance(brut, dict):  # document attendu — refus honnête
+        return None, "recipe.yaml — document YAML attendu"
+    champ = brut.get("sub_recipes", [])  # absent → aucune référence déclarée
+    if not isinstance(champ, list):
+        return None, "champ « sub_recipes » — liste attendue"
+    references: list[str] = []
+    for entree in champ:  # dict {name, path} (forme réelle) ou chaîne simple
+        chemin = entree.get("path") if isinstance(entree, dict) else entree
+        if not isinstance(chemin, str) or not chemin.strip():
+            return None, "champ « sub_recipes » — entrée sans « path »"
+        references.append(chemin.strip())
+    return references, None
+
+
+async def _fichiers_depot(
+    fichier: UploadFile | None,
+    sub_recipes: list[UploadFile],
+    specifications: list[UploadFile],
+    contenu: str,
+) -> tuple[dict[str, str] | None, str | None]:
+    """§9.2 — construit les fichiers du bundle à partir des dépôts (fichiers téléversés,
+    repli : contenu collé). Retourne ``(fichiers, None)`` en succès ou ``(None, motif)``
+    pour un refus honnête — rien n'est écrit dans les deux cas (oracles après, D38 pt 4).
+
+    La recipe principale devient toujours le point d'entrée conventionnel ``recipe.yaml`` ;
+    les sub-recipes rattachées sont placées aux chemins déclarés dans le champ ``sub_recipes``
+    de recipe.yaml (résolution relative au bundle — dict {name, path} ou chaîne simple) ;
+    la zone « spécifications » alimente le sous-dossier
+    ``specifications/`` du bundle — tous couverts par l'empreinte SHA-256 (§9.2). Un nom
+    dupliqué est refusé, jamais écrasé."""
+    fichiers: dict[str, str] = {}
+    if fichier is not None and fichier.filename:  # recipe principale — point d'entrée §9.2
+        try:
+            fichiers[POINT_ENTREE] = (await fichier.read()).decode("utf-8")
+        except UnicodeDecodeError:  # motif honnête — rien n'est écrit (oracles après)
+            return None, "fichier de recipe — décodage UTF-8 impossible"
+    elif contenu:  # repli — contenu collé (route V1, testée)
+        fichiers[POINT_ENTREE] = contenu
+    else:  # ni fichier ni contenu — refus honnête, rien n'est écrit
+        return None, "fichier de recipe (ou contenu) requis"
+    references, motif = _references_sub_recipes(fichiers[POINT_ENTREE])
+    if references is None:  # champ illisible — refus honnête avant l'oracle
+        return None, motif
+    par_base: dict[str, list[str]] = {}  # nom de base → références correspondantes
+    for ref in references:
+        par_base.setdefault(Path(ref).name, []).append(ref)
+    for sous in sub_recipes:  # sub-recipes placées aux chemins référencés (D42/§9.2)
+        relatif = Path(sous.filename or "").name  # nom de base seul — aucun dossier navigateur
+        if not relatif:
+            return None, "sub-recipe — nom de fichier vide"
+        if not references:  # recipe.yaml ne référence rien — refus honnête
+            return None, (f"sub-recipe « {relatif} » — recipe.yaml ne déclare "
+                          "aucune référence sub_recipes")
+        correspondances = par_base.get(relatif, [])
+        if not correspondances:  # fichier que la recipe n'utiliserait jamais — refus honnête
+            return None, (f"sub-recipe « {relatif} » — aucune référence sub_recipes "
+                          "correspondante dans recipe.yaml")
+        if len(correspondances) > 1:  # ambiguïté — refus honnête plutôt qu'un choix aveugle
+            return None, f"sub-recipe « {relatif} » — référence ambiguë dans recipe.yaml"
+        cle = correspondances[0]  # chemin référencé — ex. subrecipes/audit-depot.yaml
+        if cle in fichiers:  # jamais d'écrasement silencieux — refus honnête
+            return None, f"nom de fichier « {relatif} » dupliqué — rien n'est écrit"
+        try:
+            fichiers[cle] = (await sous.read()).decode("utf-8")
+        except UnicodeDecodeError:
+            return None, f"sub-recipe « {relatif} » — décodage UTF-8 impossible"
+    manquantes = [ref for ref in references if ref not in fichiers]  # référence sans dépôt
+    if manquantes:  # refus honnête — évite l'erreur cryptique de l'oracle (rendu)
+        return None, f"recipe.yaml référence « {manquantes[0]} » — fichier absent du dépôt"
+    for spec in specifications:  # zone « spécifications » — sous-dossier du bundle (§11.3)
+        relatif = Path(spec.filename or "").name  # nom de base seul — aucun dossier navigateur
+        if not relatif:
+            return None, "spécification — nom de fichier vide"
+        cle = f"specifications/{relatif}"  # confinement : chemin relatif sans traversée
+        if cle in fichiers:  # jamais d'écrasement silencieux — refus honnête
+            return None, f"nom de fichier « {relatif} » dupliqué — rien n'est écrit"
+        try:
+            fichiers[cle] = (await spec.read()).decode("utf-8")
+        except UnicodeDecodeError:
+            return None, f"spécification « {relatif} » — décodage UTF-8 impossible"
+    return fichiers, None
+
+
+def _prochain_libelle(stock: Path, dossier: str) -> str:
+    """D46 — attribue le libellé absent du formulaire : premier « vN » libre sous
+    ``<stock>/<dossier>/`` (v1, v2, …) — déterministe vu le disque ; write-once §9.2
+    préservé par version (un redépôt du même nom de dossier crée la version suivante)."""
+    repertoire = stock / dossier
+    pris: set[str] = set()
+    if repertoire.is_dir():  # noms déjà pris — symlinks compris (§11.3 : jamais suivis)
+        pris = {e.name for e in repertoire.iterdir() if e.is_dir()}
+    numero = 1
+    while f"v{numero}" in pris:
+        numero += 1
+    return f"v{numero}"
+
+
+def _annexes_depot(sub_recipes: list[UploadFile], specifications: list[UploadFile]) -> str:
+    """Bandeau — compte des annexes du bundle (sub-recipes et zone « spécifications »)."""
+    parties: list[str] = []
+    if sub_recipes:
+        parties.append(f"{len(sub_recipes)} sub-recipe(s)")
+    if specifications:
+        parties.append(f"{len(specifications)} spécification(s)")
+    return f" — annexes : {', '.join(parties)}" if parties else ""
 
 
 @router.post("/usine/publication")
@@ -628,21 +1351,43 @@ async def publication(
     request: Request,
     projet: str = Form(...),
     bundle: str = Form(...),
-    libelle: str = Form(...),
-    contenu: str = Form(...),
+    libelle: str = Form(""),  # vide → vN auto (D42)
+    fichier: UploadFile | None = File(None),  # recipe principale — point d'entrée §9.2
+    sub_recipes: list[UploadFile] = File(default=[]),  # sub-recipes rattachées (champ Goose)
+    specifications: list[UploadFile] = File(default=[]),  # zone « spécifications » du bundle
+    contenu: str = Form(""),  # repli — contenu collé (route V1, testée)
 ) -> RedirectResponse:
-    """§9.2/D37 — dépôt de Recipe dans un projet enregistré : publication write-once avec
-    oracles Goose best-effort (D38 pt 4), emprientement SHA-256 et traçage au journal du
-    projet (« Modifications de configuration », nature « publication de recipe »)."""
+    """§9.2/D37 amendé D46/ADR-046 — dépôt de Recipe au **stock atelier** (version unique
+    partagée par tous les projets) : le champ ``projet`` reste exigé comme contexte honnête
+    (registre D44) mais le dépôt ne dépend plus d'aucun projet. Publication write-once avec
+    oracles Goose best-effort (D38 pt 4), emprientement SHA-256 et traçage global
+    ``logs/config-changes.jsonl`` (nature « publication de recipe »).
+
+    La recipe principale est téléversée en fichier — son nom importe peu : le point
+    d'entrée conventionnel ``recipe.yaml`` est celui de la §9.2. Les sub-recipes
+    rattachées (champ ``sub_recipes`` du schéma Recipe, G2) voyagent comme fichiers
+    additionnels du bundle ; un nom dupliqué est refusé honnêtement, jamais écrasé.
+    Le contenu collé reste accepté en repli (route V1)."""
     reglages = _reglages_factory()
     racine = _racine_projet(reglages, projet)
     if racine is None:
         return _retour(f"projet « {projet} » absent du registre (D44).", erreur=True)
-    resultat = publier_recipe(racine, bundle.strip(), libelle.strip(), {"recipe.yaml": contenu})
+    fichiers, motif = await _fichiers_depot(fichier, sub_recipes, specifications, contenu)
+    if fichiers is None:  # refus honnête — rien n'est écrit (oracles après, D38 pt 4)
+        return _retour(motif or "dépôt refusé", erreur=True)
+    nom_dossier = bundle.strip()  # « nom de dossier » — D42 ; libellé vide → vN auto
+    stock = _stock_recettes()  # D46 — le dépôt vise le stock atelier, non le projet
+    version = libelle.strip() or _prochain_libelle(stock, nom_dossier)
+    resultat = publier_recipe(
+        stock, nom_dossier, version, fichiers,
+        repertoire_logs=load_settings().logging.root,  # D46 — journal global
+    )
     if not resultat.publiee:
         return _retour(f"publication refusée — {resultat.motif}", erreur=True)
     empreinte_courte = (resultat.empreinte or "")[:16]  # journal : empreinte complète
+    annexes = _annexes_depot(sub_recipes, specifications)
     return _retour(
-        f"recipe « {bundle.strip()}@{libelle.strip()} » publiée (write-once §9.2) — "
-        f"empreinte SHA-256 {empreinte_courte}… — validation : {resultat.validation}"
+        f"recipe « {nom_dossier}@{version} » publiée au stock atelier "
+        f"(write-once §9.2/D46){annexes} — empreinte SHA-256 {empreinte_courte}… — "
+        f"validation : {resultat.validation}"
     )

@@ -1,8 +1,9 @@
-"""Squelette d'un projet géré (§3.1/D33 — l'arbre §9.1 reste clos).
+"""Squelette d'un projet géré (§3.1/D33 — arbre §9.1 amendé ADR-045/046, toujours clos).
 
-L'assistant de création (E10.10) produit l'arbre fixé par la spécification : dossiers
-d'étapes, ``recipes/`` (dépôt D42), espace machine ``.orchestrator/intents/pending``, et le
-manifeste racine ``project.yaml`` — contrat V1 repris tel quel (D34, modèle
+L'assistant de création (E10.10) produit l'arbre amendé par la spécification (ADR-045/D45,
+ADR-046/D46) : dossier ``states/`` hébergeant les douze positions, espace machine
+``.orchestrator/intents/pending``, et le manifeste racine ``project.yaml`` — contrat V1 repris
+tel quel (D34, modèle
 :class:`~orchestrator.models.project.Project`). Aucun fichier supplémentaire n'est créé à la
 racine (§5.1 — l'arbre reste clos ; un fichier supplémentaire y serait signalé par le
 contrôle d'intégrité §11). Le dossier parent hébergeant les racines n'est **jamais parcouru**
@@ -17,7 +18,11 @@ from pathlib import Path
 
 import yaml
 
-from orchestrator.features.positions import Position
+from orchestrator.features.positions import (
+    Position,
+    chemin_position,
+    repertoire_etats,
+)
 from orchestrator.models.project import Project
 
 
@@ -30,14 +35,16 @@ def creer_squelette(
     aucune réécriture, doctrine write-once) ; ``ValidationError`` pydantic si l'identifiant
     ou le nom ne respectent pas le contrat V1 (D7/D34 — motif honnête remonté par l'appelant)."""
     manifeste = Project(id=identifiant, name=nom, description=description)  # contrat V1 (D34)
-    if any((racine / str(position)).is_dir() for position in Position) or (
+    if any(chemin_position(racine, position).is_dir() for position in Position) or (
         racine / "project.yaml"
     ).exists():
         raise FileExistsError("racine déjà peuplée — aucune réécriture (write-once)")
     racine.mkdir(parents=True, exist_ok=True)
-    for position in Position:  # arbre §9.1 fixé (D33) — dossiers d'étapes
-        (racine / str(position)).mkdir(exist_ok=True)
-    (racine / "recipes").mkdir(exist_ok=True)  # dépôt D42 —Recipes du projet
+    repertoire_etats(racine).mkdir(exist_ok=True)  # positions nestées sous states/ (ADR-045/D45)
+    for position in Position:  # arbre §9.1 amendé — dossiers d'étapes sous states/
+        chemin_position(racine, position).mkdir(exist_ok=True)
+    # Recipes : plus de dépôt projet depuis D46/ADR-046 — stock unique au niveau
+    # atelier (``storage.recipes_root``), une seule version disponible pour tous.
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True, exist_ok=True)
     # Manifeste — contrat V1 tel quel (D34), écriture atomique (§11.3).
     texte = yaml.safe_dump(

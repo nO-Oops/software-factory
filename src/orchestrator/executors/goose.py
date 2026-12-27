@@ -45,7 +45,6 @@ from orchestrator.executors.contrat import (
     ResultatExecution,
 )
 from orchestrator.features.recipes import (
-    DOSSIER_RECIPES,
     POINT_ENTREE,
     motif_libelle,
     motif_nom_bundle,
@@ -89,8 +88,8 @@ class _Execution:
     erreurs: Path  # capture temporisée — stderr (tail consigné au motif, D25)
 
 
-def resoudre_reference(reference: str, racine_projet: Path) -> tuple[Path, str]:
-    """D42/D29 — résout ``<bundle>@<libellé>[#<sha256>]`` en chemin absolu du point
+def resoudre_reference(reference: str, racine_recettes: Path) -> tuple[Path, str]:
+    """D46/D29 — résout ``<bundle>@<libellé>[#<sha256>]`` en chemin absolu du point
     d'entrée et calcule (ou revérifie) l'empreinte SHA-256.
 
     Toute défaillance de résolution est **déterministe** : ``ErreurExecution``
@@ -110,11 +109,11 @@ def resoudre_reference(reference: str, racine_projet: Path) -> tuple[Path, str]:
                 f"{motif if motif is not None else 'nom absent'}",
                 NATURE_FONCTIONNELLE,
             )
-    chemin = racine_projet / DOSSIER_RECIPES / bundle / libelle / POINT_ENTREE
+    chemin = racine_recettes / bundle / libelle / POINT_ENTREE
     if not chemin.is_file():
         raise ErreurExecution(
-            f"Recipe introuvable : « {bundle}@{libelle} » absent du dossier "
-            f"{DOSSIER_RECIPES}/ (D42)",
+            f"Recipe introuvable : « {bundle}@{libelle} » absent du stock atelier "
+            "(D46/ADR-046)",
             NATURE_FONCTIONNELLE,
         )
     empreinte_calculee = hashlib.sha256(chemin.read_bytes()).hexdigest()
@@ -193,13 +192,13 @@ class ExeciteurGoose:
     def lancer(
         self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
     ) -> str:
-        brut_racine = parametres.get("racine_projet")
-        if not brut_racine:
+        brut_stock = parametres.get("racine_recettes")
+        if not brut_stock:
             raise ErreurExecution(
-                "paramètre « racine_projet » absent — résolution D42 impossible",
+                "paramètre « racine_recettes » absent — résolution D46 impossible",
                 NATURE_FONCTIONNELLE,
             )
-        chemin, _empreinte = resoudre_reference(reference, Path(brut_racine))
+        chemin, _empreinte = resoudre_reference(reference, Path(brut_stock))
 
         version = _version_goose()
         if version is None:

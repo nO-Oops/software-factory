@@ -54,7 +54,7 @@ from orchestrator.errors import DomainError, StorageError, UnsafePathError
 from .admission import FICHIER_CONTRAT, evaluer_dossier_ready
 from .contract import FeatureYaml, decharger, serialiser, verifier_invariants
 from .graph import ORIGINES_BLOCAGE, Arc
-from .positions import Position
+from .positions import Position, chemin_position
 
 #: Délai d'attente maximal sur un verrou déjà détenu (doctrine V1).
 DEFAULT_LOCK_TIMEOUT_SECONDS = 5.0
@@ -149,7 +149,7 @@ def localiser(racine: Path, nom: str) -> tuple[Position, Path]:
     """
     _valider_nom(nom)
     for position in Position:
-        dossier_position = racine / str(position)
+        dossier_position = chemin_position(racine, position)
         if dossier_position.is_symlink():
             raise UnsafePathError(
                 "lien symbolique sur un répertoire de position — traversée refusée (§11.3)"
@@ -260,7 +260,7 @@ def deplacer_vers(
         if cible is source:
             raise MouvementRefuseError("aucun mouvement vers la position courante")
 
-        dossier_cible = racine / str(cible)
+        dossier_cible = chemin_position(racine, cible)
         if not dossier_cible.is_dir():
             raise MouvementRefuseError(f"répertoire de position « {cible} » absent du projet")
         chemin_cible = dossier_cible / nom
@@ -362,7 +362,7 @@ def revenir_en_backlog(
                 "dossier admis — le retour en backlog est réservé aux dossiers "
                 "jamais admis (§4.2)"
             )
-        dossier_backlog = racine / str(Position.BACKLOG)
+        dossier_backlog = chemin_position(racine, Position.BACKLOG)
         if not dossier_backlog.is_dir():
             raise MouvementRefuseError("répertoire backlog absent du projet")
         if (dossier_backlog / nom).exists():

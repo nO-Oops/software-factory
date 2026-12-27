@@ -35,7 +35,6 @@ from orchestrator.workflows.activites import (
 )
 from orchestrator.workflows.feature import FeatureWorkflow
 from orchestrator.workflows.lancement import (
-    FILE_DE_TACHES,
     LanceurTemporalReel,
     boucle_lancement,
 )
@@ -77,10 +76,15 @@ def construire_worker(client: Client) -> Worker:
     """Worker sur la file normative ``software-factory`` (D39 pt 3 — séquentialité
     structurelle dérivée du filesystem, jamais portée par des files distinctes).
 
+    La file vient de la configuration (``factory.temporal.task_queue`` — défaut la file
+    normative) : les scénarios d'intégration isolent ainsi leur simulation d'un worker
+    de développement réel branché sur le même serveur, sans changer la production.
+
     Le convertisseur Pydantic voyage avec le client (``Worker`` ne le porte pas) :
     encodage/décodage symétriques des contrats d'entrée et de résultat."""
+    file = load_settings().factory.temporal.task_queue
     return Worker(
-        client, task_queue=FILE_DE_TACHES, workflows=[FeatureWorkflow], activities=ACTIVITES
+        client, task_queue=file, workflows=[FeatureWorkflow], activities=ACTIVITES
     )
 
 
@@ -96,7 +100,10 @@ async def servir(
         client = await construire_client()
     arreter = asyncio.Event()
     lanceur = LanceurTemporalReel(client)
-    logger.info("service fabrique — file « %s » (C1/D39 pt 8)", FILE_DE_TACHES)
+    logger.info(
+        "service fabrique — file « %s » (C1/D39 pt 8)",
+        load_settings().factory.temporal.task_queue,
+    )
     async with construire_worker(client):
         await asyncio.gather(
             boucle_scanner(obtenir_reglages, arreter),
