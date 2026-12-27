@@ -19,12 +19,17 @@ templates ne font que rendre."""
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import json
 import logging
 import os
 import re
 import shutil
 import tempfile
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -59,7 +64,11 @@ from orchestrator.features.positions import (
     chemin_position,
 )
 from orchestrator.features.projet import FICHIER_PROJET, lire_projet, modifier_projet
-from orchestrator.features.publication import POINT_ENTREE, publier_recipe
+from orchestrator.features.publication import (
+    POINT_ENTREE,
+    consigner_changement_global,
+    publier_recipe,
+)
 from orchestrator.features.recipes import (
     motif_libelle,
     motif_nom_bundle,
@@ -67,7 +76,7 @@ from orchestrator.features.recipes import (
 )
 from orchestrator.features.squelette import creer_squelette
 from orchestrator.journal.ecrivain import EcrivainJournal
-from orchestrator.journal.evenements import CategorieJournal
+from orchestrator.journal.evenements import CategorieJournal, horodatage_courant
 from orchestrator.workflows.activites import deplacer_fonctionnalite
 
 if TYPE_CHECKING:  # pragma: no cover — les vues ne touchent jamais Temporal (import local)
@@ -89,6 +98,75 @@ def _reglages_factory() -> FactorySettings:
     """Réglages fabrique relus à chaque requête (§10/D26 — toute modification s'applique
     au tick suivant ; la configuration n'est jamais mise en cache côté interface)."""
     return load_settings().factory
+
+
+#: Attente maximale sur le verrou d'édition de la configuration (secondes).
+_ATTENTE_VERROU_CONFIG_S = 5.0
+#: Sondage du verrou de configuration (secondes).
+_SONDAGE_VERROU_CONFIG_S = 0.05
+#: Drapeau « fichier sans suivi de lien » (durcissement E8.1).
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+@contextlib.contextmanager
+def _verrou_configuration(chemin: Path, *, attente_s: float | None = None) -> Iterator[None]:
+    """Sérialise les éditions de ``chemin`` (``configuration/application.yaml``) —
+    ``fcntl.flock`` sur un verrou système dérivé du chemin résolu (jamais dans le dépôt) :
+    deux éditions concurrentes (registre, intervalle) ne peuvent plus se perdre. La
+    fermeture du descripteur libère le verrou (crash-safe)."""
+    delai = _ATTENTE_VERROU_CONFIG_S if attente_s is None else attente_s
+    cle = hashlib.sha256(str(chemin.resolve()).encode("utf-8")).hexdigest()[:16]
+    verrou = Path(tempfile.gettempdir()) / f"software-factory-config-{cle}.lock"
+    try:
+        descripteur = os.open(verrou, os.O_CREAT | os.O_RDWR | _O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise StorageError("ouverture du verrou de configuration impossible") from exc
+    echeance = time.monotonic() + delai
+    try:
+        while True:
+            try:
+                fcntl.flock(descripteur, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= echeance:
+                    raise StorageError(
+                        "verrou de configuration non acquis dans le délai imparti"
+                    ) from None
+                time.sleep(_SONDAGE_VERROU_CONFIG_S)
+        yield
+    finally:
+        os.close(descripteur)  # la fermeture libère le flock — crash-safe
+
+
+def _ecrire_configuration(chemin: Path, contenu: str) -> None:
+    """Écriture atomique d'une configuration (§11.3 — mkstemp + fsync + replace) —
+    utilisée pour les éditions ET les retours arrière (jamais de ``write_text`` nu)."""
+    descriptor, temporaire = tempfile.mkstemp(dir=str(chemin.parent), suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
+            flux.write(contenu)
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, chemin)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporaire)
+        raise
+
+
+def _consigner_configuration(payload: dict[str, object]) -> str | None:
+    """D44 pt 8/D46 — consigne une modification de la configuration applicative au
+    journal global ``logging.root/config-changes.jsonl`` (horodatage UTC, nature,
+    différence avant/après, sans identité d'acteur — D16). Retourne un motif d'échec
+    honnête, ou ``None`` si la consignation a réussi."""
+    try:
+        consigner_changement_global(
+            {"horodatage": horodatage_courant(), **payload},
+            repertoire_logs=load_settings().logging.root,
+        )
+    except OSError as exc:
+        return f"journal global inaccessible ({type(exc).__name__})"
+    return None
 
 
 def _stock_recettes() -> Path:
@@ -201,6 +279,22 @@ async def _delivre_signal(
     except Exception as exc:  # serveur injoignable — bandeau honnête, jamais un crash
         return False, f"Temporal injoignable — {type(exc).__name__} : {exc}"
     return delivered, None
+
+
+async def _workflows_ouverts(request: Request, slug: str) -> list[str]:
+    """Identifiants des workflows Temporal encore ouverts pour ce projet (D39 pt 2) —
+    contrôle **best effort** avant une suppression : un lanceur sans capacité de listing
+    (injecté en test) ou un serveur injoignable renvoie une liste vide (le filesystem
+    demeure la source de vérité, §9.2) — jamais un crash de l'écran usine."""
+    lanceur = getattr(request.app.state, "usine_lanceur", None)
+    methode = getattr(lanceur, "workflows_ouverts", None) if lanceur is not None else None
+    if methode is None:
+        return []
+    try:
+        return list(await methode(slug))
+    except Exception as exc:  # serveur injoignable — on continue sans vérification
+        logger.debug("listing des workflows indisponible pour %s (%s)", slug, type(exc).__name__)
+        return []
 
 
 def _constats_ouverts(racine: Path) -> list[dict[str, str]]:
@@ -694,11 +788,12 @@ async def vers_ready(request: Request, slug: str, nom: str) -> RedirectResponse:
 async def reglage_intervalle(request: Request, intervalle_s: str = Form(...)) -> RedirectResponse:
     """§10/D26 — intervalle global (plancher 5 s) : édition chirurgicale du fichier de
     configuration — tout le reste conservé octet pour octet, écriture atomique puis
-    relecture de vérification intégrale ; échec → retour arrière (aucune dérive silencieuse).
+    relecture de vérification intégrale ; échec → retour arrière atomique (aucune dérive
+    silencieuse).
 
-    Appliqué au tick suivant (le scanner relit la configuration à chaque cycle). La
-    configuration applicative n'a pas de journal projet : le filesystem fait foi (D20 —
-    modifiable sans révision)."""
+    Appliqué au tick suivant (le scanner relit la configuration à chaque cycle). Édition
+    sous **verrou fichier** (éditions concurrentes sérialisées) ; le changement effectif
+    est consigné au journal global ``logging.root/config-changes.jsonl`` (D44 pt 8/D46)."""
     chemin = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
     try:
         valeur = int(intervalle_s.strip())
@@ -706,32 +801,53 @@ async def reglage_intervalle(request: Request, intervalle_s: str = Form(...)) ->
         return _retour("l'intervalle doit être un entier (secondes).", erreur=True)
     if valeur < 5:
         return _retour("plancher §10 : 5 s minimum.", erreur=True)
+    echec_journal: str | None = None
     try:
-        texte_original = chemin.read_text(encoding="utf-8")
-    except OSError as exc:
-        return _retour(f"fichier de configuration illisible — {exc}", erreur=True)
-    motif_cle = re.compile(r"^(\s*scan_interval_s:\s*)(\S+)([ \t]*)$", re.MULTILINE)
-    if not motif_cle.search(texte_original):
+        with _verrou_configuration(chemin):
+            try:
+                texte_original = chemin.read_text(encoding="utf-8")
+            except OSError as exc:
+                return _retour(f"fichier de configuration illisible — {exc}", erreur=True)
+            motif_cle = re.compile(r"^(\s*scan_interval_s:\s*)(\S+)([ \t]*)$", re.MULTILINE)
+            correspondance = motif_cle.search(texte_original)
+            if not correspondance:
+                return _retour(
+                    "clé ``scan_interval_s`` absente de la configuration — édition manuelle "
+                    "requise.",
+                    erreur=True,
+                )
+            brut_avant = correspondance.group(2)
+            avant: int | str = int(brut_avant) if brut_avant.lstrip("-").isdigit() else brut_avant
+            nouveau = motif_cle.sub(
+                lambda m: f"{m.group(1)}{valeur}{m.group(3)}", texte_original, count=1
+            )
+            try:  # écriture atomique (mkstemp + fsync + replace — §11.3)
+                _ecrire_configuration(chemin, nouveau)
+            except OSError as exc:
+                return _retour(f"écriture impossible — {exc}", erreur=True)
+            try:
+                load_settings()  # vérification intégrale (YAML + pydantic) — aucune dérive
+            except Exception as exc:  # configuration invalide → retour arrière, bandeau honnête
+                with contextlib.suppress(OSError):
+                    _ecrire_configuration(chemin, texte_original)  # retour arrière atomique
+                return _retour(
+                    f"intervalle rejeté par la configuration — retour arrière "
+                    f"({type(exc).__name__}).",
+                    erreur=True,
+                )
+            echec_journal = _consigner_configuration(
+                {
+                    "nature": "modification de configuration",
+                    "cle": "scan_interval_s",
+                    "avant": avant,
+                    "apres": valeur,
+                }
+            )
+    except (OSError, StorageError) as exc:
+        return _retour(f"réglage de l'intervalle impossible — {exc}", erreur=True)
+    if echec_journal is not None:
         return _retour(
-            "clé ``scan_interval_s`` absente de la configuration — édition manuelle requise.",
-            erreur=True,
-        )
-    nouveau = motif_cle.sub(lambda m: f"{m.group(1)}{valeur}{m.group(3)}", texte_original, count=1)
-    try:  # écriture atomique (mkstemp + fsync + replace — §11.3)
-        descriptor, temporaire = tempfile.mkstemp(dir=str(chemin.parent), suffix=".tmp")
-        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
-            flux.write(nouveau)
-            flux.flush()
-            os.fsync(flux.fileno())
-        os.replace(temporaire, chemin)
-    except OSError as exc:
-        return _retour(f"écriture impossible — {exc}", erreur=True)
-    try:
-        load_settings()  # vérification intégrale (YAML + pydantic) — aucune dérive silencieuse
-    except Exception as exc:  # configuration invalide → retour arrière, bandeau honnête
-        chemin.write_text(texte_original, encoding="utf-8")
-        return _retour(
-            f"intervalle rejeté par la configuration — retour arrière ({type(exc).__name__}).",
+            f"intervalle réglé à {valeur} s mais changement non consigné — {echec_journal}.",
             erreur=True,
         )
     return _retour(f"intervalle réglé à {valeur} s — appliqué au tick suivant (§10/D26).")
@@ -746,13 +862,27 @@ def _enregistrer_projet(
     root: Path,
     surcharges_recipes: dict[str, str] | None = None,
 ) -> tuple[bool, str]:
-    """Insertion chirurgicale dans ``factory.projets`` (§5.1) — tout le reste conservé
-    octet pour octet, relecture de vérification intégrale, retour arrière en cas d'échec
-    (même doctrine que le réglage de l'intervalle). ``surcharges_recipes`` : écarts de
-    Recipes choisis au formulaire de création (D46/Lecture A) — absents ⇒ entrée pure.
+    """Enregistrement d'un projet au registre sous **verrou fichier** (éditions
+    concurrentes sérialisées — §11.3) ; délègue la chirurgie YAML à
+    ``_enregistrer_projet_sous_verrou``."""
+    try:
+        with _verrou_configuration(chemin):
+            return _enregistrer_projet_sous_verrou(chemin, slug, root, surcharges_recipes)
+    except (OSError, StorageError) as exc:
+        return False, f"verrou de configuration indisponible — {exc}"
 
-    La configuration applicative n'a pas de journal projet : le filesystem fait foi (D20) —
-    la « journalisation » du §5.1 est satisfaite par le fichier lui-même + vérification."""
+
+def _enregistrer_projet_sous_verrou(
+    chemin: Path,
+    slug: str,
+    root: Path,
+    surcharges_recipes: dict[str, str] | None = None,
+) -> tuple[bool, str]:
+    """Insertion chirurgicale dans ``factory.projets`` (§5.1) — tout le reste conservé
+    octet pour octet, relecture de vérification intégrale, retour arrière atomique en cas
+    d'échec (même doctrine que le réglage de l'intervalle). ``surcharges_recipes`` :
+    écarts de Recipes choisis au formulaire de création (D46/Lecture A) — absents ⇒
+    entrée pure. Le verrou de configuration est tenu par l'appelant."""
     try:
         texte = chemin.read_text(encoding="utf-8")
     except OSError as exc:
@@ -805,30 +935,28 @@ def _enregistrer_projet(
     else:  # aucune fabrique — bloc complet ajouté en fin de fichier
         nouveau = texte.rstrip("\n") + '\n\nfactory:\n  projets:\n' + entree("  ") + "\n"
     try:  # écriture atomique (§11.3) puis vérification intégrale — aucune dérive silencieuse
-        descriptor, temporaire = tempfile.mkstemp(dir=str(chemin.parent), suffix=".tmp")
-        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
-            flux.write(nouveau)
-            flux.flush()
-            os.fsync(flux.fileno())
-        os.replace(temporaire, chemin)
+        _ecrire_configuration(chemin, nouveau)
     except OSError as exc:
         return False, f"écriture impossible — {exc}"
     try:
         verification = load_settings(chemin)  # chemin explicite — le fichier qui vient d'être écrit
     except Exception as exc:  # noqa: BLE001 — toute dérive configurée déclenche le rollback
-        chemin.write_text(texte, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            _ecrire_configuration(chemin, texte)  # retour arrière atomique (§11.3)
         return False, (
             f"entrée rejetée par la configuration — retour arrière ({type(exc).__name__})"
         )
     inscrit = verification.factory.projets.get(slug)  # présence — jamais mentir (régression E10.11)
     if inscrit is None or str(inscrit.root) != str(root):  # clé dupliquée → entrée invisible
-        chemin.write_text(texte, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            _ecrire_configuration(chemin, texte)
         return False, "entrée non visible après insertion (clés dupliquées ?) — retour arrière"
     if surcharges_recipes:  # même doctrine : la surcharge doit être EFFECTIVE après relecture
         brutes = (inscrit.surcharges.recipes or {}) if inscrit.surcharges else {}
         lues = {str(cle): valeur for cle, valeur in brutes.items()}
         if lues != surcharges_recipes:
-            chemin.write_text(texte, encoding="utf-8")
+            with contextlib.suppress(OSError):
+                _ecrire_configuration(chemin, texte)
             return False, "surcharges Recipes invisibles après insertion — retour arrière"
     return True, ""
 
@@ -913,7 +1041,21 @@ async def projet_gere(
             "Ajouter l'entrée manuellement (§5.1).",
             erreur=True,
         )
+    echec_journal = _consigner_configuration(
+        {
+            "nature": "creation de projet",
+            "projet": str(manifeste.id),
+            "root": str(racine_projet),
+            "surcharges_recipes": dict(ecarts),
+        }
+    )
     precision = f" — surcharges Recipes : {', '.join(sorted(ecarts))}" if ecarts else ""
+    if echec_journal is not None:
+        return _retour(
+            f"projet géré « {manifeste.id} » créé et enregistré (§5.1){precision} mais "
+            f"changement non consigné — {echec_journal}.",
+            erreur=True,
+        )
     return _retour(
         f"projet géré « {manifeste.id} » créé et enregistré (§5.1){precision} — "
         "visible dans l'usine."
@@ -934,9 +1076,20 @@ def _suppression_physique_admise(racine: Path) -> bool:
 
 
 def _retirer_projet(chemin: Path, slug: str) -> tuple[bool, str]:
+    """Retrait d'une entrée du registre sous **verrou fichier** (éditions concurrentes
+    sérialisées — §11.3) ; délègue la chirurgie YAML à ``_retirer_projet_sous_verrou``."""
+    try:
+        with _verrou_configuration(chemin):
+            return _retirer_projet_sous_verrou(chemin, slug)
+    except (OSError, StorageError) as exc:
+        return False, f"verrou de configuration indisponible — {exc}"
+
+
+def _retirer_projet_sous_verrou(chemin: Path, slug: str) -> tuple[bool, str]:
     """Retrait chirurgical d'une entrée du registre ``factory.projets`` (§5.1/D44) —
     tout le reste conservé octet pour octet, écriture atomique puis relecture de
-    vérification intégrale ; échec → retour arrière (même doctrine que l'insertion).
+    vérification intégrale ; échec → retour arrière atomique (même doctrine que
+    l'insertion). Le verrou de configuration est tenu par l'appelant.
 
     Toutes les occurrences de la clé sont retirées : PyYAML retient la dernière en cas
     de doublon, seul le retrait complet garantit la disparition effective. Si une
@@ -1028,21 +1181,18 @@ def _retirer_projet(chemin: Path, slug: str) -> tuple[bool, str]:
         lignes[index_cle] = f"{indentation}projets: {{}}{commentaire}{fin}"
     nouveau = "".join(ligne for index, ligne in enumerate(lignes) if index not in a_supprimer)
     try:  # écriture atomique (§11.3) puis vérification intégrale — aucune dérive silencieuse
-        descriptor, temporaire = tempfile.mkstemp(dir=str(chemin.parent), suffix=".tmp")
-        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
-            flux.write(nouveau)
-            flux.flush()
-            os.fsync(flux.fileno())
-        os.replace(temporaire, chemin)
+        _ecrire_configuration(chemin, nouveau)
     except OSError as exc:
         return False, f"écriture impossible — {exc}"
     try:
         verification = load_settings(chemin)  # chemin explicite — le fichier qui vient d'être écrit
     except Exception as exc:  # noqa: BLE001 — toute dérive configurée déclenche le rollback
-        chemin.write_text(texte, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            _ecrire_configuration(chemin, texte)  # retour arrière atomique (§11.3)
         return False, f"retrait rejeté par la configuration — retour arrière ({type(exc).__name__})"
     if slug in verification.factory.projets:  # occurrence résiduelle — jamais mentir
-        chemin.write_text(texte, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            _ecrire_configuration(chemin, texte)
         return False, "entrée toujours visible après retrait (doublons ?) — retour arrière"
     return True, ""
 
@@ -1060,8 +1210,13 @@ async def projet_supprimer(
     (manifeste ``project.yaml`` D34 ou dossiers de positions §9.1) et n'être jamais un
     lien symbolique (§11.3) — une erreur de registre ne détruit donc jamais un dossier
     arbitraire ; à défaut, le retrait du registre seul s'applique et le bandeau est
-    honnête. Les workflows Temporal ouverts ne sont pas signalés (aucun workflow
-    projet n'existe) : le scanner cesse de voir le projet dès le retrait du registre."""
+    honnête.
+
+    Sûreté (dettes soldées le 27 décembre 2026) : **refus** si des workflows Temporal
+    sont encore ouverts pour ce projet (contrôle best effort D39 pt 2) ; retrait du
+    registre sous **verrou fichier** ; **consignation au journal global**
+    ``logging.root/config-changes.jsonl`` avant toute suppression physique — sans trace,
+    pas de ``rmtree`` ; retours arrière atomiques."""
     if confirmation.strip() != slug:  # §12 V1 — confirmation explicite, saisie exacte
         return _retour(
             f"suppression annulée — confirmer par la saisie exacte de « {slug} ».",
@@ -1072,30 +1227,68 @@ async def projet_supprimer(
     if inscrit is None:
         return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
     racine = Path(inscrit.root)  # root ancré par la validation de configuration (D44)
+    ouverts = await _workflows_ouverts(request, slug)  # D39 pt 2 — best effort
+    if ouverts:
+        return _retour(
+            f"suppression refusée — {len(ouverts)} workflow(s) Temporal encore ouvert(s) "
+            f"pour « {slug} » ; attendre leur fin ou les annuler (§6.3).",
+            erreur=True,
+        )
     chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
     ok, motif = _retirer_projet(chemin_config, slug)
     if not ok:  # registre intact — aucune donnée n'est touchée (§11)
         return _retour(f"suppression refusée — {motif}", erreur=True)
+    # Registre déjà mis à jour : on détermine la suite — et on la consigne avant toute
+    # suppression physique (D44 pt 8 : pas de rmtree sans trace au journal global).
+    physique = (
+        not racine.is_symlink() and racine.is_dir() and _suppression_physique_admise(racine)
+    )
+    echec_journal = _consigner_configuration(
+        {
+            "nature": "suppression de projet",
+            "projet": slug,
+            "root": str(racine),
+            "suppression_physique": physique,
+        }
+    )
+
+    def _avec_journal(message: str) -> str:
+        if echec_journal is None:
+            return message
+        return f"{message} — changement non consigné ({echec_journal})"
+
     if racine.is_symlink():  # §11.3 — jamais suivi ni supprimé à travers un lien
         return _retour(
-            f"projet « {slug} » retiré du registre (§5.1/D44) — lien symbolique conservé "
-            "(jamais suivi, §11.3).",
+            _avec_journal(
+                f"projet « {slug} » retiré du registre (§5.1/D44) — lien symbolique conservé "
+                "(jamais suivi, §11.3)."
+            ),
             erreur=True,
         )
     if not racine.is_dir():  # déjà absent — le retrait du registre suffit
         return _retour(
-            f"projet « {slug} » supprimé — retiré du registre (§5.1/D44) ; "
-            "dossier déjà absent, aucune donnée supprimée."
+            _avec_journal(
+                f"projet « {slug} » supprimé — retiré du registre (§5.1/D44) ; "
+                "dossier déjà absent, aucune donnée supprimée."
+            )
         )
     if not _suppression_physique_admise(racine):  # garde anti-erreur de registre
         return _retour(
-            f"projet « {slug} » retiré du registre (§5.1/D44) — données conservées : "
-            f"racine sans manifeste {FICHIER_PROJET} ni positions connues (§9.1), "
-            "suppression physique refusée.",
+            _avec_journal(
+                f"projet « {slug} » retiré du registre (§5.1/D44) — données conservées : "
+                f"racine sans manifeste {FICHIER_PROJET} ni positions connues (§9.1), "
+                "suppression physique refusée."
+            ),
+            erreur=True,
+        )
+    if echec_journal is not None:  # jamais de suppression physique sans trace au journal
+        return _retour(
+            f"projet « {slug} » retiré du registre mais données conservées — "
+            f"suppression physique refusée sans trace au journal : {echec_journal}.",
             erreur=True,
         )
     try:
-        shutil.rmtree(racine)  # suppression physique — confirmée par la saisie de l'identifiant
+        shutil.rmtree(racine)  # suppression physique — confirmée et consignée avant l'acte
     except OSError as exc:  # jamais mentir : registre déjà mis à jour, données conservées
         return _retour(
             f"projet « {slug} » retiré du registre mais données conservées — "
@@ -1172,6 +1365,7 @@ async def projet_modifier_post(
             if soumise != reglages.workflow.recipes.get(position):
                 ecarts[str(position)] = soumise
     morceaux: list[str] = []  # bandeau honnête — chaque partie rend son compte
+    echec_journal: str | None = None
     try:
         _, modifies = modifier_projet(racine, nom.strip(), description)
     except ValidationError as exc:  # contrat V1 (D7) — motif honnête, rien d'écrit
@@ -1201,21 +1395,39 @@ async def projet_modifier_post(
         }
         if ecarts != courantes:
             chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
-            sauvegarde = chemin_config.read_bytes()  # retour arrière entre les deux opérations
-            ok, motif_registre = _retirer_projet(chemin_config, slug)
-            if not ok:
+            try:
+                with _verrou_configuration(chemin_config):  # paire retrait + insertion atomique
+                    sauvegarde = chemin_config.read_text(encoding="utf-8")
+                    ok, motif_registre = _retirer_projet_sous_verrou(chemin_config, slug)
+                    if not ok:
+                        return _retour(
+                            f"projet modifié mais registre non mis à jour — {motif_registre}.",
+                            erreur=True,
+                        )
+                    ok, motif_registre = _enregistrer_projet_sous_verrou(
+                        chemin_config, slug, racine, ecarts or None
+                    )
+                    if not ok:
+                        with contextlib.suppress(OSError):  # restauration atomique (§11.3)
+                            _ecrire_configuration(chemin_config, sauvegarde)
+                        return _retour(
+                            f"projet modifié mais registre non mis à jour — {motif_registre} "
+                            "(configuration restaurée).",
+                            erreur=True,
+                        )
+            except (OSError, StorageError) as exc:
                 return _retour(
-                    f"projet modifié mais registre non mis à jour — {motif_registre}.",
+                    f"projet modifié mais registre non mis à jour — verrou de configuration "
+                    f"indisponible : {exc}.",
                     erreur=True,
                 )
-            ok, motif_registre = _enregistrer_projet(chemin_config, slug, racine, ecarts or None)
-            if not ok:
-                chemin_config.write_bytes(sauvegarde)  # restauration — jamais de demi-mesure
-                return _retour(
-                    f"projet modifié mais registre non mis à jour — {motif_registre} "
-                    "(configuration restaurée).",
-                    erreur=True,
-                )
+            echec_journal = _consigner_configuration(
+                {
+                    "nature": "modification de projet",
+                    "projet": slug,
+                    "surcharges_recipes": {"avant": dict(courantes), "apres": dict(ecarts)},
+                }
+            )
             precision = (
                 f" — surcharges Recipes : {', '.join(sorted(ecarts))}"
                 if ecarts
@@ -1224,6 +1436,11 @@ async def projet_modifier_post(
             morceaux.append(f"surcharges Recipes mises à jour (§3.4/D44){precision}")
     if not morceaux:  # sans changement effectif — aucune écriture (doctrine V1)
         return _retour(f"projet « {slug} » — aucun changement effectif, manifeste intact.")
+    if echec_journal is not None:
+        return _retour(
+            " — ".join(morceaux) + f" — mais changement non consigné — {echec_journal}.",
+            erreur=True,
+        )
     return _retour(" — ".join(morceaux))
 
 

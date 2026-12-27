@@ -26,7 +26,6 @@ est un mécanisme diffré — il n'appartient pas à E10.7.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import signal
@@ -44,6 +43,7 @@ from orchestrator.executors.contrat import (
     ErreurExecution,
     ResultatExecution,
 )
+from orchestrator.features.publication import empreinte_manifeste
 from orchestrator.features.recipes import (
     POINT_ENTREE,
     motif_libelle,
@@ -90,7 +90,12 @@ class _Execution:
 
 def resoudre_reference(reference: str, racine_recettes: Path) -> tuple[Path, str]:
     """D46/D29 — résout ``<bundle>@<libellé>[#<sha256>]`` en chemin absolu du point
-    d'entrée et calcule (ou revérifie) l'empreinte SHA-256.
+    d'entrée et calcule (ou revérifie) l'empreinte SHA-256 du **manifeste canonique du
+    bundle** — la même que l'empreinte publiée (§9.2) : tous les fichiers du dossier de
+    version, Subrecipes comprises, liens symboliques jamais suivis (§11.3).
+
+    Aucun lien symbolique n'est suivi dans le stock atelier (D46 : stock partagé par
+    tous les projets) : maillons du chemin et tout élément du bundle sont refusés.
 
     Toute défaillance de résolution est **déterministe** : ``ErreurExecution``
     fonctionnelle (le rejeu ne la résout pas — §8.4 blocked + intervention humaine).
@@ -109,14 +114,28 @@ def resoudre_reference(reference: str, racine_recettes: Path) -> tuple[Path, str
                 f"{motif if motif is not None else 'nom absent'}",
                 NATURE_FONCTIONNELLE,
             )
-    chemin = racine_recettes / bundle / libelle / POINT_ENTREE
+    dossier = racine_recettes / bundle / libelle
+    chemin = dossier / POINT_ENTREE
+    # §11.3 — aucun lien symbolique suivi : maillons du chemin puis tout le bundle.
+    for maillon in (racine_recettes / bundle, dossier, chemin):
+        if maillon.is_symlink():
+            raise ErreurExecution(
+                f"lien symbolique refusé pour « {bundle}@{libelle} » — stock atelier "
+                "(§11.3)",
+                NATURE_FONCTIONNELLE,
+            )
     if not chemin.is_file():
         raise ErreurExecution(
             f"Recipe introuvable : « {bundle}@{libelle} » absent du stock atelier "
             "(D46/ADR-046)",
             NATURE_FONCTIONNELLE,
         )
-    empreinte_calculee = hashlib.sha256(chemin.read_bytes()).hexdigest()
+    if any(element.is_symlink() for element in dossier.rglob("*")):
+        raise ErreurExecution(
+            f"lien symbolique refusé pour « {bundle}@{libelle} » — stock atelier (§11.3)",
+            NATURE_FONCTIONNELLE,
+        )
+    empreinte_calculee, _relatifs = empreinte_manifeste(dossier)  # §9.2 — manifeste canonique
     if dièse and empreinte != empreinte_calculee:
         raise ErreurExecution(
             f"empreinte divergente pour « {bundle}@{libelle} » — référence épinglée "

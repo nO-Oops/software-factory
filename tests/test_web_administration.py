@@ -314,6 +314,7 @@ def test_projet_gere_tolerance_forme_collee(administration: SimpleNamespace) -> 
     # « projets: {}# commentaire ». Sans tolérance, l'insertion produit « projets:# … »
     # → ScannerError → retour arrière : squelette créé mais registre vide.
     administration.chemin_config.write_text(
+        f'logging:\n  root: "{administration.logs}"\n'
         "factory:\n"
         "  scan_interval_s: 60\n"
         "  projets: {}# registre D44 — alimenté via l'interface\n",
@@ -338,6 +339,7 @@ def test_cycle_creer_supprimer_recreer(administration: SimpleNamespace) -> None:
     # Chaîne réelle de l'incident : créer (forme commentée commitée) → corbeille (repli)
     # → recréer. Le repli doit émettre une forme valide et la seconde création réussir.
     administration.chemin_config.write_text(
+        f'logging:\n  root: "{administration.logs}"\n'
         "factory:\n"
         "  scan_interval_s: 60\n"
         "  projets: {}                     # registre D44 — alimenté via l'interface\n",
@@ -396,6 +398,7 @@ def test_projet_gere_commentaire_final_et_cles_dupliquees(
     # `projets: {}` et clés dupliquées (PyYAML retient la dernière). L'insertion chirurgicale
     # doit viser cette clé, sinon l'enregistrement « réussit » mais reste invisible (D44).
     administration.chemin_config.write_text(
+        f'logging:\n  root: "{administration.logs}"\n'
         "factory:\n"
         '  projets: {ancien: {root: "/tmp/ancien"}}\n'
         "  scan_interval_s: 60\n"
@@ -951,3 +954,55 @@ def test_modifier_reference_invalide_refusee_sans_ecrit(
     assert "Projet à modifier" in corps and "Nouveau nom refusé" not in corps
     configuration = yaml.safe_load(administration.chemin_config.read_text(encoding="utf-8"))
     assert "surcharges" not in configuration["factory"]["projets"]["projet-modif"]
+
+
+def test_projet_gere_consigne_au_journal_global(administration: SimpleNamespace) -> None:
+    """D44 pt 8/D46 — la création d'un projet est consignée au journal global."""
+    parent = administration.chemin_config.parent
+    reponse = administration.client.post(
+        "/usine/projet-gere",
+        data={
+            "identifiant": "journal-projet",
+            "nom": "Projet journal",
+            "description": "",
+            "dossier": str(parent),
+        },
+        follow_redirects=False,
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    lignes = (administration.logs / "config-changes.jsonl").read_text(encoding="utf-8").splitlines()
+    evenement = json.loads(lignes[-1])
+    assert evenement["nature"] == "creation de projet"
+    assert evenement["projet"] == "journal-projet"
+    assert evenement["surcharges_recipes"] == {}
+
+
+def test_modifier_surcharges_consigne_au_journal_global(
+    administration: SimpleNamespace,
+) -> None:
+    """D44 pt 8/D46 — un changement de surcharges Recipes est consigné (avant/après)."""
+    _ensemencer_stock(administration, {"alpha": ["v1", "v2"]})
+    _definir_defaut_global(administration, {"development": "alpha@v1"})
+    _projet_modifiable(administration)
+
+    reponse = administration.client.post(
+        "/usine/projet-modif/modifier",
+        data={
+            "nom": "Projet à modifier",
+            "description": "Description initiale",
+            "recipe_development": "alpha@v2",
+        },
+        follow_redirects=False,
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    lignes = (administration.logs / "config-changes.jsonl").read_text(encoding="utf-8").splitlines()
+    evenements = [json.loads(ligne) for ligne in lignes]
+    modifs = [e for e in evenements if e["nature"] == "modification de projet"]
+    assert len(modifs) == 1
+    assert modifs[0]["projet"] == "projet-modif"
+    assert modifs[0]["surcharges_recipes"] == {
+        "avant": {},
+        "apres": {"development": "alpha@v2"},
+    }

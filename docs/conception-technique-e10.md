@@ -13,7 +13,7 @@
   modification silencieuse.
 - **Entrées** : spécification 03 (rév. 0.24) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-047 ; code livré 0.2.0 (`src/orchestrator/`, 734 tests passés + 1 skip documenté).
+  ADR-039 à ADR-047 ; code livré 0.2.0 (`src/orchestrator/`, 795 tests passés + 1 skip documenté).
 
 ---
 
@@ -337,11 +337,20 @@ avant/après). État livré en 0.2.0 :
   validation).
 - **Modifications d'un projet** via `/usine/<slug>/modifier` (nom, description, surcharges
   `recipes`) → journal du projet concerné, catégorie « Modifications de configuration » (D16).
-- **Registre de projets et intervalle de scan** : édition chirurgicale de
-  `configuration/application.yaml` (écriture atomique, relecture de vérification intégrale,
-  retour arrière en cas d'échec) — **sans entrée de journal** : le fichier de configuration fait
-  foi (D20). Écart résiduel avec la lettre de D44 pt 8 (« consignée avant application ») à
-  arbitrer.
+- **Registre de projets, intervalle de scan et suppression** → journal global
+  `logs/config-changes.jsonl` (D44 pt 8/D46, `consigner_changement_global` : horodatage UTC,
+  nature, valeurs avant/après, sans identité d'acteur — D16) : création de projet
+  (`creation de projet`, avec surcharges Recipes), modification des surcharges
+  (`modification de projet`), intervalle de scan (`modification de configuration`) et
+  suppression (`suppression de projet`, consignée **avant** toute suppression physique —
+  sans trace au journal, pas de `rmtree` ; refus préalable si des workflows Temporal sont
+  encore ouverts pour le projet).
+- **Concurrence et atomicité** : chaque édition de `configuration/application.yaml`
+  (registre, intervalle, paire retrait + insertion du modifier) s'exécute sous **verrou
+  fichier** `flock` (verrou système dérivé du chemin résolu, hors dépôt, mode 0600,
+  `O_NOFOLLOW`, attente bornée à 5 s) avec écriture atomique (`mkstemp` + `fsync` +
+  `os.replace`), relecture de vérification intégrale et retour arrière atomique en cas
+  d'échec ; un échec de journalisation est signalé par bandeau honnête, jamais silencieux.
 
 Application automatique et immédiate (D20) ; seule la dernière configuration effective s'applique
 à la fin de la Recipe en cours (§3.5) — mécanisme : relecture du graphe effectif aux bornes
@@ -679,9 +688,12 @@ dans l'événement critique « Démarrage et fin des exécutions » (`consigner_
 §6.2/D35), sans catégorie neuve ; les Subrecipes du dossier de version sont couvertes par
 l'empreinte du bundle publiée (« embarquements compris », D29 satisfait structurellement).
 
-**Écart constaté en 0.2.0** : la vérification au lancement porte sur le `sha256` de `recipe.yaml`
-seul (et non sur l'empreinte du manifeste canonique de tous les fichiers, publiée en §9.2) ; les
-Subrecipes ne sont donc pas revérifiées à l'exécution. Voir §11 (dettes connues).
+**Durcissement du 27 décembre 2026** : l'empreinte calculée (ou revérifiée lorsque la référence
+est épinglée `#<sha256>`) est celle du **manifeste canonique du bundle** (`empreinte_manifeste`,
+§9.2) — tous les fichiers du dossier de version, Subrecipes comprises, sont couverts ; l'écart
+constaté en 0.2.0 (hachage de `recipe.yaml` seul) est soldé. Tout **lien symbolique** est refusé
+au stock atelier : maillons du chemin (`<stock>/<bundle>`, `<dossier>`, `recipe.yaml`) puis tout
+élément du bundle (`rglob`) — le stock étant partagé par tous les projets (D46).
 
 ## 10. Intégrité, reconstruction et sauvegardes (→ D44 pour les sauvegardes)
 
@@ -735,9 +747,12 @@ Primitives V1 étendues aux surfaces nouvelles : confinement des chemins à la r
 (aucune traversée, aucune remontée au dossier parent — D33) — et, pour les Recipes, à la racine
 du stock atelier (D46) ; contrôle des liens symboliques (dossiers et fichiers, y compris
 `states/<position>`, `.orchestrator/intents/`, `runs/`, verrous ; les répertoires de position liés
-sont refusés par le scanner ; le manifeste d'empreinte ne suit jamais un lien) ; écritures
+sont refusés par le scanner ; le manifeste d'empreinte ne suit jamais un lien ; tout lien
+symbolique du stock atelier est refusé à la résolution d'une Recipe — §9.3) ; écritures
 sécurisées (temporaire + fsync + `rename` atomique sous verrou) ; verrous `flock`
-(`scanner.lock` par projet ; `projet.lock` sérialisant mouvements et modifications concurrentes) ;
+(`scanner.lock` par projet ; `projet.lock` sérialisant mouvements et modifications concurrentes ;
+verrou de configuration dérivé du chemin résolu, hors dépôt, sérialisant les éditions de
+`configuration/application.yaml`) ;
 protection contre les états partiellement écrits (journal JSONL ligne par ligne, runs atomiques) ;
 entrées strictes `extra="forbid"` à tous les étages (D7) ; écoute réseau locale uniquement
 (`server.host: 127.0.0.1`, pas d'authentification — décision D5, limite connue).
@@ -747,20 +762,17 @@ sondes Tier 1, miroir E8) a été exécuté pour E10.11 puis **archivé** après
 visaient l'arbre d'avant D45/D46 — `scripts/archive/README.md`) ; les propriétés de confinement
 restent couvertes par `tests/test_security_paths.py` et les tests de publication.
 
-**Dettes connues (0.2.0, non bloquantes — à traiter ou à inscrire au plan)** :
+**Dettes soldées le 27 décembre 2026 (lot de durcissement)** : lien symbolique sur le point
+d'entrée d'une Recipe (refus de tout lien — maillons du chemin et bundle — §9.3) ; empreinte
+d'exécution partielle (manifeste canonique du bundle, Subrecipes couvertes — §9.3) ; suppression
+de projet (consignation au journal global **avant** `rmtree`, refus si workflows Temporal
+ouverts — `workflows_ouverts` du lanceur, retours arrière atomiques) ; concurrence sur
+`configuration/application.yaml` (verrou `flock`, retours arrière atomiques) ; journalisation des
+modifications du registre (D44 pt 8 — §5.4).
 
-- **Lien symbolique sur le point d'entrée d'une Recipe** : `resoudre_reference` suit un
-  `recipe.yaml` lié symboliquement hors du stock (aucun contrôle `is_symlink`) — le stock étant
-  désormais partagé par tous les projets (D46), la surface est élargie ;
-- **Suppression de projet** (`POST /usine/<slug>/suppression`) : confirmation par saisie exacte du
-  slug, refus d'une cible lien symbolique, garde `_suppression_physique_admise` (manifeste ou
-  `states/<position>/` présents), retrait chirurgical du registre avec relecture de vérification —
-  mais **aucune entrée de journal avant `rmtree`**, aucun contrôle des workflows Temporal ouverts,
-  et retour arrière du registre non atomique (`write_text`) ;
-- **Concurrence sur `configuration/application.yaml`** : les éditions (registre, intervalle) ne
-  prennent pas de verrou fichier — une mise à jour concurrente peut être perdue ;
-- **Empreinte d'exécution partielle** : `resoudre_reference` hache `recipe.yaml` seul (§9.3), pas
-  le manifeste canonique du bundle publié.
+**Dette restante (0.2.0, non bloquante)** : écart de rédaction `factory.projets` (code et YAML)
+/ `factory.projects` (ADR-044/D44) à arbitrer (§5.1). Aucune autre dette de sécurité ouverte au
+27 décembre 2026.
 
 *(La publication sans formulaire navigateur n'est plus un écart : limite connue assumée, actée par
 D47/ADR-047 et la spécification rév. 0.24 — §9.2.)*
@@ -787,8 +799,15 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 734 tests passés + 1 skip documenté (735 collectés ; 32 modules de tests),
+- **État 0.2.0** : 795 tests passés + 1 skip documenté (796 collectés ; 33 modules de tests),
   `ruff check src tests scripts` et `mypy src` (48 fichiers) propres.
+- **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
+  `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
+  `configuration/application.yaml` résolu vers le stock).
+- **Durcissement (27 décembre 2026)** : tests dédiés au refus des liens symboliques et à
+  l'empreinte du manifeste (`test_executeur_goose.py`), au verrou de configuration, à la
+  journalisation globale et au refus de suppression (`test_web_usine.py`,
+  `test_web_administration.py`).
 - Sans Temporal ni Goose pour les Phases 1–2 : `features/`, `journal/`, `scanner/` testés sur
   filesystem temporaire ; le faux-exécuteur (D38 Tier 1) rend les scénarios d'exécution
   déterministes en CI ; vrai Goose réservé à la recette (Tier 3, E10.11).
@@ -854,12 +873,14 @@ navigateur — spécification rév. 0.24, amendement d'ADR-046 pts 3–4).
    - sections **E et F** de la recette E10.11 — archive `software-factory-v2-e10.zip` (le script
      `scripts/livrer_e10_11.py` embarque désormais `recipes/` et `CHANGELOG.md`, exclut les
      dotfiles), empreinte SHA-256 hors archive, preuve en venv frais ;
-   - option : tests de cohérence du stock livré (placeholders ↔ paramètres, présence des
-     références mappées) et épinglage `#<sha256>` des références par défaut.
-3. **Dettes à arbitrer ou à inscrire au plan** : §11 (lien symbolique sur le point d'entrée d'une
-   Recipe, journalisation avant suppression de projet, verrou de configuration, empreinte
-   d'exécution partielle) ; écart de clé `factory.projets` / `factory.projects` (§5.1) ;
-   journalisation des modifications du registre (D44 pt 8, §5.4). Les maquettes de thèmes sont
+   - option : épinglage `#<sha256>` des références par défaut dans
+     `configuration/application.yaml`.
+3. **Soldé le 27 décembre 2026 (durcissement)** : refus des liens symboliques du stock atelier,
+   empreinte d'exécution sur le manifeste canonique (Subrecipes couvertes), verrou de
+   configuration, journalisation globale des changements (registre, intervalle, suppression),
+   refus de suppression si workflows Temporal ouverts, tests de cohérence du stock livré.
+4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
+   `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran
    usine, non intégrées ; les fichiers `*-projet.html` en erreur 404 ont été supprimés le
    2026-12-27) — l'intégration de thèmes reste une décision à prendre.

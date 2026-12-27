@@ -9,6 +9,7 @@ l'accueil redirige vers l'usine.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from collections.abc import Iterator
@@ -30,12 +31,16 @@ class FauxLanceurUsine:  # LanceurTemporal déterministe — enregistre les sign
     def __init__(self, *, workflow_ouvert: bool = False) -> None:
         self.workflow_ouvert = workflow_ouvert
         self.signaux: list[tuple[str, str, str, dict[str, str]]] = []
+        self.workflows_ouverts_par_slug: dict[str, list[str]] = {}
 
     async def signaler(
         self, slug: str, nom: str, signal_name: str, payload: dict[str, str]
     ) -> bool:
         self.signaux.append((slug, nom, signal_name, payload))
         return self.workflow_ouvert
+
+    async def workflows_ouverts(self, slug: str) -> list[str]:
+        return list(self.workflows_ouverts_par_slug.get(slug, []))
 
 
 def _deposer(racine: Path, nom: str, position: Position, *, contrat: bool = True) -> None:
@@ -56,8 +61,10 @@ def usine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNam
     (racine / ".orchestrator" / "intents" / "pending").mkdir(parents=True)
     storage = tmp_path / "storage"
     storage.mkdir()
+    logs = tmp_path / "logs"  # journal global hermétisé (D44 pt 8/D46 — sinon fuite au dépôt)
     configuration = {
         "storage": {"projects_root": str(storage)},
+        "logging": {"root": str(logs)},
         "factory": {"scan_interval_s": 60, "projets": {"demo": {"root": str(racine)}}},
     }
     chemin_config = tmp_path / "config.yaml"
@@ -68,7 +75,8 @@ def usine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNam
     app.state.usine_lanceur = lanceur  # injection — aucun serveur Temporal dans les tests
     with TestClient(app) as client:
         yield SimpleNamespace(
-            client=client, racine=racine, lanceur=lanceur, chemin_config=chemin_config
+            client=client, racine=racine, lanceur=lanceur, chemin_config=chemin_config,
+            logs=logs,
         )
 
 
@@ -398,6 +406,46 @@ def test_reglage_intervalle_ecrit_et_valide(usine: SimpleNamespace) -> None:
     assert configuration["factory"]["scan_interval_s"] == 30  # appliqué au tick suivant
 
 
+def test_reglage_intervalle_consigne_au_journal_global(usine: SimpleNamespace) -> None:
+    usine.client.post(
+        "/usine/reglage-intervalle", data={"intervalle_s": "30"}, follow_redirects=False
+    )
+
+    lignes = (usine.logs / "config-changes.jsonl").read_text(encoding="utf-8").splitlines()
+    evenement = json.loads(lignes[-1])
+    assert evenement["nature"] == "modification de configuration"
+    assert evenement["cle"] == "scan_interval_s"
+    assert evenement["avant"] == 60 and evenement["apres"] == 30
+
+
+def test_reglage_intervalle_verrou_indisponible_refuse(
+    usine: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§11.3 — édition concurrente sérialisée : verrou déjà tenu → refus honnête."""
+    import fcntl
+    import hashlib
+
+    from orchestrator.web import usine as module_usine
+
+    monkeypatch.setattr(module_usine, "_ATTENTE_VERROU_CONFIG_S", 0.05)
+    cle = hashlib.sha256(
+        str(usine.chemin_config.resolve()).encode("utf-8")
+    ).hexdigest()[:16]
+    verrou = Path(module_usine.tempfile.gettempdir()) / f"software-factory-config-{cle}.lock"
+    descripteur = module_usine.os.open(verrou, module_usine.os.O_CREAT | module_usine.os.O_RDWR)
+    fcntl.flock(descripteur, fcntl.LOCK_EX)  # verrou tenu par un autre éditeur
+    try:
+        reponse = usine.client.post(
+            "/usine/reglage-intervalle", data={"intervalle_s": "30"}, follow_redirects=False
+        )
+    finally:
+        module_usine.os.close(descripteur)
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert configuration["factory"]["scan_interval_s"] == 60  # inchangé — nul ne perd sa maj
+
+
 def test_reglage_intervalle_plancher_refuse(usine: SimpleNamespace) -> None:
     reponse = usine.client.post(
         "/usine/reglage-intervalle", data={"intervalle_s": "2"}, follow_redirects=False
@@ -513,3 +561,53 @@ def test_suppression_entree_obsolete_racine_deja_absente(usine: SimpleNamespace)
     assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
     configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
     assert configuration["factory"]["projets"] == {}  # nettoyage effectif du registre
+
+
+def test_suppression_consigne_avant_suppression_physique(usine: SimpleNamespace) -> None:
+    """D44 pt 8 — le retrait est consigné au journal global avant toute suppression."""
+    reponse = usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "demo"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    lignes = (usine.logs / "config-changes.jsonl").read_text(encoding="utf-8").splitlines()
+    evenement = json.loads(lignes[-1])
+    assert evenement["nature"] == "suppression de projet"
+    assert evenement["projet"] == "demo"
+    assert evenement["suppression_physique"] is True
+    assert not usine.racine.exists()  # suppression physique effectuée après la trace
+
+
+def test_suppression_refusee_si_workflows_ouverts(usine: SimpleNamespace) -> None:
+    """D39 pt 2 — un projet avec des workflows Temporal ouverts n'est pas supprimé."""
+    usine.lanceur.workflows_ouverts_par_slug["demo"] = ["demo::f-en-cours"]
+
+    reponse = usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "demo"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert "demo" in configuration["factory"]["projets"]  # registre intact
+    assert usine.racine.is_dir()  # données intactes
+    assert not (usine.logs / "config-changes.jsonl").exists()  # rien tenté, rien consigné
+
+
+def test_suppression_sans_trace_au_journal_conserve_les_donnees(
+    usine: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Jamais de ``rmtree`` sans trace : journal global en échec → données conservées."""
+    from orchestrator.web import usine as module_usine
+
+    monkeypatch.setattr(
+        module_usine, "_consigner_configuration", lambda payload: "journal global inaccessible"
+    )
+
+    reponse = usine.client.post(
+        "/usine/demo/suppression", data={"confirmation": "demo"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert usine.racine.is_dir()  # suppression physique refusée sans trace
+    configuration = yaml.safe_load(usine.chemin_config.read_text(encoding="utf-8"))
+    assert configuration["factory"]["projets"] == {}  # retrait du registre effectif

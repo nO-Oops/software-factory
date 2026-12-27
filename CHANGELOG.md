@@ -55,6 +55,22 @@ interface d'administration complète.
   spikes G2/G6), avec charte et mapping vers leurs équivalents pytest.
   Conservés : `concurrency_probe.py`, `livrer_e10_11.py`, `e2e_demo.sh`.
 
+### Sécurité
+
+- Stock atelier de Recipes : `resoudre_reference` refuse tout lien symbolique
+  (maillons du chemin, `recipe.yaml`, tout élément du bundle) et calcule
+  l'empreinte d'exécution sur le manifeste canonique du bundle — Subrecipes
+  comprises, alignée sur l'empreinte publiée (§9.2).
+- Configuration applicative (`configuration/application.yaml`) : éditions du
+  registre et de l'intervalle sérialisées par verrou `flock` (verrou système
+  hors dépôt, mode 0600, `O_NOFOLLOW`, attente 5 s) ; retours arrière
+  désormais atomiques (`mkstemp` + `fsync` + `os.replace`).
+- Changements de configuration consignés au journal global
+  `logging.root/config-changes.jsonl` : création de projet, modification des
+  surcharges, intervalle de scan, suppression de projet — suppression physique
+  refusée sans trace au journal ; suppression refusée si des workflows Temporal
+  sont encore ouverts pour le projet (`workflows_ouverts` du lanceur).
+
 ### Vérifié
 
 - Pipeline de bout en bout sur projet live : backlog → ready → élection →
@@ -63,7 +79,10 @@ interface d'administration complète.
   six exécutions à terminaison normale).
 - Sept Recipes méthodologiques validées aux doubles oracles Goose
   (`goose recipe validate` + `--render-recipe`), résolvables avec empreintes.
-- Suite de tests : 734 passés / 1 skip légitime ; ruff et mypy clean
+- Stock livré : test de cohérence `tests/test_stock_recipes_livre.py` sur
+  les 49 YAML de `recipes/` (placeholders ↔ paramètres, `default` des
+  optionnels, mapping par défaut résolu vers le stock).
+- Suite de tests : 795 passés / 1 skip légitime ; ruff et mypy clean
   (48 fichiers sourcés).
 
 ### Limites connues

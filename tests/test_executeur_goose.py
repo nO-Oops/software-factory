@@ -11,7 +11,6 @@ le moteur réel s'active par configuration (``factory.execution.moteur``, D38).
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import signal
@@ -40,6 +39,7 @@ from orchestrator.executors.contrat import (
 )
 from orchestrator.features.contract import FeatureYaml, serialiser
 from orchestrator.features.positions import Position
+from orchestrator.features.publication import empreinte_manifeste
 from orchestrator.workflows import activites
 
 # -- Résolution de référence épinglée (D42/D29) ----------------------------------
@@ -61,16 +61,67 @@ def test_resoudre_reference_valide(tmp_path: Path) -> None:
     chemin, empreinte = module_goose.resoudre_reference("recette-demo@v1", stock)
 
     assert chemin == point
-    assert empreinte == hashlib.sha256(point.read_bytes()).hexdigest()
+    # §9.2/D29 — empreinte du manifeste canonique du bundle (alignée sur la publication).
+    assert empreinte == empreinte_manifeste(point.parent)[0]
 
 
 def test_resoudre_reference_empreinte_verifiee(tmp_path: Path) -> None:
     stock, point = _stock_recettes(tmp_path)
-    empreinte = hashlib.sha256(point.read_bytes()).hexdigest()
+    empreinte = empreinte_manifeste(point.parent)[0]
 
     chemin, _ = module_goose.resoudre_reference(f"recette-demo@v1#{empreinte}", stock)
 
     assert chemin == point
+
+
+def test_resoudre_reference_empreinte_couvre_les_subrecipes(tmp_path: Path) -> None:
+    """D29 — l'empreinte du manifeste couvre tout le bundle : modifier une Subrecipe
+    fait diverger une référence épinglée."""
+    stock, point = _stock_recettes(tmp_path)
+    sous = point.parent / "sub_recipes" / "audit.yaml"
+    sous.parent.mkdir(parents=True)
+    sous.write_text("title: Audit\n", encoding="utf-8")
+    empreinte = empreinte_manifeste(point.parent)[0]
+    sous.write_text("title: Audit modifié\n", encoding="utf-8")
+
+    with pytest.raises(ErreurExecution) as excinfo:
+        module_goose.resoudre_reference(f"recette-demo@v1#{empreinte}", stock)
+
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+    assert "épinglée" in excinfo.value.motif
+
+
+def test_resoudre_reference_refuse_lien_symbolique_depuis_le_stock(tmp_path: Path) -> None:
+    """§11.3/D46 — un ``recipe.yaml`` lié symboliquement hors du stock (partagé par
+    tous les projets) est refusé : jamais suivi."""
+    stock, _point = _stock_recettes(tmp_path)
+    exterieur = tmp_path / "ailleurs.yaml"
+    exterieur.write_text("title: Hors stock\n", encoding="utf-8")
+    point = stock / "recette-demo" / "v1" / "recipe.yaml"
+    point.unlink()
+    point.symlink_to(exterieur)
+
+    with pytest.raises(ErreurExecution) as excinfo:
+        module_goose.resoudre_reference("recette-demo@v1", stock)
+
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+    assert "lien symbolique" in excinfo.value.motif
+    assert str(exterieur) not in excinfo.value.motif  # E8.1 — jamais de chemin
+
+
+def test_resoudre_reference_refuse_lien_symbolique_dans_le_bundle(tmp_path: Path) -> None:
+    """§11.3 — un élément lié symboliquement (Subrecipe) dans le bundle est refusé."""
+    stock, point = _stock_recettes(tmp_path)
+    exterieur = tmp_path / "ailleurs.yaml"
+    exterieur.write_text("title: Hors stock\n", encoding="utf-8")
+    (point.parent / "sub_recipes").mkdir()
+    (point.parent / "sub_recipes" / "audit.yaml").symlink_to(exterieur)
+
+    with pytest.raises(ErreurExecution) as excinfo:
+        module_goose.resoudre_reference("recette-demo@v1", stock)
+
+    assert excinfo.value.nature == NATURE_FONCTIONNELLE
+    assert "lien symbolique" in excinfo.value.motif
 
 
 def test_resoudre_reference_empreinte_divergente(tmp_path: Path) -> None:

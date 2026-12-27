@@ -108,6 +108,11 @@ class LanceurTemporal(Protocol):
         """Adresse un signal au workflow ouvert ; ``False`` si aucun n'est ouvert."""
         ...
 
+    async def workflows_ouverts(self, slug: str) -> list[str]:
+        """Identifiants des workflows encore ouverts pour ce projet — contrôle best
+        effort avant une suppression de projet (visibilité Temporal, D39 pt 2)."""
+        ...
+
 
 class LanceurTemporalReel:
     """Implémentation réelle — exactement-fois natif (D39 pt 2).
@@ -147,6 +152,12 @@ class LanceurTemporalReel:
                 "signal « %s » non délivré sur %s (%s)", signal_name, nom, type(exc).__name__
             )
             return False
+
+    async def workflows_ouverts(self, slug: str) -> list[str]:
+        """Workflows Temporal encore ouverts pour ce projet (``<slug>::…``) — lecture de
+        visibilité best effort ; une erreur remonte à l'appelant (bandeau ou abstention)."""
+        requete = f'ExecutionStatus = "Running" AND WorkflowId STARTS_WITH "{slug}::"'
+        return [execution.id async for execution in self._client.list_workflows(requete)]
 
 
 # -- Validation TOCTOU (§6.3 — solde §14 pt 7) --------------------------------------
