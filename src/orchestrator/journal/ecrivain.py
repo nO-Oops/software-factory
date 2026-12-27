@@ -50,6 +50,26 @@ _DOSSIER_MACHINE = ".orchestrator"  # espace machine (§9.1) — le journal, lui
 _FICHIER_JOURNAL = "events.jsonl"
 
 
+def fonctionnalites_en_execution(evenements: list[EvenementJournal]) -> set[str]:
+    """Noms des fonctionnalités dont au moins une exécution est ouverte — événement de
+    démarrage sans événement de fin (§8.5/D25, P1-08). État durable dérivé du journal
+    (D24), aucune lecture d'état Temporal (D12) : sert à différer une réparation
+    d'intégrité tant qu'une Recipe peut encore écrire dans le dossier."""
+    ouvertes: dict[str, str | None] = {}
+    for evenement in evenements:
+        if evenement.categorie is not CategorieJournal.DEMARRAGE_FIN_EXECUTIONS:
+            continue
+        run_id = evenement.donnees.get("run_id")
+        if not isinstance(run_id, str):
+            continue
+        phase = evenement.donnees.get("phase")
+        if phase == "demarrage":
+            ouvertes[run_id] = evenement.fonctionnalite
+        elif phase == "fin":
+            ouvertes.pop(run_id, None)
+    return {nom for nom in ouvertes.values() if isinstance(nom, str) and nom}
+
+
 class EcrivainJournal:
     """Écrivain append-only du journal d'un projet (§12)."""
 
@@ -257,3 +277,7 @@ class EcrivainJournal:
             elif phase == "fin":
                 demarrees.pop(run_id, None)
         return list(demarrees)
+
+    def fonctionnalites_en_execution(self) -> set[str]:
+        """Fonctionnalités avec au moins une exécution ouverte (§8.5/D25, P1-08)."""
+        return fonctionnalites_en_execution(self.lire_evenements())

@@ -2,7 +2,7 @@
 
 - **Date** : 2026-12-21
 - **Statut** : accepté (décision D40, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
-- **Complété par** : ADR-057 (décision D57 — statut `differe` de la consommation : une défaillance technique de démarrage n'est pas un rejet, l'intention reste pending ; reprise de lancement idempotente pour un dossier déjà déplacé) — corps inchangé.
+- **Complété par** : ADR-057 (décision D57 — statut `differe` de la consommation : une défaillance technique de démarrage n'est pas un rejet, l'intention reste pending ; reprise de lancement idempotente pour un dossier déjà déplacé) ; ADR-060 (décision D60 — index global nom → positions en passe 2, constat `collision-identite:<nom>`, aucune intention pour un nom en collision) — corps inchangé.
 
 ## Contexte
 

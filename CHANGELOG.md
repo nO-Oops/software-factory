@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.36**).
+révision (actuellement **0.38**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -215,6 +215,23 @@ interface d'administration complète.
   depuis `blocked`) ; la Recipe en cours va toujours à son terme ; mouvement
   vers `cancelled` direct, sans étape intermédiaire, dans les trois modes de
   validation (automatique, humain, mixte).
+- Collision d'identité entre positions (D60/ADR-060) : index global nom → positions en
+  passe 2 du scanner → constat persistant `collision-identite:<nom>` (préfixe réservé,
+  aucune catégorie neuve), aucune intention ni élection pour le nom en collision,
+  constat résolu au tick suivant l'unicité rétablie ; `positions_du_nom` et
+  `localiser_unique` (`FonctionnaliteAmbigueError`, sous-classe de
+  `MouvementRefuseError`) ; refus avant toute trace dans `deplacer_vers`,
+  `deplacer_fonctionnalite`, `remise_en_place`, `revenir_en_backlog`, lanceur
+  (intention rejetée avec motif) et routes web (approbation/refus, reprise,
+  annulation avant tout signal, retour en `backlog` avant journal, vers-ready).
+- Réparation d'un déplacement manuel différée pendant une exécution Goose
+  (D61/ADR-061) : `fonctionnalites_en_execution` dérivé du journal (démarrage sans
+  fin, aucune lecture d'état Temporal) ; le scanner mentionne le report dans le
+  constat `deplacement-manuel:<nom>` et n'émet pas d'intention `remise_en_place`
+  pendant l'exécution (émission au tick suivant, ou constat résolu) ; le lanceur
+  répond `differe` (pending conservé, réessayé) ; `remise_en_place` refuse avant
+  toute trace par `ExecutionEnCoursError` ; l'activité `restore_misplaced_folder`
+  traduit ce refus en `ApplicationError` rejouable.
 
 ### Archivé
 
@@ -346,7 +363,19 @@ interface d'administration complète.
   dans les trois modes (automatique, humain, mixte) → `cancelled` sans
   validation ni porte ni mouvement intermédiaire ; annulation pendant la
   validation traitée avant routage (`test_workflows_feature.py`).
-- Suite de tests : 942 passés / 1 skip légitime ; ruff et mypy clean
+- Collision d'identité entre positions (D60/ADR-060) : collision `ready` + `completed` →
+  constat `collision-identite:f` sans intention, résolu au tick suivant ; collision
+  `blocked` + `completed` → aucune intention de reprise ; `localiser_unique` et
+  `deplacer_vers` refusent l'ambiguïté sans déplacer de copie ; intention visant un nom
+  en collision rejetée avec motif ; annulation web refusée sans signal
+  (`test_scanner_balayage.py`, `test_features_mouvements.py`,
+  `test_workflows_lancement.py`, `test_web_usine.py`).
+- Réparation différée pendant une exécution (D61/ADR-061) : déplacement manuel pendant
+  une exécution ouverte → constat « réparation différée » sans intention puis intention
+  émise après la fin ; intention `remise_en_place` différée puis appliquée ; remise en
+  place directe refusée pendant l'exécution sans mouvement journalisé
+  (`test_scanner_balayage.py`, `test_workflows_lancement.py`).
+- Suite de tests : 951 passés / 1 skip légitime ; ruff et mypy clean
   (51 fichiers sourcés).
 
 ### Limites connues

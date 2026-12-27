@@ -3,6 +3,7 @@
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D25, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
 - **Amendement** : ADR-053 (décision D53, 2026-12-27) — canal d'arrêt effectif par annulation d'activité Temporal (heartbeat, escalade réelle sur le groupe, confirmation avant rejeu) ; ADR-054 (décision D54, 2026-12-27) — réconciliation des orphelins au démarrage (garde horodatage, blocage sûr, garde avant toute nouvelle Recipe) — spécification rév. 0.30/0.31. Corps inchangé.
+- **Complété par** : ADR-061 (décision D61, 2026-12-28) — réparation d'un déplacement manuel différée pendant une exécution : `fonctionnalites_en_execution` dérivé du journal (démarrage sans fin, D24/D25) — spécification rév. 0.38. Corps inchangé.
 
 ## Contexte
 

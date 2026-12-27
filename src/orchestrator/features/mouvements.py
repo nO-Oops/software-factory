@@ -99,6 +99,27 @@ class FonctionnaliteIntrouvableError(DomainError):
     """Dossier introuvable dans toute position connue (§10/§11 — détection scanner)."""
 
 
+class FonctionnaliteAmbigueError(MouvementRefuseError):
+    """Identité en collision — le même nom occupe plusieurs positions (§4.1/§9.2,
+    P1-07) : le nom de dossier est l'identifiant unique de la fonctionnalité, aucune
+    action ni mouvement automatique ; une disposition humaine explicite est requise."""
+
+    def __init__(self, nom: str, positions: list[Position]) -> None:
+        self.nom = nom
+        self.positions = tuple(positions)
+        detail = ", ".join(position.value for position in positions)
+        super().__init__(
+            f"« {nom} » — identité en collision dans plusieurs positions ({detail}) : "
+            "disposition humaine explicite requise (§4.1)"
+        )
+
+
+class ExecutionEnCoursError(DomainError):
+    """Réparation d'intégrité différée : une exécution Goose est ouverte pour cette
+    fonctionnalité (§8.5/D25, P1-08) — aucun déplacement pendant qu'elle peut écrire
+    dans son dossier ; la réparation attend une borne sûre (fin d'exécution)."""
+
+
 class VerrouIndisponibleError(DomainError):
     """Verrou projet non acquis dans le délai imparti."""
 
@@ -163,6 +184,26 @@ def _valider_nom(nom: str) -> None:
         raise UnsafePathError("nom de fonctionnalité invalide pour un déplacement contrôlé")
 
 
+def positions_du_nom(racine: Path, nom: str) -> list[Position]:
+    """Toutes les positions où un dossier du nom existe (ordre de déclaration,
+    déterministe) — index global nom → positions (§4.1, P1-07). Les liens
+    symboliques sont refusés, jamais suivis (§11.3)."""
+    _valider_nom(nom)
+    positions: list[Position] = []
+    for position in Position:
+        dossier_position = chemin_position(racine, position)
+        if dossier_position.is_symlink():
+            raise UnsafePathError(
+                "lien symbolique sur un répertoire de position — traversée refusée (§11.3)"
+            )
+        chemin = dossier_position / nom
+        if chemin.is_symlink():
+            raise UnsafePathError("dossier de fonctionnalité lié — traversée refusée (§11.3)")
+        if chemin.is_dir():
+            positions.append(position)
+    return positions
+
+
 def localiser(racine: Path, nom: str) -> tuple[Position, Path]:
     """Retourne ``(position, chemin)`` du dossier de fonctionnalité.
 
@@ -182,6 +223,19 @@ def localiser(racine: Path, nom: str) -> tuple[Position, Path]:
         if chemin.is_dir():
             return position, chemin
     raise FonctionnaliteIntrouvableError(f"« {nom} » introuvable dans toute position connue")
+
+
+def localiser_unique(racine: Path, nom: str) -> tuple[Position, Path]:
+    """Localisation sans ambiguïté (P1-07) : lève :class:`FonctionnaliteAmbigueError`
+    si le nom existe dans plusieurs positions — le nom est l'identifiant unique de la
+    fonctionnalité (§4.1), aucune action ne doit choisir arbitrairement une copie."""
+    positions = positions_du_nom(racine, nom)
+    if not positions:
+        raise FonctionnaliteIntrouvableError(f"« {nom} » introuvable dans toute position connue")
+    if len(positions) > 1:
+        raise FonctionnaliteAmbigueError(nom, positions)
+    position = positions[0]
+    return position, chemin_position(racine, position) / nom
 
 
 def rechercher_dossier(racine: Path, nom: str) -> Path | None:
@@ -293,6 +347,12 @@ def deplacer_vers(
         if chemin_cible.exists() or chemin_cible.is_symlink():
             raise MouvementRefuseError("destination déjà occupée — aucun écrasement automatique")
 
+        # P1-07 — identité en collision : jamais de choix arbitraire entre copies
+        # (le contrôle « destination déjà occupée » ci-dessus garde son message).
+        positions = positions_du_nom(racine, nom)
+        if len(positions) > 1:
+            raise FonctionnaliteAmbigueError(nom, positions)
+
         contrat_sortant: FeatureYaml | None = (
             None  # sortie de blocked : nullification après le rename
         )
@@ -381,7 +441,7 @@ def revenir_en_backlog(
     """
     _valider_nom(nom)
     with verrou_projet(racine, attente_s=attente_verrou_s):
-        source, chemin_source = localiser(racine, nom)
+        source, chemin_source = localiser_unique(racine, nom)
         if source is not Position.READY:
             raise MouvementRefuseError(
                 "retour en backlog réservé aux dossiers en ready (§4.2) — "
@@ -403,11 +463,15 @@ def revenir_en_backlog(
 
 __all__ = [
     "DEFAULT_LOCK_TIMEOUT_SECONDS",
+    "ExecutionEnCoursError",
+    "FonctionnaliteAmbigueError",
     "FonctionnaliteIntrouvableError",
     "MouvementRefuseError",
     "VerrouIndisponibleError",
     "deplacer_vers",
     "localiser",
+    "localiser_unique",
+    "positions_du_nom",
     "revenir_en_backlog",
     "verrou_projet",
 ]

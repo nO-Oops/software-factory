@@ -24,11 +24,12 @@ from orchestrator.config import (
     resoudre_workflow,
 )
 from orchestrator.features.contract import FeatureYaml, decharger, serialiser
-from orchestrator.features.mouvements import localiser
+from orchestrator.features.mouvements import ExecutionEnCoursError, localiser
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.journal.ecrivain import EcrivainJournal
-from orchestrator.journal.evenements import CategorieJournal
+from orchestrator.journal.evenements import CategorieJournal, TypeFinExecution
 from orchestrator.scanner.intentions import NatureIntention, nouvelle_intention
+from orchestrator.workflows.integrite import remise_en_place
 from orchestrator.workflows.lancement import (
     ResultatConsommation,
     _workflows_ouverts,
@@ -1263,3 +1264,71 @@ def test_p1_09_boucle_reconcilie_une_commande_humaine_en_attente(tmp_path: Path)
         and e["donnees"].get("livraison") == STATUT_LIVREE
     ]
     assert len(accuses) == 1 and accuses[0]["categorie"] == "Décisions humaines"
+
+
+# -- P1-07 — collision d'identité ; P1-08 — remise en place différée pendant une Recipe ----
+
+
+def test_p1_07_intention_rejetee_identite_en_collision(tmp_path: Path) -> None:
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.READY)
+    _deposer(racine, "f", Position.BACKLOG)
+    chemin = _intention(racine, "f", NatureIntention.ELECTION, source=Position.READY)
+
+    resultat = _consommer(chemin, reglages, FauxLanceur())
+
+    assert resultat.statut == "rejete"
+    assert "collision" in (resultat.motif or "")
+    assert (racine / "states" / "ready" / "f").is_dir()
+    assert (racine / "states" / "backlog" / "f").is_dir()
+    rejets = racine / ".orchestrator" / "intents" / "rejected" / chemin.name
+    assert rejets.is_file()  # intention tracée rejetée, aucune copie déplacée
+
+
+def test_p1_08_remise_en_place_differee_puis_appliquee_apres_fin_execution(
+    tmp_path: Path,
+) -> None:
+    racine, reglages = _projet(tmp_path)
+    ecrivain = EcrivainJournal(racine)
+    ecrivain.consigner(  # trace du journal — identité établie (D24)
+        CategorieJournal.DEPLACEMENTS_DOSSIERS, "f", source="ready", cible="analysis"
+    )
+    ecrivain.consigner_demarrage_execution("run-1", fonctionnalite="f")
+    _deposer(racine, "f", Position.DEVELOPMENT)  # déplacé à la main pendant la Recipe
+    chemin = _intention(
+        racine, "f", NatureIntention.REMISE_EN_PLACE, source=Position.DEVELOPMENT,
+        cible=Position.ANALYSIS,
+    )
+
+    differe = _consommer(chemin, reglages, FauxLanceur())
+
+    assert differe.statut == "differe"
+    assert chemin.is_file()  # intention conservée pending (P1-06/D57)
+    assert (racine / "states" / "development" / "f").is_dir()  # aucun mouvement pendant la Recipe
+
+    ecrivain.consigner_fin_execution("run-1", TypeFinExecution.NORMALE, fonctionnalite="f")
+    applique = _consommer(chemin, reglages, FauxLanceur())
+
+    assert applique.statut == "consomme"
+    assert localiser(racine, "f")[0] is Position.ANALYSIS
+
+
+def test_p1_08_remise_en_place_directe_refusee_pendant_execution(tmp_path: Path) -> None:
+    racine, _ = _projet(tmp_path)
+    ecrivain = EcrivainJournal(racine)
+    ecrivain.consigner(
+        CategorieJournal.DEPLACEMENTS_DOSSIERS, "f", source="ready", cible="analysis"
+    )
+    ecrivain.consigner_demarrage_execution("run-1", fonctionnalite="f")
+    _deposer(racine, "f", Position.DEVELOPMENT)
+
+    with pytest.raises(ExecutionEnCoursError):
+        remise_en_place(racine, "f", Position.ANALYSIS)
+
+    assert (racine / "states" / "development" / "f").is_dir()
+    mouvements = [
+        e
+        for e in ecrivain.lire_evenements()
+        if e.categorie is CategorieJournal.DEPLACEMENTS_DOSSIERS
+    ]
+    assert len(mouvements) == 1  # aucune trace de mouvement parasite (D24)

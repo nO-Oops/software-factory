@@ -68,7 +68,7 @@ from orchestrator.features.positions import (
     Position,
     chemin_position,
 )
-from orchestrator.journal.ecrivain import EcrivainJournal
+from orchestrator.journal.ecrivain import EcrivainJournal, fonctionnalites_en_execution
 from orchestrator.journal.evenements import (
     CategorieJournal,
     EvenementJournal,
@@ -176,6 +176,7 @@ def _ecrire_curseur(racine: Path, octets: int, tick_id: str) -> None:
 _PREFIXES_REFUS = (
     "nom-invalide:",
     "jumeaux:",
+    "collision-identite:",  # P1-07 — identité en collision entre positions, disposition humaine
     "non-admis:",
     "reprise-etape-desactivee:",  # D55/ADR-055 — reprise non admise, motif au journal
 )
@@ -296,12 +297,19 @@ def balayer_projet(
     def constater(cle: str, fonctionnalite: str | None, message: str) -> None:
         constats_actifs[cle] = Detection(cle=cle, fonctionnalite=fonctionnalite, message=message)
 
+    collisions: dict[str, list[Position]] = {}
+
     def emettre_intention(intention: Intention) -> None:
+        if intention.feature in collisions:
+            return  # P1-07 — identité en collision : aucune intention pour ce nom
         if emettre(racine, intention):  # déduplication par couple (D40) — une seule fois
             intentions_emises.append(intention)
 
     traces = _traces_deplacements(journal)
     connus_journal = {e.fonctionnalite for e in journal if e.fonctionnalite is not None}
+    # P1-08 — exécutions Goose ouvertes (démarrage sans fin au journal) : la réparation
+    # d'un déplacement manuel est différée tant qu'une Recipe peut écrire dans le dossier.
+    executions_ouvertes = fonctionnalites_en_execution(journal)
 
     # -- Passe 1 : inventaire de la racine (§9.1/§10 — signalé, jamais supprimé)
     attendus = {  # racine allégée : positions sous states/ (ADR-045) ; les Recipes
@@ -372,6 +380,26 @@ def balayer_projet(
                     "disposition humaine requise",
                 )
 
+    # P1-07 — index global nom → positions : le nom de dossier est l'identifiant unique
+    # de la fonctionnalité (§4.1/§9.2) ; une même identité dans plusieurs positions est
+    # une collision globale — constat, aucune intention, aucun mouvement automatique.
+    positions_par_nom: dict[str, list[Position]] = {}
+    for position in Position:
+        for nom, _ in dossiers_par_position[position]:
+            positions_par_nom.setdefault(nom, []).append(position)
+    for nom in sorted(positions_par_nom):
+        positions = positions_par_nom[nom]
+        if len(positions) > 1:
+            collisions[nom] = positions
+            constater(
+                f"collision-identite:{nom}",
+                nom,
+                "identité en collision — nom présent dans plusieurs positions (§4.1/§9.2) : "
+                + ", ".join(position.value for position in positions)
+                + " — aucune intention ni mouvement automatique ; disposition humaine "
+                "explicite requise",
+            )
+
     # -- Passe 3 : admission recalculée des dossiers en ready (§4.2/D7, D27)
     candidats_election: list[str] = []
     for nom, chemin in dossiers_par_position[Position.READY]:
@@ -384,7 +412,7 @@ def balayer_projet(
             constater(
                 f"non-admis:{nom}", nom, f"dossier en ``ready`` non admis (§4.2/D27) : {motifs}"
             )  # §15 — ni électible, ni perdu : il attend une disposition humaine
-        else:
+        elif nom not in collisions:  # P1-07 — jamais élue en cas de collision d'identité
             candidats_election.append(nom)
 
     # -- Passe 4 : cohérence position/graphe (§3.5, invariants §9.4, §11.1)
@@ -444,6 +472,19 @@ def balayer_projet(
                         "identité non établie : jamais de mouvement arbitraire",
                     )
                 elif attendu != position:
+                    if nom in executions_ouvertes:
+                        # P1-08 — une Recipe Goose ouverte peut encore écrire dans le
+                        # dossier (elle ne détient pas le verrou de mouvement) : la
+                        # réparation est différée jusqu'à une borne sûre (fin d'exécution,
+                        # consignée au journal). Le constat demeure visible.
+                        constater(
+                            f"deplacement-manuel:{nom}",
+                            nom,
+                            "déplacement manuel hors arcs (§11.1/§3.6) : le journal dit "
+                            f"``{attendu.value}``, trouvé en ``{position.value}`` — "
+                            "réparation différée : exécution Goose en cours (§8.5)",
+                        )
+                        continue
                     constater(
                         f"deplacement-manuel:{nom}",
                         nom,

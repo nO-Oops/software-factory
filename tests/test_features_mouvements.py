@@ -26,12 +26,15 @@ from orchestrator.features.graph import (
     construire_graphe_effectif,
 )
 from orchestrator.features.mouvements import (
+    FonctionnaliteAmbigueError,
     FonctionnaliteIntrouvableError,
     MouvementRefuseError,
     RepriseEtapeDesactiveeError,
     VerrouIndisponibleError,
     deplacer_vers,
     localiser,
+    localiser_unique,
+    positions_du_nom,
     revenir_en_backlog,
 )
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
@@ -455,6 +458,30 @@ def test_scenario_position_physique_reference_metier(tmp_path: Path) -> None:
     assert not dossier.exists()
     fonctionnalite = construire_feature(racine / "states" / "analysis" / "export-csv")
     assert fonctionnalite.position is Position.ANALYSIS
+
+
+def test_localiser_unique_refuse_identite_en_collision(tmp_path: Path) -> None:
+    # P1-07 — le nom est l'identifiant unique (§4.1) : deux copies entre positions
+    # rendent toute action ambiguë, aucun choix arbitraire n'est fait.
+    racine = _racine(tmp_path)
+    _deposer(racine, "doublon", Position.READY, CONTRAT_COMPLET)
+    _deposer(racine, "doublon", Position.COMPLETED, CONTRAT_COMPLET)
+
+    assert positions_du_nom(racine, "doublon") == [Position.READY, Position.COMPLETED]
+    with pytest.raises(FonctionnaliteAmbigueError, match="collision"):
+        localiser_unique(racine, "doublon")
+
+
+def test_deplacer_vers_refuse_identite_en_collision(tmp_path: Path) -> None:
+    racine = _racine(tmp_path)
+    _deposer(racine, "doublon", Position.READY, CONTRAT_COMPLET)
+    _deposer(racine, "doublon", Position.COMPLETED, CONTRAT_COMPLET)
+
+    with pytest.raises(FonctionnaliteAmbigueError, match="collision"):
+        deplacer_vers(racine, "doublon", Position.BACKLOG, ARCS_DEFAUT)
+
+    assert (racine / "states" / "ready" / "doublon").is_dir()  # aucune copie déplacée
+    assert (racine / "states" / "completed" / "doublon").is_dir()
 
 
 def test_scenario_deplacements_tenus_par_la_sf_seule(tmp_path: Path) -> None:

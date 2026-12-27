@@ -62,10 +62,13 @@ from orchestrator.features.admission import evaluer_dossier_ready
 from orchestrator.features.contract import decharger, verifier_invariants
 from orchestrator.features.graph import construire_graphe_effectif, successeurs_effectifs
 from orchestrator.features.mouvements import (
+    ExecutionEnCoursError,
+    FonctionnaliteAmbigueError,
     FonctionnaliteIntrouvableError,
     VerrouIndisponibleError,
     deplacer_vers,
     localiser,
+    localiser_unique,
     rechercher_dossier,
     revenir_en_backlog,
     verrou_projet,
@@ -331,9 +334,12 @@ def _valider_toctou(
             return f"position cible « {intention.position_cible} » inconnue (§6.3)", {}
         return None, {"cible": cible_reconstruction}
 
-    # (a) — le dossier existe toujours à la position constatée
+    # (a) — le dossier existe toujours à la position constatée (identité non ambiguë,
+    # P1-07 : une collision entre positions n'est jamais tranchée automatiquement)
     try:
-        position, dossier = localiser(racine, nom)
+        position, dossier = localiser_unique(racine, nom)
+    except FonctionnaliteAmbigueError as exc:
+        return f"{exc}", {}
     except FonctionnaliteIntrouvableError:
         return "dossier absent à la position constatée — intention périmée (§6.3 a)", {}
 
@@ -461,6 +467,16 @@ def _valider_toctou(
             return f"position cible « {intention.position_cible} » inconnue (§6.3)", {}
         if cible_remise is position:
             return "déjà en place — intention périmée (§10.1)", {}
+        if nom in EcrivainJournal(racine).fonctionnalites_en_execution():
+            # P1-08 — une Recipe Goose ouverte peut encore écrire dans le dossier (elle
+            # ne détient pas le verrou de mouvement) : réparation différée jusqu'à une
+            # borne sûre (fin d'exécution), l'intention reste pending.
+            return None, {
+                "differe": (
+                    f"« {nom} » — exécution Goose en cours : remise en place différée "
+                    "jusqu'à la fin de la Recipe (§8.5, P1-08)"
+                )
+            }
         return None, {"cible": cible_remise}
 
     if intention.kind is NatureIntention.RETOUR_BACKLOG:
@@ -599,7 +615,11 @@ async def _dispatch(
         return ResultatConsommation("consomme")
 
     if intention.kind is NatureIntention.REMISE_EN_PLACE:
-        remise_en_place(racine, nom, contexte["cible"])  # type: ignore[arg-type]
+        try:
+            remise_en_place(racine, nom, contexte["cible"])  # type: ignore[arg-type]
+        except ExecutionEnCoursError as exc:
+            # P1-08 — course entre validation et exécution : déferer plutôt que rejeter.
+            return ResultatConsommation("differe", str(exc))
         return ResultatConsommation("consomme")
 
     if intention.kind is NatureIntention.RECONSTRUCTION:

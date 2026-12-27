@@ -2,6 +2,9 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D28, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Complété par** : ADR-060 (décision D60 — collision d'identité entre positions : index global
+  nom → positions, constat `collision-identite:<nom>`, aucune intention, disposition humaine
+  explicite par `localiser_unique`/`FonctionnaliteAmbigueError`) — corps inchangé.
 
 ## Contexte
 

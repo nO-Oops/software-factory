@@ -45,12 +45,14 @@ from orchestrator.features.graph import (
     prochaine_etape,
 )
 from orchestrator.features.mouvements import (
+    ExecutionEnCoursError,
     FonctionnaliteIntrouvableError,
     MouvementRefuseError,
     RepriseEtapeDesactiveeError,
     VerrouIndisponibleError,
     deplacer_vers,
     localiser,
+    localiser_unique,
     verifier_reprise_active,
 )
 from orchestrator.features.positions import Position, chemin_position
@@ -212,7 +214,9 @@ def deplacer_fonctionnalite(
     la position cible → no-op sans trace (D40 — le rejeu d'activité et le mouvement
     synchrone du lanceur ne doivent jamais entrer en conflit ; ``deplacer_vers`` refuse
     le mouvement vers la position courante, ce refus reste verrouillé par test)."""
-    source, _ = localiser(racine, fonctionnalite)  # garde-fous §11.3 — autorité à l'exécution
+    # P1-07 — identité non ambiguë : une collision entre positions refuse le mouvement
+    # avant toute trace (FonctionnaliteAmbigueError, sous-classe de MouvementRefuseError).
+    source, _ = localiser_unique(racine, fonctionnalite)  # garde-fous §11.3
     if source is cible:
         return {"source": source.value, "cible": cible.value}  # idempotence — aucun mouvement
     if source is Position.BLOCKED:
@@ -741,6 +745,8 @@ async def restore_misplaced_folder(slug: str, fonctionnalite: str, cible: str) -
             ) from exc
         try:
             remise_en_place(racine, fonctionnalite, cible_pos)
+        except ExecutionEnCoursError as exc:  # P1-08 — retryable : borne sûre attendue (§8.5)
+            raise ApplicationError(f"remise en place différée : {exc}") from exc
         except (MouvementRefuseError, FonctionnaliteIntrouvableError) as exc:
             raise ApplicationError(f"remise en place refusée : {exc}", non_retryable=True) from exc
         return {"cible": cible}

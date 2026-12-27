@@ -565,6 +565,21 @@ def test_annulation_sans_workflow_deplace_directement(usine: SimpleNamespace) ->
     assert mouvements and mouvements[0].donnees.get("cible") == "cancelled"  # D24 — journal
 
 
+def test_annulation_refusee_identite_en_collision(usine: SimpleNamespace) -> None:
+    # P1-07 — deux copies du même nom entre positions : aucune action ni signal sur une
+    # copie ambiguë, disposition humaine explicite requise.
+    _deposer(usine.racine, "f", Position.READY)
+    _deposer(usine.racine, "f", Position.BACKLOG)
+
+    reponse = usine.client.post("/usine/demo/f/annulation", follow_redirects=False)
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert "collision" in unquote(reponse.headers["location"])
+    assert (usine.racine / "states" / "ready" / "f").is_dir()
+    assert (usine.racine / "states" / "backlog" / "f").is_dir()
+    assert usine.lanceur.signaux == []
+
+
 def test_annulation_completed_refusee(usine: SimpleNamespace) -> None:
     _deposer(usine.racine, "f", Position.COMPLETED)  # terminal — §4.5/D22
 

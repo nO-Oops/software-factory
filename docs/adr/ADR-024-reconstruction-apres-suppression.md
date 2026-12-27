@@ -2,6 +2,9 @@
 
 - **Date** : 2026-12-19
 - **Statut** : accepté (décision D24, arbitrage utilisateur — cadrage V2/E10, avant implémentation)
+- **Complété par** : ADR-061 (décision D61 — réparation différée d'un déplacement manuel tant
+  qu'une exécution Goose est ouverte pour la fonctionnalité, état dérivé du journal) — corps
+  inchangé.
 
 ## Contexte
 

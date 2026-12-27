@@ -30,7 +30,7 @@ from orchestrator.errors import StorageError
 from orchestrator.features.contract import FeatureYaml, serialiser
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.journal.ecrivain import EcrivainJournal
-from orchestrator.journal.evenements import CategorieJournal
+from orchestrator.journal.evenements import CategorieJournal, TypeFinExecution
 from orchestrator.scanner.balayage import (
     RapportBalayage,
     VerrouScannerOccupeError,
@@ -761,3 +761,69 @@ def test_lien_symbolique_dans_position_refuse_jamais_suivi(tmp_path: Path) -> No
     rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
     assert "lien-symbolique:ready/copie" in _cles(rapport)  # signalé, jamais suivi
     assert NatureIntention.ELECTION not in _especes(rapport)  # le lien n'est pas électible
+
+
+# ---------------------------------------------------------------------------
+# P1-07 — collision d'identité entre positions ; P1-08 — réparation différée
+# ---------------------------------------------------------------------------
+
+
+def test_p1_07_collision_identite_entre_positions_sans_intention(tmp_path: Path) -> None:
+    racine = _projet(tmp_path)
+    _deposer(racine, "f", Position.READY, description="d", criteres=["c"])
+    _deposer(racine, "f", Position.COMPLETED, description="d", criteres=["c"])
+
+    rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
+
+    assert "collision-identite:f" in _cles(rapport)
+    assert rapport.intentions == ()  # aucune intention pour ce nom (élection comprise)
+    assert (racine / "states" / "ready" / "f").is_dir()  # aucune copie déplacée
+    assert (racine / "states" / "completed" / "f").is_dir()
+
+    # Résolution : une copie retirée → constat résolu au tick suivant
+    shutil.rmtree(racine / "states" / "completed" / "f")
+    suivant = balayer_projet(racine, "demo", _workflow(), tick_id="tick-test-0002")
+    assert "collision-identite:f" in suivant.constats_resolus
+
+
+def test_p1_07_collision_blocked_completed_aucune_reprise(tmp_path: Path) -> None:
+    racine = _projet(tmp_path)
+    _deposer(
+        racine,
+        "f",
+        Position.BLOCKED,
+        description="d",
+        criteres=["c"],
+        pre_blocage=Position.ANALYSIS,
+    )
+    _deposer(racine, "f", Position.COMPLETED, description="d", criteres=["c"])
+    _autorisation_deblocage(racine, "f")  # une reprise serait émise sans la collision
+    _mouvement(racine, "f", "ready", "analysis")
+
+    rapport = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
+
+    assert "collision-identite:f" in _cles(rapport)
+    assert not any(i.feature == "f" for i in rapport.intentions)
+    assert (racine / "states" / "blocked" / "f").is_dir()
+    assert (racine / "states" / "completed" / "f").is_dir()
+
+
+def test_p1_08_reparation_differee_pendant_execution_puis_emise(tmp_path: Path) -> None:
+    racine = _projet(tmp_path)
+    _deposer(racine, "f", Position.TEST, description="d", criteres=["c"])
+    _mouvement(racine, "f", "ready", "analysis")  # le journal dit analysis, trouvé en test
+    ecrivain = EcrivainJournal(racine)
+    ecrivain.consigner_demarrage_execution("run-1", fonctionnalite="f")
+
+    pendant = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
+
+    assert "deplacement-manuel:f" in _cles(pendant)
+    assert not any(i.kind is NatureIntention.REMISE_EN_PLACE for i in pendant.intentions)
+    constat = next(c for c in pendant.constats if c.cle == "deplacement-manuel:f")
+    assert "réparation différée" in constat.message
+
+    ecrivain.consigner_fin_execution("run-1", TypeFinExecution.NORMALE, fonctionnalite="f")
+    apres = balayer_projet(racine, "demo", _workflow(), tick_id="tick-test-0002")
+
+    (intention,) = [i for i in apres.intentions if i.kind is NatureIntention.REMISE_EN_PLACE]
+    assert (intention.position_source, intention.position_cible) == ("test", "analysis")

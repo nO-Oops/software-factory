@@ -59,10 +59,12 @@ from orchestrator.features.admission import FICHIER_CONTRAT, evaluer_dossier_rea
 from orchestrator.features.contract import decharger
 from orchestrator.features.graph import construire_graphe_effectif
 from orchestrator.features.mouvements import (
+    FonctionnaliteAmbigueError,
     FonctionnaliteIntrouvableError,
     MouvementRefuseError,
     VerrouIndisponibleError,
-    localiser,
+    localiser_unique,
+    positions_du_nom,
     revenir_en_backlog,
 )
 from orchestrator.features.positions import (
@@ -368,7 +370,9 @@ async def _verifier_porte(
     """(porte, message d'erreur) — une décision n'est recevable que pour la porte
     ouverte de l'étape où se trouve la fonctionnalité, avec son ``gate_id`` (D52)."""
     try:
-        position, _ = localiser(racine, nom)
+        position, _ = localiser_unique(racine, nom)
+    except FonctionnaliteAmbigueError as exc:
+        return None, str(exc)
     except FonctionnaliteIntrouvableError:
         return None, f"« {nom} » introuvable dans toute position connue (§10.2)."
     porte = await _porte_ouverte(request, slug, nom)
@@ -825,7 +829,9 @@ async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
     if racine is None:
         return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
     try:
-        position, dossier = localiser(racine, nom)
+        position, dossier = localiser_unique(racine, nom)
+    except FonctionnaliteAmbigueError as exc:
+        return _retour_projet(f"reprise de « {nom} » refusée — {exc}", erreur=True)
     except FonctionnaliteIntrouvableError:
         return _retour_projet(
             f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True
@@ -888,6 +894,17 @@ async def annulation(request: Request, slug: str, nom: str) -> RedirectResponse:
         """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
         return _retour(message, erreur=erreur, projet=slug)
 
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
+    # P1-07 — identité en collision : aucune décision ni signal sur une copie ambiguë.
+    positions = positions_du_nom(racine, nom)
+    if len(positions) > 1:
+        return _retour_projet(
+            f"annulation de « {nom} » refusée — {FonctionnaliteAmbigueError(nom, positions)}",
+            erreur=True,
+        )
     delivered, erreur = await _delivre_signal(request, slug, nom, "annulation", {})
     if erreur is not None:
         return _retour_projet(
@@ -896,12 +913,10 @@ async def annulation(request: Request, slug: str, nom: str) -> RedirectResponse:
     if delivered:
         return _retour_projet(f"annulation demandée pour « {nom} » — terminaison gracieuse (§4.5).")
     # Aucun workflow ouvert — mouvement direct tracé (journal d'abord D24).
-    reglages = _reglages_factory()
-    racine = _racine_projet(reglages, slug)
-    if racine is None:
-        return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
     try:
-        position, _ = localiser(racine, nom)
+        position, _ = localiser_unique(racine, nom)
+    except FonctionnaliteAmbigueError as exc:
+        return _retour_projet(f"annulation de « {nom} » refusée — {exc}", erreur=True)
     except FonctionnaliteIntrouvableError:
         return _retour_projet(
             f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True
@@ -959,6 +974,12 @@ async def retour_backlog(request: Request, slug: str, nom: str) -> RedirectRespo
         return _retour_projet(
             f"« {nom} » est admis — retour backlog sans objet (§4.2).", erreur=True
         )
+    positions = positions_du_nom(racine, nom)
+    if len(positions) > 1:  # P1-07 — aucune copie choisie arbitrairement
+        return _retour_projet(
+            f"retour de « {nom} » en backlog refusé — {FonctionnaliteAmbigueError(nom, positions)}",
+            erreur=True,
+        )
     try:  # journal d'abord (D24) — convention source/cible du rejeu E10.4
         EcrivainJournal(racine).consigner(
             CategorieJournal.DEPLACEMENTS_DOSSIERS, nom,
@@ -1003,7 +1024,9 @@ async def vers_ready(request: Request, slug: str, nom: str) -> RedirectResponse:
     if racine is None:
         return _retour_projet(f"projet « {slug} » absent du registre (D44).", erreur=True)
     try:
-        position, _ = localiser(racine, nom)
+        position, _ = localiser_unique(racine, nom)
+    except FonctionnaliteAmbigueError as exc:
+        return _retour_projet(f"passage de « {nom} » en « ready » refusé — {exc}", erreur=True)
     except FonctionnaliteIntrouvableError:
         return _retour_projet(
             f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True

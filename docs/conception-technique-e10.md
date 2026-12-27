@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-28** (alignement sur la spécification 0.36,
-  les décisions D45 à D59 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-28** (alignement sur la spécification 0.38,
+  les décisions D45 à D61 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.36) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.38) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D59** (`docs/adr/ADR-039-*.md` … `ADR-059-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D56 le 2026-12-27 ; D57 à D59 le
+  ADR **D39 à D61** (`docs/adr/ADR-039-*.md` … `ADR-061-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D56 le 2026-12-27 ; D57 à D61 le
   2026-12-28) ; toute ambiguïté du cadrage suit le cycle D36 point 8 (nouvelle décision + ADR +
   révision du cadrage), aucune modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.36) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.38) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-059 ; code livré 0.2.0 (`src/orchestrator/`, 942 tests passés + 1 skip documenté).
+  ADR-039 à ADR-061 ; code livré 0.2.0 (`src/orchestrator/`, 951 tests passés + 1 skip documenté).
 
 ---
 
@@ -35,7 +35,9 @@ désactivée refusée aux deux chemins), **D56** (intention de désactivation re
 Recipe — notification, seule la dernière configuration effective compte), **D57** (protocole
 durable de démarrage — l'intention pending est le journal de bord du lancement, reprise
 idempotente), **D58** (commandes humaines durables — journal d'abord, `decision_id`, accusé,
-réconciliation) et **D59** (annulation traitée dès la fin normale de la Recipe).
+réconciliation), **D59** (annulation traitée dès la fin normale de la Recipe), **D60**
+(collision d'identité entre positions — constat global, aucune intention, disposition humaine
+explicite) et **D61** (réparation d'un déplacement manuel différée pendant une exécution Goose).
 La livraison formelle (archive, empreinte hors archive, preuve en venv frais — sections E/F de la
 recette E10.11) reste à produire pour 0.2.0 (§16).
 
@@ -422,10 +424,14 @@ d'étape (§7.2).
    racine) ; élément inattendu signalé (`element-inattendu:<nom>`), jamais supprimé ;
 2. listing des dossiers `states/<position>/` → fonctionnalités (validité de nom, jumeaux
    §4.1/D28) ; un répertoire de position lié par lien symbolique est refusé, jamais suivi
-   (`lien-symbolique:<position>`) ;
+   (`lien-symbolique:<position>`) ; **index global nom → positions** en fin de passe 2
+   (D60/ADR-060 — un nom présent dans plusieurs positions est une collision d'identité) ;
 3. recalcul d'admission des dossiers en `ready` (§4.2 — contrat §9.4, clés inconnues = refus D7) ;
 4. cohérence position/graphe : déplacements manuels hors arcs (§11.1), étape désactivée occupée →
-   intention `blocked` (D21, après terminaison normale d'une Recipe en cours) ;
+   intention `blocked` (D21, après terminaison normale d'une Recipe en cours) ; un déplacement
+   manuel constaté pour une fonctionnalité dont une exécution Goose est ouverte (D61/ADR-061 —
+   état dérivé du journal) n'est pas réparé : le constat mentionne « réparation différée :
+   exécution Goose en cours (§8.5) » et aucune intention `remise_en_place` n'est émise ;
 5. détection des suppressions (§11.2 — après investigation §11.1) ;
 6. détection des reprises autorisées (§8.4 — événements « Reprises »/« Décisions humaines » du
    journal non soldés, via curseur incrémental) ; aucune intention `reprise_bloquee` n'est émise
@@ -434,7 +440,16 @@ d'étape (§7.2).
    à la réactivation de l'étape (D55/ADR-055) ;
 7. élection : dossier admis de `ready`, ordre alphabétique des points de code (§5.2), **si et
    seulement si** aucune autre fonctionnalité du projet n'occupe une étape d'exécution (§5.1 —
-   dérivé du filesystem, aucune lecture d'état Temporal).
+   dérivé du filesystem, aucune lecture d'état Temporal) et si le nom n'est pas en collision
+   d'identité (D60).
+
+**Collision d'identité et réparation différée (D60/ADR-060, D61/ADR-061)** : l'index global
+nom → positions alimente le constat persistant `collision-identite:<nom>` (catégorie « Refus et
+motifs », préfixe ajouté à `_PREFIXES_REFUS`) ; tant qu'il est ouvert, aucune intention n'est
+émise pour ce nom (wrapper `emettre_intention` du balayage, élection exclue) et aucun mouvement
+ni suppression n'est décidé automatiquement. L'état « exécution ouverte » est fourni par
+`fonctionnalites_en_execution` (`journal/ecrivain.py` — événement « Démarrage et fin des
+exécutions » de démarrage sans fin, D24/D25 ; aucune lecture d'état Temporal, D12).
 
 Les constats persistants suivent D31 : consignés une fois, suivis jusqu'à résolution (événement de
 résolution), sans répétition aux ticks. **Pas de fenêtre de stabilisation** (§4.2) : l'incomplétude
@@ -470,8 +485,10 @@ Fichiers JSON dans `.orchestrator/intents/pending/` (C4 — pas de base applicat
   projet : validation puis **rename atomique** `pending/ → consumed/` (ou `rejected/`).
 - **Validation au lancement** (solde §14 pt 7 — mitigation TOCTOU) : l'intention est un indice,
   pas un ordre ; l'autorité est le filesystem au moment de la consommation. Le lanceur revérifie :
-  (a) le dossier existe toujours à la position constatée ; (b) `feature.yaml` se parse et respecte
-  les invariants (§9.4) ; (c) aucune configuration ne rend la cible interdite (graphe effectif,
+  (a) le dossier existe toujours à la position constatée, et son identité est non ambiguë —
+  `localiser_unique` refuse un nom en collision (`FonctionnaliteAmbigueError`, motif du rejet,
+  D60) ; (b) `feature.yaml` se parse et respecte les invariants (§9.4) ; (c) aucune configuration
+  ne rend la cible interdite (graphe effectif,
   étapes activées — décision prise à la consommation, §3.5) ; (d) pas de workflow ouvert concurrent
   pour l'identifiant de la fonctionnalité (exactement-fois, D12) ; (e) pour l'élection : projet non
   à l'arrêt global (§5.3 — dérivé filesystem) et séquentialité §5.1 toujours vraie. Échec →
@@ -494,6 +511,22 @@ Fichiers JSON dans `.orchestrator/intents/pending/` (C4 — pas de base applicat
   dans `boucle_lancement` malgré séquence §5.1 et plafond (sans incrémenter `ouverts`). Pour
   `reprise_bloquee`/`desactivation_etape`, une exception de `signaler` → `differe` ; `signaler`
   ne renvoie `False` que sur `RPCStatusCode.NOT_FOUND`.
+- **Identité non ambiguë (D60/ADR-060)** : `positions_du_nom` et `localiser_unique`
+  (`features/mouvements.py`) — `localiser_unique` lève `FonctionnaliteAmbigueError` (sous-classe
+  de `MouvementRefuseError`) dès que le nom occupe plusieurs positions, sans jamais choisir de
+  copie ; `deplacer_vers` refuse l'ambiguïté (le contrôle « destination déjà occupée » garde son
+  message prioritaire) ; `deplacer_fonctionnalite` refuse **avant toute trace** (D24) ;
+  `remise_en_place` et `revenir_en_backlog` passent par `localiser_unique` ; toute intention
+  `pending` visant un nom en collision est rejetée avec un motif explicite ; les routes web
+  (approbation/refus, reprise, annulation avant tout signal, retour en `backlog` avant journal,
+  vers-ready) refusent l'action avec un message explicite.
+- **Réparation différée pendant une exécution (D61/ADR-061)** : `_valider_toctou` répond
+  `differe` (D57) pour une intention `remise_en_place` dont la fonctionnalité a une exécution
+  ouverte — l'intention reste `pending`, réessayée au cycle suivant ; `_dispatch` intercepte
+  `ExecutionEnCoursError` et répond `differe` ; `remise_en_place` (`workflows/integrite.py`)
+  refuse **avant toute trace** par `ExecutionEnCoursError` ; l'activité
+  `restore_misplaced_folder` traduit ce refus en `ApplicationError` **rejouable** (borne sûre
+  attendue, §8.5), contrairement aux refus légitimes non rejouables.
 
 ## 7. Topologie Temporal (→ D39)
 
@@ -630,10 +663,10 @@ parenthèses) :
 | Activité | Rôle | Garde-fous |
 |---|---|---|
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
-| `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; sortie de `blocked` refusée si l'étape pré-blocage est désactivée (D55 : `etapes_activees` relues à la borne, refus avant toute trace → `ApplicationError(type="reprise_etape_desactivee", non_retryable=True)`) ; journal d'abord |
+| `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique, identité non ambiguë (`localiser_unique`, D60) | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; sortie de `blocked` refusée si l'étape pré-blocage est désactivée (D55 : `etapes_activees` relues à la borne, refus avant toute trace → `ApplicationError(type="reprise_etape_desactivee", non_retryable=True)`) ; journal d'abord |
 | `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json`, **annulation d'activité par heartbeat (D53)**, garde de réconciliation mémoïsée (D54), **relecture de la configuration effective en fin de Recipe (D56 : `etapes_activees` dans le résultat)** | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; garde `assurer_reconcilie` avant toute exécution (D54, blocage → `ApplicationError` rejouable) ; cœur synchrone en thread + heartbeat 0,5 s, escalade d'arrêt réelle et confirmation avant propagation (D53, issue `forcée`) ; configuration relue à la fin de la Recipe, contexte épinglé inchangé (D56) ; bornes C5 épinglées à la source du lanceur |
 | `validate_step` | contrôles déterministes du **catalogue fermé** (D51 : `livrable_present`, `exigences_gelees_lisibles`) + appréciations `requires_human`, évalués critère par critère avec le **contexte épinglé D50** (5ᵉ paramètre obligatoire) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; plancher §3.1 distinct des critères ; contrôle inconnu/exception → `failed` motivé ; `not_applicable` non bloquant ; contexte absent/invalide/d'une autre étape → `ApplicationError` non rejouable ; routage par `prochaine_etape` (D49) |
-| `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
+| `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention ; refus `ExecutionEnCoursError` pendant une exécution ouverte → `ApplicationError` rejouable (D61) |
 | `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
 
 Aucune opération Git n'est assignée par le cadrage courant (§13, conditionnel prospectif D32) :
@@ -893,6 +926,11 @@ d'après son historique durable (reprise native). Le journal fait foi comme mém
 - **Clôture** : événement critique de fin (`issue`, `resolution`, `pid`/`pgid`, `escalade`),
   suivi `runs/` mis à jour, constat éventuel résolu par la réconciliation elle-même — la boucle
   de résolution du scanner ignore le préfixe réservé `PREFIXE_CONSTAT_RECONCILIATION`.
+- **Exécutions en cours (D61/ADR-061)** : `fonctionnalites_en_execution` (fonction module et
+  méthode `EcrivainJournal.fonctionnalites_en_execution`) dérive du journal les fonctionnalités
+  dont une exécution est ouverte — événement de démarrage sans événement de fin. Le scanner s'en
+  sert pour différer la réparation d'un déplacement manuel (§11.1) et `remise_en_place` refuse
+  avant toute trace tant qu'une exécution est ouverte.
 
 ## 9. Recipes — stock atelier, agencement interne et empreintes (→ D42, amendé D46)
 
@@ -1098,7 +1136,7 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 942 tests passés + 1 skip documenté (943 collectés ; 36 modules de tests),
+- **État 0.2.0** : 951 tests passés + 1 skip documenté (952 collectés ; 36 modules de tests),
   `ruff check src tests scripts` et `mypy src` (51 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
@@ -1183,6 +1221,18 @@ auparavant définies mais non consommées).
   modes (automatique, humain, mixte) → `cancelled` sans validation, porte ni mouvement
   intermédiaire ; annulation pendant la validation traitée avant routage
   (`tests/test_workflows_feature.py`).
+- **Collision d'identité entre positions (D60/ADR-060)** : collision `ready` + `completed` →
+  constat `collision-identite:f` sans intention, résolu au tick suivant ; collision
+  `blocked` + `completed` → aucune intention de reprise ; `localiser_unique` et
+  `deplacer_vers` refusent l'ambiguïté sans déplacer de copie ; intention visant un nom en
+  collision rejetée avec motif ; annulation web refusée sans signal
+  (`tests/test_scanner_balayage.py`, `tests/test_features_mouvements.py`,
+  `tests/test_workflows_lancement.py`, `tests/test_web_usine.py`).
+- **Réparation différée pendant une exécution (D61/ADR-061)** : déplacement manuel pendant une
+  exécution ouverte → constat « réparation différée » sans intention puis intention émise
+  après la fin ; intention `remise_en_place` différée puis appliquée ; remise en place directe
+  refusée pendant l'exécution sans mouvement journalisé (`tests/test_scanner_balayage.py`,
+  `tests/test_workflows_lancement.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -1276,7 +1326,16 @@ signal `gate_id` + `decision_id`, accusé `livree`/`non_livree`/`en_attente`, r�
 le lanceur, idempotence `_decisions_vues`, interface honnête — spécification rév. 0.35) ;
 **D59/ADR-059** — §4.5, §7.2, §13 et §14 complétés (annulation traitée dès la fin normale de la
 Recipe : `_annuler_si_demande` après `run_recipe` et après `validate_step`, avant validation,
-routage, porte et mouvement intermédiaire, `_tenter_reprise` gardée — spécification rév. 0.36).
+routage, porte et mouvement intermédiaire, `_tenter_reprise` gardée — spécification rév. 0.36) ;
+**D60/ADR-060** — §4.1, §6.2, §6.3, §7.3, §11.1, §13 et §14 complétés (collision d'identité
+entre positions : index global nom → positions, constat `collision-identite:<nom>`, aucune
+intention ni élection pour le nom en collision, `localiser_unique`/`FonctionnaliteAmbigueError`,
+refus avant toute trace des primitives, du lanceur et des routes web — spécification rév. 0.37) ;
+**D61/ADR-061** — §8.5, §10, §11.1, §13 et §14 complétés (réparation d'un déplacement manuel
+différée pendant une exécution Goose : `fonctionnalites_en_execution` dérivé du journal,
+constat mentionnant le report, aucune intention `remise_en_place` pendant l'exécution, statut
+`differe` au lanceur, `ExecutionEnCoursError` avant toute trace, activité rejouable —
+spécification rév. 0.38).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -1335,7 +1394,14 @@ routage, porte et mouvement intermédiaire, `_tenter_reprise` gardée — spéci
    `_decisions_vues`, interface honnête — P1-09 clos) ; spécification rév. 0.35.
    **D59/ADR-059** — annulation traitée dès la fin normale de la Recipe (avant validation,
    routage, porte et mouvement intermédiaire, y compris pendant la validation, `_tenter_reprise`
-   gardée — P1-10 clos) ; spécification rév. 0.36.
+   gardée — P1-10 clos) ; spécification rév. 0.36. **D60/ADR-060** — collision d'identité entre
+   positions (index global nom → positions en passe 2, constat `collision-identite:<nom>` sans
+   intention, aucune élection, disposition humaine explicite par `localiser_unique` /
+   `FonctionnaliteAmbigueError`, refus explicites des primitives, du lanceur et des routes web —
+   P1-07 clos) ; spécification rév. 0.37. **D61/ADR-061** — réparation d'un déplacement manuel
+   différée pendant une exécution Goose (`fonctionnalites_en_execution` dérivé du journal,
+   constat de report sans intention, lanceur `differe`, `ExecutionEnCoursError` avant toute
+   trace, activité rejouable — P1-08 clos) ; spécification rév. 0.38.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

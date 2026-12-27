@@ -19,8 +19,9 @@ from pathlib import Path
 
 from orchestrator.features.contract import FeatureYaml, serialiser
 from orchestrator.features.mouvements import (
+    ExecutionEnCoursError,
     deplacer_vers,
-    localiser,
+    localiser_unique,
     rechercher_dossier,
     verrou_projet,
 )
@@ -85,9 +86,17 @@ def remise_en_place(racine: Path, nom: str, cible: Position) -> None:
     (reconsommation sûre, D40).
     """
     ecrivain = EcrivainJournal(racine)
-    source, _ = localiser(racine, nom)  # garde-fous liens symboliques §11.3
+    source, _ = localiser_unique(racine, nom)  # garde-fous §11.3 + identité non ambiguë
     if source is cible:
         return  # déjà en place — idempotence (reconsommation sûre, D40)
+    if nom in ecrivain.fonctionnalites_en_execution():
+        # P1-08 — jamais de déplacement pendant qu'une Recipe Goose peut encore écrire
+        # dans le dossier (elle ne détient pas le verrou de mouvement) : la réparation
+        # attend une borne sûre (fin d'exécution consignée au journal, §8.5/D25).
+        raise ExecutionEnCoursError(
+            f"« {nom} » — exécution Goose en cours : remise en place différée jusqu'à la fin "
+            "de la Recipe (§8.5)"
+        )
     ecrivain.consigner(
         CategorieJournal.DEPLACEMENTS_DOSSIERS, nom, source=source.value, cible=cible.value
     )
