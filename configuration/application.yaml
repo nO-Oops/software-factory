@@ -38,8 +38,4 @@ factory:
       test: "050-test@v1"
       correction: "060-correction@v1"
       delivery: "080-delivery@v1"
-  projets: # registre D44 — alimenté via l'interface (E10.10)
-    second-life:
-      root: "/Users/oops/Projects/second-life"
-    mon-premier-projet:
-      root: "/Users/oops/Projects/mon-premier-projet"
+  projets:
