@@ -2,6 +2,7 @@
 
 - **Date** : 2026-12-21
 - **Statut** : accepté (décision D43, conception technique E10 — P0.a ; validé par le propriétaire le 2026-12-21)
+- **Amendement** : ADR-053 (décision D53, 2026-12-27) — point 5 : l'arrêt passe par l'annulation de l'activité ``run_recipe`` (heartbeat) ; le handle reste joignable pendant la surveillance ; ``ResultatExecution.forcee`` et callback ``sur_metadonnees`` ; ADR-054 (décision D54, 2026-12-27) — points 2 et 6 : réconciliation des orphelins au démarrage (``workflows/reconciliation.py``, garde horodatage ±120 s, blocage sûr, garde mémoïsée avant toute Recipe) — spécification rév. 0.30/0.31. Corps inchangé.
 
 ## Contexte
 

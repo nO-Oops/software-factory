@@ -1,21 +1,30 @@
-"""D48/ADR-048 — défense en profondeur du ``FeatureWorkflow`` sans successeur effectif.
+"""``FeatureWorkflow`` sans serveur Temporal — Tier 1 déterministe.
 
-Le graphe est validé au chargement (``motifs_graphe_inexecutable``) : un succès sans
-successeur effectif ne doit plus lever d'``ApplicationError`` non rejouable laissant la
-fonctionnalité immobilisée dans une étape active. Le workflow route vers ``blocked`` +
-attente durable (§8.4/D21), reprise humaine après correction de la configuration.
+Couverture cumulée :
+- D48/ADR-048 — défense en profondeur : un succès sans successeur effectif ne lève
+  plus d'``ApplicationError`` non rejouable — routage ``blocked`` + attente durable ;
+- D49/ADR-049 — ``test`` non concluant sans ``correction`` : ``blocked`` + reprise ;
+- D50/ADR-050 — le contexte épinglé retourné par ``run_recipe`` est transmis verbatim ;
+- D52/ADR-052 — portes humaines identifiées ``<étape>#<run_id>``, décisions orphelines
+  rejetées et consignées ;
+- D53/ADR-053 — arrêt effectif (§8.5) : ``run_recipe`` est lancé par
+  ``workflow.start_activity`` (heartbeat + ``WAIT_CANCELLATION_COMPLETED``), annulé sur
+  signal ``arret``, confirmation attendue avant le rejeu unique de l'étape.
 
-Test Tier 1 sans serveur Temporal : ``workflow.execute_activity`` et
-``workflow.wait_condition`` sont simulés — ``FeatureWorkflow.run`` est une fonction
-ordinaire hors contexte de workflow.
+Test Tier 1 sans serveur Temporal : ``workflow.execute_activity``,
+``workflow.start_activity`` et ``workflow.wait_condition`` sont simulés —
+``FeatureWorkflow.run`` est une fonction ordinaire hors contexte de workflow.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
+from datetime import timedelta
 from typing import Any
 
 import pytest
+from temporalio import workflow as workflow_module
 
 from orchestrator.features.positions import Position
 from orchestrator.workflows import feature as module_feature
@@ -34,6 +43,106 @@ _CONTEXTE: dict[str, Any] = {
 }
 
 
+class _HandleRecipe:
+    """Handle d'activité ``run_recipe`` factice (``workflow.start_activity``).
+
+    ``terminee=False`` simule une Recipe encore en cours (non ``done()`` jusqu'à
+    ``cancel()``) ; ``effet`` est une coroutine exécutée à l'``await`` du handle."""
+    def __init__(
+        self,
+        resultat: Any = None,
+        *,
+        terminee: bool = True,
+        effet: Any = None,
+    ) -> None:
+        self._resultat = resultat
+        self._terminee = terminee
+        self._effet = effet
+        self._annulee = False
+
+    @property
+    def annulee(self) -> bool:
+        return self._annulee
+
+    def done(self) -> bool:
+        return self._terminee or self._annulee
+
+    def cancel(self) -> None:
+        self._annulee = True
+
+    def __await__(self) -> Any:
+        async def _attendre() -> Any:
+            if self._annulee:
+                raise asyncio.CancelledError
+            if self._effet is not None:
+                return await self._effet()
+            return self._resultat
+
+        return _attendre().__await__()
+
+
+def _installer_faux(
+    monkeypatch: pytest.MonkeyPatch,
+    repondre: Any,
+    appels: list[tuple[str, tuple[Any, ...]]],
+) -> None:
+    """Installe les faux ``execute_activity`` et ``start_activity``.
+
+    ``repondre(nom, args)`` retourne un résultat, un handle (``_HandleRecipe``) ou une
+    coroutine (exécutée à l'``await`` du handle pour ``run_recipe``)."""
+
+    async def faux_execute_activity(
+        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
+    ) -> Any:
+        nom = getattr(fonction, "__name__", str(fonction))
+        appels.append((nom, tuple(args or ())))
+        reponse = repondre(nom, args)
+        if inspect.isawaitable(reponse):
+            return await reponse
+        return reponse
+
+    def faux_start_activity(
+        fonction: Any, arg: Any = None, *, args: list[Any] | None = None, **recus: Any
+    ) -> _HandleRecipe:
+        nom = getattr(fonction, "__name__", str(fonction))
+        appels.append((nom, tuple(args or ())))
+        reponse = repondre(nom, args, recus)
+        if isinstance(reponse, _HandleRecipe):
+            return reponse
+        if inspect.isawaitable(reponse):
+
+            async def _effet() -> Any:
+                return await reponse
+
+            return _HandleRecipe(effet=_effet)
+        return _HandleRecipe(reponse)
+
+    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    monkeypatch.setattr(module_feature.workflow, "start_activity", faux_start_activity)
+
+
+def _gate_run(run_id: str = "r1") -> dict[str, Any]:
+    return {
+        "run_id": run_id,
+        "succes": True,
+        "nature": None,
+        "motif": None,
+        "contexte": _CONTEXTE,
+    }
+
+
+def _validation_humaine(prochaine: str | None = "development") -> dict[str, Any]:
+    return {
+        "mode": "humain",
+        "deterministe_valide": True,
+        "prochaine_etape": prochaine,
+        "criteres": [],
+    }
+
+
+# -- D48/D49/D50 — routage et défense en profondeur -------------------------------
+
+
 def test_succes_sans_successeur_effectif_bloque_puis_reprend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -41,24 +150,14 @@ def test_succes_sans_successeur_effectif_bloque_puis_reprend(
     compteur = {"run_recipe": 0}
     workflow_en_cours: dict[str, FeatureWorkflow] = {}
 
-    async def faux_execute_activity(
-        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
-    ) -> dict[str, Any]:
-        nom = getattr(fonction, "__name__", str(fonction))
-        appels.append((nom, tuple(args or ())))
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
         if nom == "move_folder":
             return {"source": "analysis", "cible": (args or [None, None, None])[2]}
         if nom == "run_recipe":
             compteur["run_recipe"] += 1
             if compteur["run_recipe"] > 1:  # après la reprise simulée — fin du test
                 raise _ArretTest
-            return {
-                "run_id": "r",
-                "succes": True,
-                "nature": None,
-                "motif": None,
-                "contexte": _CONTEXTE,
-            }
+            return _gate_run("r")
         if nom == "validate_step":
             # Succès déterministe sans successeur effectif — cas impossible après
             # validation D48, simulé ici en défense en profondeur.
@@ -71,11 +170,13 @@ def test_succes_sans_successeur_effectif_bloque_puis_reprend(
         raise AssertionError(f"activité inattendue : {nom}")
 
     async def fausse_attente(predicate: Any) -> None:
+        if predicate():  # attente de la Recipe déjà résolue (handle terminé)
+            return
         # Simule l'autorisation humaine de reprise arrivée pendant l'attente durable.
         workflow_en_cours["wf"]._reprise = "reprise-test"
         assert predicate()  # la condition attendue est bien celle de la reprise
 
-    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    _installer_faux(monkeypatch, repondre, appels)
     monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
 
     instance = FeatureWorkflow()
@@ -109,11 +210,7 @@ def test_test_non_concluant_sans_correction_bloque_puis_reprend(
     compteur = {"run_recipe": 0}
     workflow_en_cours: dict[str, FeatureWorkflow] = {}
 
-    async def faux_execute_activity(
-        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
-    ) -> dict[str, Any]:
-        nom = getattr(fonction, "__name__", str(fonction))
-        appels.append((nom, tuple(args or ())))
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
         if nom == "move_folder":
             return {"source": "test", "cible": (args or [None, None, None])[2]}
         if nom == "run_recipe":
@@ -137,10 +234,12 @@ def test_test_non_concluant_sans_correction_bloque_puis_reprend(
         raise AssertionError(f"activité inattendue : {nom}")
 
     async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
         workflow_en_cours["wf"]._reprise = "reprise-test"
         assert predicate()
 
-    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    _installer_faux(monkeypatch, repondre, appels)
     monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
 
     instance = FeatureWorkflow()
@@ -163,78 +262,6 @@ def test_test_non_concluant_sans_correction_bloque_puis_reprend(
 # -- D52/ADR-052 — portes humaines identifiées par étape et run ----------------------
 
 
-def _lancer_avec_faux(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    entrees: list[DonneesLancement] | None = None,
-    reponses: list[tuple[str, dict[str, Any]]],
-    attentes: list[Any],
-    appels: list[tuple[str, tuple[Any, ...]]],
-) -> tuple[FeatureWorkflow, DonneesLancement]:
-    """Exécute ``FeatureWorkflow.run`` avec des activités scriptées et une attente simulée."""
-    wf_courant: dict[str, FeatureWorkflow] = {}
-    index = {"run": 0, "attente": 0}
-
-    async def faux_execute_activity(
-        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
-    ) -> Any:
-        nom = getattr(fonction, "__name__", str(fonction))
-        appels.append((nom, tuple(args or ())))
-        if nom == "move_folder":
-            return {"source": "x", "cible": (args or [None, None, None])[2]}
-        if nom == "journal_write":
-            return None
-        if nom in ("run_recipe", "validate_step"):
-            reponse = reponses[index["run"]][1]
-            if reponse is None:
-                raise _ArretTest
-            index["run"] += 1
-            return reponse
-        raise AssertionError(f"activité inattendue : {nom}")
-
-    async def fausse_attente(predicate: Any) -> None:
-        wf = wf_courant["wf"]
-        if wf._porte is None:  # attente de reprise après blocage
-            wf._reprise = "reprise-test"
-            assert predicate()
-            return
-        attente = attentes[index["attente"]]
-        index["attente"] += 1
-        await attente(wf, predicate)
-
-    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
-    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
-
-    instance = FeatureWorkflow()
-    wf_courant["wf"] = instance
-    entree = DonneesLancement(
-        slug="demo",
-        fonctionnalite="f",
-        position_initiale=Position.READY,
-        prochaine_etape=Position.ANALYSIS,
-    )
-    return instance, entree
-
-
-def _gate_run(run_id: str = "r1", *, prochaine: str | None = "development") -> dict[str, Any]:
-    return {
-        "run_id": run_id,
-        "succes": True,
-        "nature": None,
-        "motif": None,
-        "contexte": _CONTEXTE,
-    }
-
-
-def _validation_humaine(prochaine: str | None = "development") -> dict[str, Any]:
-    return {
-        "mode": "humain",
-        "deterministe_valide": True,
-        "prochaine_etape": prochaine,
-        "criteres": [],
-    }
-
-
 def test_approbation_pendant_run_recipe_ne_satisfait_pas_la_porte_suivante(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -254,32 +281,34 @@ def test_approbation_pendant_run_recipe_ne_satisfait_pas_la_porte_suivante(
         await wf.approbation({"gate_id": wf._porte.id})  # décision de la porte ouverte
         assert predicate()
 
-    async def faux_execute_activity(
-        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
-    ) -> Any:
-        nom = getattr(fonction, "__name__", str(fonction))
-        appels.append((nom, tuple(args or ())))
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
         if nom == "move_folder":
             return {"source": "x", "cible": (args or [None, None, None])[2]}
         if nom == "journal_write":
             return None
         if nom == "run_recipe":
-            wf = wf_courant["wf"]
-            etat["requete_pendant_recipe"] = wf.porte_humaine()  # None avant la porte
-            if any(nom_ == "validate_step" for nom_, _ in appels):
-                await wf.approbation({"gate_id": "analysis#r0"})  # trace orpheline suivante
-                raise _ArretTest
-            await wf.approbation({"gate_id": "analysis#r0"})  # pendant la première Recipe
-            etat["requete_pendant_recipe"] = wf.porte_humaine()
-            return _gate_run("r1")
+
+            async def effet() -> dict[str, Any]:
+                wf = wf_courant["wf"]
+                etat["requete_pendant_recipe"] = wf.porte_humaine()  # None avant la porte
+                if any(nom_ == "validate_step" for nom_, _ in appels):
+                    await wf.approbation({"gate_id": "analysis#r0"})  # orpheline suivante
+                    raise _ArretTest
+                await wf.approbation({"gate_id": "analysis#r0"})  # pendant la Recipe
+                etat["requete_pendant_recipe"] = wf.porte_humaine()
+                return _gate_run("r1")
+
+            return effet()
         if nom == "validate_step":
             return _validation_humaine("development")
         raise AssertionError(f"activité inattendue : {nom}")
 
     async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
         await attente_porte(wf_courant["wf"], predicate)
 
-    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    _installer_faux(monkeypatch, repondre, appels)
     monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
     instance = FeatureWorkflow()
     wf_courant["wf"] = instance
@@ -307,26 +336,22 @@ def test_deux_portes_successives_exigent_deux_gate_id_distincts(
     appels: list[tuple[str, tuple[Any, ...]]] = []
     wf_courant: dict[str, FeatureWorkflow] = {}
     portes_vues: list[str] = []
-    compteur = {"attente": 0}
 
     async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
         wf = wf_courant["wf"]
         if wf._porte is None:
             wf._reprise = "reprise-test"
             assert predicate()
             return
-        compteur["attente"] += 1
         assert wf._porte is not None
         portes_vues.append(wf._porte.id)
         assert not predicate()
         await wf.approbation({"gate_id": wf._porte.id})
         assert predicate()
 
-    async def faux_execute_activity(
-        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
-    ) -> Any:
-        nom = getattr(fonction, "__name__", str(fonction))
-        appels.append((nom, tuple(args or ())))
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
         if nom == "move_folder":
             return {"source": "x", "cible": (args or [None, None, None])[2]}
         if nom == "journal_write":
@@ -336,8 +361,11 @@ def test_deux_portes_successives_exigent_deux_gate_id_distincts(
             rang = sum(1 for n, _ in appels if n == "run_recipe")
             if rang == 2:
                 # approbation de la porte précédente arrivée pendant la seconde Recipe
-                await wf.approbation({"gate_id": "analysis#r1"})
-                return _gate_run("r2")
+                async def effet() -> dict[str, Any]:
+                    await wf.approbation({"gate_id": "analysis#r1"})
+                    return _gate_run("r2")
+
+                return effet()
             if rang == 1:
                 return _gate_run("r1")
             raise _ArretTest
@@ -347,7 +375,7 @@ def test_deux_portes_successives_exigent_deux_gate_id_distincts(
             return _validation_humaine("delivery")
         raise AssertionError(f"activité inattendue : {nom}")
 
-    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    _installer_faux(monkeypatch, repondre, appels)
     monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
     instance = FeatureWorkflow()
     wf_courant["wf"] = instance
@@ -375,6 +403,8 @@ def test_refus_porte_correcte_bloque_puis_reprise_nouvelle_porte(
     etat = {"attentes": 0}
 
     async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
         wf = wf_courant["wf"]
         if wf._porte is None:  # attente durable de reprise
             wf._reprise = "reprise-test"
@@ -387,15 +417,11 @@ def test_refus_porte_correcte_bloque_puis_reprise_nouvelle_porte(
             await wf.refus({"gate_id": wf._porte.id, "motif": "résultat insuffisant"})
         else:
             assert not predicate()
-            await wf.approbation({"gate_id": "analysis#r1"})  # ancienne porte — rejetée ?
+            await wf.approbation({"gate_id": "analysis#r1"})  # ancienne porte — rejetée
             await wf.approbation({"gate_id": wf._porte.id})
         assert predicate()
 
-    async def faux_execute_activity(
-        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
-    ) -> Any:
-        nom = getattr(fonction, "__name__", str(fonction))
-        appels.append((nom, tuple(args or ())))
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
         if nom == "move_folder":
             return {"source": "x", "cible": (args or [None, None, None])[2]}
         if nom == "journal_write":
@@ -410,7 +436,7 @@ def test_refus_porte_correcte_bloque_puis_reprise_nouvelle_porte(
             return _validation_humaine("delivery")
         raise AssertionError(f"activité inattendue : {nom}")
 
-    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    _installer_faux(monkeypatch, repondre, appels)
     monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
     instance = FeatureWorkflow()
     wf_courant["wf"] = instance
@@ -434,16 +460,14 @@ def test_annulation_satisfait_attente_de_porte_sans_gate_id(
     wf_courant: dict[str, FeatureWorkflow] = {}
 
     async def fausse_attente(predicate: Any) -> None:
+        if predicate():
+            return
         wf = wf_courant["wf"]
         assert wf._porte is not None and wf._porte.id == "analysis#r1"
         wf._annulation = True  # ordre global — non lié à une porte (§4.5)
         assert predicate()
 
-    async def faux_execute_activity(
-        fonction: Any, args: list[Any] | None = None, **_kwargs: Any
-    ) -> Any:
-        nom = getattr(fonction, "__name__", str(fonction))
-        appels.append((nom, tuple(args or ())))
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
         if nom == "move_folder":
             return {"source": "x", "cible": (args or [None, None, None])[2]}
         if nom == "journal_write":
@@ -454,7 +478,7 @@ def test_annulation_satisfait_attente_de_porte_sans_gate_id(
             return _validation_humaine("delivery")
         raise AssertionError(f"activité inattendue : {nom}")
 
-    monkeypatch.setattr(module_feature.workflow, "execute_activity", faux_execute_activity)
+    _installer_faux(monkeypatch, repondre, appels)
     monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
     instance = FeatureWorkflow()
     wf_courant["wf"] = instance
@@ -466,3 +490,141 @@ def test_annulation_satisfait_attente_de_porte_sans_gate_id(
     deplacements = [args[2] for nom, args in appels if nom == "move_folder"]
     assert deplacements == ["analysis", "cancelled"]
     assert instance.porte_humaine() is None  # porte fermée après annulation
+
+
+# -- D53/ADR-053 — arrêt effectif (§8.5) : canal d'annulation d'activité ----------------
+
+
+def test_start_activity_configure_heartbeat_et_annulation_attendue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D53 — la Recipe est lancée par ``start_activity`` avec heartbeat (canal de
+    livraison de l'annulation) et ``WAIT_CANCELLATION_COMPLETED`` (la confirmation de
+    terminaison est attendue avant tout rejeu)."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    recus_start: dict[str, Any] = {}
+
+    def repondre(nom: str, args: Any, recus: Any = None) -> Any:
+        if recus is not None:
+            recus_start.update(recus)
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "run_recipe":
+            raise _ArretTest
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        assert predicate()  # handle factice déjà terminé
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    entree = DonneesLancement(
+        slug="demo",
+        fonctionnalite="f",
+        position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+        borne_execution_s=1234,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(FeatureWorkflow().run(entree))
+
+    assert recus_start["heartbeat_timeout"] == timedelta(seconds=10)
+    assert (
+        recus_start["cancellation_type"]
+        == workflow_module.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED
+    )
+    assert recus_start["start_to_close_timeout"] == timedelta(seconds=1234)
+    assert "retry_policy" in recus_start
+
+
+def test_arret_pendant_recipe_annule_puis_rejoue_une_seule_fois(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D53 — un signal ``arret`` pendant la Recipe annule l'activité (le handle n'est
+    pas terminé), attend la confirmation, puis rejoue l'étape exactement une fois : le
+    signal est consommé (aucune relance en boucle)."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    handles: list[_HandleRecipe] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+    etat = {"attente_recipe_observee": False}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "run_recipe":
+            if len(handles) == 0:
+                handle = _HandleRecipe(terminee=False)  # Recipe encore en cours
+                handles.append(handle)
+                return handle
+            raise _ArretTest  # un seul rejeu — le test s'arrête sur le 2e lancement
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        wf = wf_courant["wf"]
+        if predicate():
+            return
+        assert wf._porte is None
+        etat["attente_recipe_observee"] = True
+        await wf.arret({})  # signal d'arrêt §8.5 pendant la Recipe en cours
+        assert predicate()
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo", fonctionnalite="f", position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    assert etat["attente_recipe_observee"] is True
+    assert handles and handles[0].annulee is True  # annulation d'activité demandée
+    assert [nom for nom, _ in appels].count("run_recipe") == 2  # un seul rejeu
+    assert not [nom for nom, _ in appels if nom == "validate_step"]
+    assert instance._arret is False  # signal consommé
+
+
+def test_arret_arrive_avec_la_fin_de_recipe_rejoue_sans_annuler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D53 — le signal arrive alors que la Recipe vient de finir : aucune annulation,
+    le signal est consommé et l'étape est rejouée une seule fois."""
+    appels: list[tuple[str, tuple[Any, ...]]] = []
+    handles: list[_HandleRecipe] = []
+    wf_courant: dict[str, FeatureWorkflow] = {}
+
+    def repondre(nom: str, args: Any, _recus: Any = None) -> Any:
+        if nom == "move_folder":
+            return {"source": "x", "cible": (args or [None, None, None])[2]}
+        if nom == "run_recipe":
+            if len(handles) == 0:
+
+                async def effet() -> dict[str, Any]:
+                    wf_courant["wf"]._arret = True  # signal reçu avec la fin de la Recipe
+                    return _gate_run("r1")
+
+                handle = _HandleRecipe(effet=effet)
+                handles.append(handle)
+                return handle
+            raise _ArretTest
+        raise AssertionError(f"activité inattendue : {nom}")
+
+    async def fausse_attente(predicate: Any) -> None:
+        assert predicate()
+
+    _installer_faux(monkeypatch, repondre, appels)
+    monkeypatch.setattr(module_feature.workflow, "wait_condition", fausse_attente)
+    instance = FeatureWorkflow()
+    wf_courant["wf"] = instance
+    entree = DonneesLancement(
+        slug="demo", fonctionnalite="f", position_initiale=Position.READY,
+        prochaine_etape=Position.ANALYSIS,
+    )
+    with pytest.raises(_ArretTest):
+        asyncio.run(instance.run(entree))
+
+    assert handles and handles[0].annulee is False
+    assert [nom for nom, _ in appels].count("run_recipe") == 2  # signal consommé
+    assert not [nom for nom, _ in appels if nom == "validate_step"]

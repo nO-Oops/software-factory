@@ -230,6 +230,10 @@ class _FauxProcessus:
     def wait(self, timeout: float | None = None) -> int:
         return self._etat.attendre(timeout)
 
+    def poll(self) -> int | None:
+        """Code de retour si le processus factice est déjà terminé (D53)."""
+        return self._etat.rc if self._etat.mort else None
+
 
 def _installer_environnement(
     monkeypatch: pytest.MonkeyPatch,
@@ -459,8 +463,13 @@ class _EspionGoose:
         self.reference_recue: str | None = None
 
     def lancer(
-        self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+        self,
+        reference: str,
+        dossier_fonctionnalite: Path,
+        parametres: dict[str, str],
+        sur_metadonnees: Any = None,
     ) -> str:
+        del sur_metadonnees  # espion sans processus : pas de callback de métadonnées (D54)
         self.reference_recue = reference
         self.parametres_recus = dict(parametres)
         return "goose-espion-1"
@@ -540,8 +549,13 @@ def test_run_recipe_erreur_amorcage_fonctionnelle(
 ) -> None:
     class _EspionEnErreur(_EspionGoose):
         def lancer(
-            self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+            self,
+            reference: str,
+            dossier_fonctionnalite: Path,
+            parametres: dict[str, str],
+            sur_metadonnees: Any = None,
         ) -> str:
+            del sur_metadonnees
             raise ErreurExecution("Recipe introuvable (D46)", NATURE_FONCTIONNELLE)
 
     monkeypatch.setattr(activites, "EXECUTEUR_GOOSE", _EspionEnErreur())

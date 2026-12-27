@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.29**).
+révision (actuellement **0.31**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -108,6 +108,36 @@ interface d'administration complète.
   ouverte ») ; les routes POST vérifient la porte (aucune porte, porte d'une
   autre étape ou `gate_id` divergent → refus sans signal ni consignation) et
   consignent `gate_id`, `etape`, `run_id`.
+- Arrêt effectif d'une exécution Goose (ADR-053/D53, spécification rév. 0.30 —
+  audit P0-01) : le signal `arret` annule l'activité `run_recipe` lancée par
+  `workflow.start_activity` (`heartbeat_timeout` 10 s,
+  `cancellation_type = WAIT_CANCELLATION_COMPLETED`) ; l'activité bat le
+  heartbeat toutes les 0,5 s, et sur annulation déclenche l'escalade réelle sur
+  le groupe de processus (`arreter(handle)`), confirme la terminaison (thread
+  d'exécution terminé, journal de fin forcée avec les crans d'escalade) avant
+  de propager l'annulation ; le workflow consomme le signal une seule fois et
+  rejoue l'étape exactement une fois (course « annulation avant publication du
+  handle » rattrapée par le drapeau partagé). `ExeciteurGoose` conserve le
+  handle pendant toute la surveillance (`threading.Lock`), `arreter` est
+  idempotent et sans effet si le processus est déjà terminé ;
+  `ResultatExecution.forcee` et le callback `sur_metadonnees` étendent le
+  contrat d'exécuteur (borne dépassée et arrêt donnent une fin `forcée`).
+- Réconciliation des processus Goose orphelins au démarrage (ADR-054/D54,
+  spécification rév. 0.31 — audit P0-02) : nouveau module
+  `workflows/reconciliation.py` exécuté par `servir()` avant le scanner et le
+  lanceur (rapport bloquant → `ReconciliationBloqueeError`, service non
+  démarré) et par une garde mémoïsée par racine au début de chaque
+  `run_recipe` (blocage → `ApplicationError` rejouable). Pour chaque run sans
+  événement de fin : lecture stricte du journal, `runs/<run-id>.json` validé
+  (symlink refusé), inspection `ps` (`lstart`, `LC_ALL=C`) et garde
+  anti-réutilisation de PID (cohérence pid/pgid + fenêtre `debut ± 120 s`) ;
+  groupe absent → clôture sans signal ; leader vérifié ou descendants
+  orphelins → escalade complète et clôture `forcée` tracée ; PID réutilisé →
+  aucun signal ; exécuteur sans processus → clôture ; identité non établie →
+  blocage sûr (constat D31 `reconciliation:<run-id>` dans la catégorie
+  existante, run laissé ouvert), constat ignoré par la boucle de résolution du
+  scanner ; métadonnées `pid`/`pgid` persistées immédiatement après le `Popen`
+  via `sur_metadonnees` (`ecrire_suivi_run`, atomique, partagée).
 
 ### Archivé
 
@@ -180,8 +210,24 @@ interface d'administration complète.
   projet (`test_web_usine.py`) ; approbation orpheline sans effet puis porte
   réelle sur serveur Temporal réel (`test_temporal_integration.py`,
   `test_reprises_integration.py`).
-- Suite de tests : 861 passés / 1 skip légitime ; ruff et mypy clean
-  (49 fichiers sourcés).
+- Arrêt effectif (D53/ADR-053) : faux binaire Goose en sous-processus réel —
+  arrêt pendant la surveillance (thread) tue le leader et son descendant avant
+  la borne, processus récalcitrant escaladé jusqu'à SIGKILL, processus déjà
+  terminé (no-op), aucun fichier écrit après l'arrêt
+  (`test_arret_effectif.py`) ; annulation d'activité → `arreter` + confirmation
+  de la fin forcée avant propagation, et course « annulation avant handle »
+  rattrapée par le thread ; configuration `start_activity` (heartbeat 10 s,
+  `WAIT_CANCELLATION_COMPLETED`) et rejeu unique (`test_workflows_feature.py`) ;
+  handle joignable pendant la surveillance, idempotence (`test_executeur_goose.py`).
+- Réconciliation des orphelins (D54/ADR-054) : clôture sans signal, escalade
+  complète (SIGTERM puis SIGKILL) avec clôture forcée, descendants orphelins
+  sans leader, PID réutilisé (aucun signal), blocage sûr avec constat D31 et
+  résolution à la clôture, journal illisible, garde mémoïsée et réinitialisée,
+  `run_recipe` refusé tant que la réconciliation est bloquée, `servir()` qui
+  refuse de démarrer, scanner qui ne résout pas les constats `reconciliation:`
+  (`test_reconciliation.py`, inspecteur de processus injecté).
+- Suite de tests : 894 passés / 1 skip légitime ; ruff et mypy clean
+  (50 fichiers sourcés).
 
 ### Limites connues
 

@@ -38,6 +38,10 @@ from orchestrator.workflows.lancement import (
     LanceurTemporalReel,
     boucle_lancement,
 )
+from orchestrator.workflows.reconciliation import (
+    ReconciliationBloqueeError,
+    reconcilier_projets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +102,23 @@ async def servir(
     que dans l'espace machine (intentions, constats, curseur)."""
     if client is None:
         client = await construire_client()
+    # D54/ADR-054 — réconciliation des orphelins AVANT tout nouveau lancement (§8.5) :
+    # un projet dont l'identité de processus n'est pas établie bloque le démarrage.
+    rapport = reconcilier_projets(obtenir_reglages().factory)
+    if rapport.bloque:
+        logger.error(
+            "réconciliation des orphelins incomplète — service non démarré : %s",
+            ", ".join(rapport.en_attente),
+        )
+        raise ReconciliationBloqueeError(
+            "runs sans fin non résolus au démarrage : " + ", ".join(rapport.en_attente)
+        )
+    if rapport.cloturees or rapport.neutralisees:
+        logger.info(
+            "réconciliation au démarrage — clôturées : %d, neutralisées : %d",
+            len(rapport.cloturees),
+            len(rapport.neutralisees),
+        )
     arreter = asyncio.Event()
     lanceur = LanceurTemporalReel(client)
     logger.info(

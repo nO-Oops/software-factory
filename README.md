@@ -5,7 +5,7 @@ fonctionnalité, sa position physique dans l'arbre du projet **est** son état m
 (§9.2). Temporal orchestre durablement, **Goose** exécute les Recipes. La base
 fonctionnelle de référence est la spécification
 [`03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
-(révision **0.29**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
+(révision **0.31**) ; l'historique des versions est dans [`CHANGELOG.md`](CHANGELOG.md)
 (version courante **0.2.0**) ; les décisions dans [`DECISIONS.md`](DECISIONS.md) et
 [`docs/adr/`](docs/adr/).
 
@@ -91,7 +91,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (861 tests + 1 skip documenté)
+pytest -q                          # suite complète (894 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
@@ -188,6 +188,20 @@ Recipe dont le résultat a été validé), exposé par la query Temporal `porte_
 porte close/ancienne, doublon) est sans effet et consignée rejetée au journal — les ordres
 globaux (annulation, arrêt, désactivation) restent non liés à une porte ; l'interface n'affiche
 approbation/refus que si la porte est ouverte, avec la mention « porte ouverte — étape · run ».
+L'**arrêt d'une exécution est effectif** (D53/ADR-053, spécification rév. 0.30) : le signal `arret`
+annule l'activité `run_recipe` en cours (heartbeat 0,5 s, `heartbeat_timeout` 10 s) ; l'activité
+déclenche l'escalade réelle sur le groupe de processus (SIGTERM → grâce C5 → SIGKILL), confirme
+la terminaison de l'arbre (fin forcée et crans consignés) avant de propager l'annulation, et le
+workflow rejoue l'étape exactement une fois. Le handle reste joignable pendant toute la
+surveillance ; `arreter` est idempotent et sans effet si le processus est déjà terminé.
+Au **démarrage du service**, les **processus Goose orphelins sont réconciliés** (D54/ADR-054,
+spécification rév. 0.31) avant le scanner et le lanceur — et l'activité `run_recipe` vérifie une
+garde mémoïsée par projet avant toute nouvelle exécution : lecture stricte du journal,
+`runs/<run-id>.json` validé, inspection `ps` et garde anti-réutilisation de PID (démarrage dans
+`debut ± 120 s`) ; groupe absent → clôture sans signal ; orphelin identifié (ou descendants du
+groupe) → escalade complète et clôture forcée tracée ; PID réutilisé → aucun signal ; identité non
+établie → **blocage sûr** (constat persistant `reconciliation:<run-id>`, service non démarré,
+aucune nouvelle exécution) ; la persistance des métadonnées survient immédiatement après le `Popen`.
 
 ## Interface web de l'usine (`/usine`)
 
@@ -251,11 +265,11 @@ est réutilisé tel quel par l'assistant.
 ## Documentation
 
 - [`specifications/03-…`](specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md) —
-  cahier des charges fonctionnel V2 (référence unique, révision 0.29) ;
+  cahier des charges fonctionnel V2 (référence unique, révision 0.31) ;
 - [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
-  D45/D46/D47/D48/D49/D50/D51/D52, limites connues) ;
+  D45/D46/D47/D48/D49/D50/D51/D52/D53/D54, limites connues) ;
 - [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
-- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D52 ;
+- [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D54 ;
 - **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
   pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
   [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),

@@ -176,6 +176,11 @@ def _ecrire_curseur(racine: Path, octets: int, tick_id: str) -> None:
 _PREFIXES_REFUS = ("nom-invalide:", "jumeaux:", "non-admis:")
 _PREFIXES_DEPLACEMENTS = ("deplacement-manuel:",)
 
+#: Constats de la réconciliation au redémarrage (D54/ADR-054) : posés et résolus par
+#: la réconciliation elle-même (``workflows/reconciliation.py``) — le balayage ne les
+#: résout jamais (la condition n'est pas détectée par le scanner).
+PREFIXE_CONSTAT_RECONCILIATION = "reconciliation:"
+
 
 def _categorie_constat(cle: str) -> CategorieJournal:
     """Catégorie §12 d'un constat — aucune catégorie ni criticité nouvelle (D31)."""
@@ -534,6 +539,8 @@ def balayer_projet(
             constats_nouveaux.append(detection)
     constats_resolus: list[str] = []
     for cle in ecrivain.constats_ouverts():  # replay recalculable — le curseur reste un cache
+        if cle.startswith(PREFIXE_CONSTAT_RECONCILIATION):
+            continue  # D54 — constat de réconciliation : résolu par la réconciliation
         if cle not in constats_actifs and ecrivain.resoudre_constat(
             cle, categorie=_categorie_constat(cle)
         ):

@@ -16,8 +16,9 @@ n'exposent jamais de chemins filesystem (convention V1 E8.1).
 from __future__ import annotations
 
 import asyncio
-import os
-import tempfile
+import contextlib
+import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +63,23 @@ from orchestrator.workflows.integrite import (
     remise_en_place,
     traces_positions,
 )
-from orchestrator.workflows.taches import ContexteValidation, ExecutionTask, nouvelle_tache
+from orchestrator.workflows.reconciliation import (
+    ReconciliationBloqueeError,
+    assurer_reconcilie,
+)
+from orchestrator.workflows.taches import (
+    ContexteValidation,
+    ExecutionTask,
+    ecrire_suivi_run,
+    nouvelle_tache,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Intervalle du heartbeat d'activité (D53/ADR-053) — canal d'arrêt §8.5 : Temporal
+#: ne délivre la demande d'annulation d'une activité en cours qu'en réponse à ses
+#: heartbeats (``heartbeat_timeout`` posé côté workflow, ``workflow/feature.py``).
+INTERVALLE_HEARTBEAT_S = 0.5
 
 #: Emplacement factice — défaut Tier 1 CI (D38) : scénarios testables sans Goose.
 #: Conservé tel quel pour l'injection déterministe des tests (monkeypatch).
@@ -138,19 +155,7 @@ def _ecrire_run(racine: Path, tache: ExecutionTask) -> None:
     """``runs/<run-id>.json`` — suivi technique jetable (§8.2/D43) ; écriture atomique
     (temporaire + fsync + ``os.replace``, protections §11.3). La mémoire indépendante
     demeure le journal (événements critiques D25) ; ``runs/`` n'est qu'un suivi."""
-    dossier = racine / ".orchestrator" / "runs"
-    dossier.mkdir(parents=True, exist_ok=True)
-    chemin = dossier / f"{tache.run_id}.json"
-    descriptor, temporaire = tempfile.mkstemp(dir=str(dossier), prefix=".run-", suffix=".json")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
-            flux.write(tache.vers_runs_json())
-            flux.flush()
-            os.fsync(flux.fileno())
-        os.replace(temporaire, chemin)
-    except BaseException:
-        Path(temporaire).unlink(missing_ok=True)
-        raise
+    ecrire_suivi_run(racine, tache)
 
 
 # -- JournalWrite ---------------------------------------------------------------
@@ -274,6 +279,51 @@ async def move_folder(
 # -- RunRecipe -------------------------------------------------------------------
 
 
+async def _battre_heartbeat(arret: asyncio.Event) -> None:
+    """Heartbeat périodique de l'activité — canal d'arrêt §8.5/D53 : Temporal ne
+    délivre une demande d'annulation à une activité en cours qu'en réponse à ses
+    heartbeats (``heartbeat_timeout`` posé côté workflow). Best effort : jamais
+    bloquant ni fatal."""
+    while not arret.is_set():
+        try:
+            if activity.in_activity():
+                activity.heartbeat()
+        except Exception:  # heartbeat impossible (worker à l'arrêt) — on s'arrête
+            return
+        try:
+            await asyncio.wait_for(arret.wait(), timeout=INTERVALLE_HEARTBEAT_S)
+        except TimeoutError:
+            continue
+
+
+async def _demander_arret(etat: dict[str, Any], verrou: threading.Lock) -> None:
+    """D53/ADR-053 — déclenche l'arrêt effectif de l'exécution en cours : le handle
+    est lu sous verrou (posé par le thread d'exécution juste après le lancement) et
+    l'escalade réelle sur le groupe de processus est appliquée (``arreter``)."""
+    with verrou:
+        etat["arret_demande"] = True
+        executeur = etat.get("executeur")
+        handle = etat.get("handle")
+    if executeur is not None and handle is not None:
+        await asyncio.to_thread(executeur.arreter, handle)
+
+
+async def _confirmer_terminaison(tache: asyncio.Task[dict[str, Any]]) -> None:
+    """Attend la fin du thread d'exécution (surveillance résolue, journal écrit,
+    escalade consignée) — la terminaison de l'arbre de processus est **confirmée**
+    avant tout rejeu (D53/ADR-053). Une annulation supplémentaire est absorbée : la
+    confirmation reste due."""
+    while not tache.done():
+        try:
+            await asyncio.shield(tache)
+        except asyncio.CancelledError:
+            continue
+        except BaseException:  # noqa: BLE001 — fin en erreur (échec technique) : absorbée
+            break
+    with contextlib.suppress(BaseException):
+        tache.exception()  # récupère l'exception éventuelle — aucun avertissement
+
+
 @activity.defn
 async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, Any]:
     """Cycle de vie complet d'un lancement via le contrat d'exécuteur (§8.1/D43) —
@@ -284,123 +334,196 @@ async def run_recipe(slug: str, fonctionnalite: str, etape: str) -> dict[str, An
     Échec **technique** : ``ApplicationError`` avec rejeu — l'étape entière est rejouée
     (§8.3), aucun état partiel sauvé, interdiction 5 (un retry n'est pas une transition).
     Échec **fonctionnel** : résultat retourné au workflow pour acheminement §8.4
-    (correction si l'étape est ``test``, sinon ``blocked``)."""
+    (correction si l'étape est ``test``, sinon ``blocked``).
 
-    def _impl() -> dict[str, Any]:
-        racine = _racine(slug)
-        reglages = _reglages_factory()  # §3.5/D20 — relue à chaque appel
-        workflow_resolu = resoudre_workflow(reglages, slug)  # épinglage au lancement
-        executeur = _executeur_en_service(reglages)  # moteur D38 — factice par défaut
-        try:
-            etape_pos = Position(etape)
-        except ValueError as exc:
-            raise ApplicationError(
-                f"étape « {etape} » inconnue (§3.1)", non_retryable=True
-            ) from exc
-        reference = workflow_resolu.recipes.get(etape_pos)
-        if not reference:
-            raise ApplicationError(
-                f"référence de Recipe absente pour l'étape « {etape} » (§6.2) — "
-                "configuration incomplète",
-                non_retryable=True,
-            )
-        mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
-        # D50/ADR-050 — instantané immuable épinglé au début de l'étape : référence,
-        # empreinte (best effort), mode, checklist effective et squelette (§7.1/D30).
-        contexte = contexte_validation(
-            etape_pos,
-            recipe_reference=reference,
-            empreinte_recipe=_empreinte_recipe(
-                reference, Path(load_settings().storage.recipes_root)
-            ),
-            mode=mode,
-            controles=workflow_resolu.controles.get(etape_pos),
-            appreciations=workflow_resolu.appreciations.get(etape_pos),
+    **Arrêt demandé (§8.5/D53)** : le workflow annule cette activité (livrée par
+    heartbeat) ; la demande déclenche l'escalade réelle sur le groupe de processus,
+    la terminaison est confirmée (le thread d'exécution termine surveillance et
+    journalisation) avant que l'annulation ne soit propagée — le workflow rejoue
+    ensuite l'étape exactement une fois."""
+
+    etat: dict[str, Any] = {"executeur": None, "handle": None, "arret_demande": False}
+    verrou = threading.Lock()
+    tache_execution = asyncio.create_task(
+        asyncio.to_thread(_executer_recipe, slug, fonctionnalite, etape, etat, verrou)
+    )
+    fin_battement = asyncio.Event()
+    battement = asyncio.create_task(_battre_heartbeat(fin_battement))
+    try:
+        return await asyncio.shield(tache_execution)
+    except asyncio.CancelledError:
+        # D53 — arrêt demandé : escalade réelle puis confirmation de terminaison.
+        await _demander_arret(etat, verrou)
+        await _confirmer_terminaison(tache_execution)
+        raise
+    finally:
+        fin_battement.set()
+        with contextlib.suppress(BaseException):
+            await battement
+
+
+def _executer_recipe(
+    slug: str,
+    fonctionnalite: str,
+    etape: str,
+    etat: dict[str, Any],
+    verrou: threading.Lock,
+) -> dict[str, Any]:
+    """Corps synchrone de ``run_recipe`` — exécuté dans un thread (les attentes de
+    processus sont bloquantes). État partagé ``etat`` : voir ``run_recipe``."""
+    racine = _racine(slug)
+    reglages = _reglages_factory()  # §3.5/D20 — relue à chaque appel
+    # D54/ADR-054 — aucune nouvelle exécution avant la fin de la réconciliation des
+    # orphelins (§8.5) : garde mémoïsée par racine de projet (sûre au rejeu Temporal).
+    try:
+        assurer_reconcilie(racine, slug, reglages)
+    except ReconciliationBloqueeError as exc:
+        raise ApplicationError(
+            f"réconciliation des orphelins incomplète — aucune exécution lancée : {exc}"
+        ) from exc
+    workflow_resolu = resoudre_workflow(reglages, slug)  # épinglage au lancement
+    executeur = _executeur_en_service(reglages)  # moteur D38 — factice par défaut
+    with verrou:
+        etat["executeur"] = executeur
+    try:
+        etape_pos = Position(etape)
+    except ValueError as exc:
+        raise ApplicationError(
+            f"étape « {etape} » inconnue (§3.1)", non_retryable=True
+        ) from exc
+    reference = workflow_resolu.recipes.get(etape_pos)
+    if not reference:
+        raise ApplicationError(
+            f"référence de Recipe absente pour l'étape « {etape} » (§6.2) — "
+            "configuration incomplète",
+            non_retryable=True,
         )
+    mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
+    # D50/ADR-050 — instantané immuable épinglé au début de l'étape : référence,
+    # empreinte (best effort), mode, checklist effective et squelette (§7.1/D30).
+    contexte = contexte_validation(
+        etape_pos,
+        recipe_reference=reference,
+        empreinte_recipe=_empreinte_recipe(
+            reference, Path(load_settings().storage.recipes_root)
+        ),
+        mode=mode,
+        controles=workflow_resolu.controles.get(etape_pos),
+        appreciations=workflow_resolu.appreciations.get(etape_pos),
+    )
+    try:
+        position, dossier = localiser(racine, fonctionnalite)  # garde-fous §11.3
+    except FonctionnaliteIntrouvableError as exc:  # disparition sous exécution — §10.2
+        raise ApplicationError(
+            "dossier absent — erreur technique (§10.2, rejeu dans l'étape)"
+        ) from exc
+    contrat = _contrat(racine, position, fonctionnalite)
+
+    tache = nouvelle_tache(
+        projet=slug,
+        fonctionnalite=fonctionnalite,
+        etape=etape_pos,
+        recipe_reference=reference,
+        # Critères d'acceptation gelés (§4.3) — épinglés au lancement (D30).
+        criteres=list(contrat.criteres_acceptation or []),
+        mode=mode,
+        executer=executeur.nom,  # identité D38 — version Goose consignée par le réel (§8.2)
+        contexte_validation=contexte,
+    )
+    tache.debut = horodatage_courant()
+    _ecrire_run(racine, tache)
+
+    ecrivain = EcrivainJournal(racine)
+    # Démarrage critique (D25 — aucune exécution sans lui), tâche sérialisée (§7.4).
+    ecrivain.consigner_demarrage_execution(
+        tache.run_id, fonctionnalite=fonctionnalite, etape=etape,
+        recipe_reference=reference, mode=mode.value,
+        empreinte_recipe=contexte.empreinte_recipe,
+        controles_validation=contexte.controles,
+        appreciations_validation=contexte.appreciations,
+        criteres_source=contexte.criteres_source,
+    )
+
+    # Cycle de vie réel (E10.7) — bornes C5 épinglées à la source du lanceur
+    # (D43) et stock atelier de Recipes pour la résolution D46 ; le factice
+    # ignore ces clés supplémentaires (contrat §8.1 inchangé).
+    parametres = {
+        "reference": reference,
+        "racine_recettes": str(load_settings().storage.recipes_root),
+        "borne_execution_s": str(reglages.execution.max_duration_s),
+        "grace_period_s": str(reglages.execution.grace_period_s),
+    }
+
+    def _sur_metadonnees(meta: dict[str, Any]) -> None:
+        """D54/ADR-054 — persistance immédiate du suivi technique §8.2 : la fenêtre
+        entre la création du processus et ``runs/<run-id>.json`` est minimale."""
+        tache.pid, tache.pgid = meta.get("pid"), meta.get("pgid")
+        tache.goose_version = meta.get("goose_version")
         try:
-            position, dossier = localiser(racine, fonctionnalite)  # garde-fous §11.3
-        except FonctionnaliteIntrouvableError as exc:  # disparition sous exécution — §10.2
-            raise ApplicationError(
-                "dossier absent — erreur technique (§10.2, rejeu dans l'étape)"
-            ) from exc
-        contrat = _contrat(racine, position, fonctionnalite)
+            _ecrire_run(racine, tache)
+        except OSError:  # suivi jetable — le journal demeure la mémoire de référence
+            logger.exception("écriture du suivi technique impossible (runs/<run-id>.json)")
 
-        tache = nouvelle_tache(
-            projet=slug,
-            fonctionnalite=fonctionnalite,
-            etape=etape_pos,
-            recipe_reference=reference,
-            # Critères d'acceptation gelés (§4.3) — épinglés au lancement (D30).
-            criteres=list(contrat.criteres_acceptation or []),
-            mode=mode,
-            executer=executeur.nom,  # identité D38 — version Goose consignée par le réel (§8.2)
-            contexte_validation=contexte,
+    try:
+        handle = executeur.lancer(
+            reference, dossier, parametres, sur_metadonnees=_sur_metadonnees
         )
-        tache.debut = horodatage_courant()
-        _ecrire_run(racine, tache)
-
-        ecrivain = EcrivainJournal(racine)
-        # Démarrage critique (D25 — aucune exécution sans lui), tâche sérialisée (§7.4).
-        ecrivain.consigner_demarrage_execution(
-            tache.run_id, fonctionnalite=fonctionnalite, etape=etape,
-            recipe_reference=reference, mode=mode.value,
-            empreinte_recipe=contexte.empreinte_recipe,
-            controles_validation=contexte.controles,
-            appreciations_validation=contexte.appreciations,
-            criteres_source=contexte.criteres_source,
-        )
-
-        # Cycle de vie réel (E10.7) — bornes C5 épinglées à la source du lanceur
-        # (D43) et stock atelier de Recipes pour la résolution D46 ; le factice
-        # ignore ces clés supplémentaires (contrat §8.1 inchangé).
-        parametres = {
-            "reference": reference,
-            "racine_recettes": str(load_settings().storage.recipes_root),
-            "borne_execution_s": str(reglages.execution.max_duration_s),
-            "grace_period_s": str(reglages.execution.grace_period_s),
-        }
-        try:
-            handle = executeur.lancer(reference, dossier, parametres)
-        except ErreurExecution as exc:  # échec d'amorçage classé §8.1 — aucun processus
-            resultat = ResultatExecution(succes=False, nature=exc.nature, motif=exc.motif)
-        else:
-            lecteur = getattr(executeur, "metadonnees", None)  # §8.2 — suivi technique
-            if callable(lecteur):
-                meta = lecteur(handle) or {}
+    except ErreurExecution as exc:  # échec d'amorçage classé §8.1 — aucun processus
+        resultat = ResultatExecution(succes=False, nature=exc.nature, motif=exc.motif)
+    else:
+        with verrou:
+            etat["handle"] = handle
+            arret_deja_demande = bool(etat.get("arret_demande"))
+        lecteur = getattr(executeur, "metadonnees", None)  # §8.2 — suivi technique
+        if callable(lecteur):
+            meta = lecteur(handle) or {}
+            if meta and tache.pid is None:  # exécuteurs sans callback (factices, espions)
                 tache.pid, tache.pgid = meta.get("pid"), meta.get("pgid")
                 tache.goose_version = meta.get("goose_version")
-                _ecrire_run(racine, tache)  # pid/pgid/version épinglés — jetable (§8.2)
-            resultat = executeur.surveiller(handle)  # borné — C5 (max_duration_s + escalade)
+                _ecrire_run(racine, tache)
+        if arret_deja_demande:
+            # D53 — annulation reçue avant la publication du handle : le thread
+            # d'exécution applique lui-même l'escalade (aucun processus orphelin).
+            executeur.arreter(handle)
+        resultat = executeur.surveiller(handle)  # borné — C5 (max_duration_s + escalade)
+        with verrou:
+            etat["handle"] = None
 
-        tache.fin = horodatage_courant()
-        issue = TypeFinExecution.NORMALE if resultat.succes else TypeFinExecution.ANORMALE
-        tache.type_terminaison = issue.value
-        _ecrire_run(racine, tache)  # suivi technique mis à jour — jetable (§8.2)
-        ecrivain.consigner_fin_execution(tache.run_id, issue, fonctionnalite=fonctionnalite)
-        ecrivain.consigner(
-            CategorieJournal.RESULTATS_RECETTES,
-            fonctionnalite,
-            run_id=tache.run_id,
-            etape=etape,
-            succes=resultat.succes,
-            motif=resultat.motif,
-        )
+    tache.fin = horodatage_courant()
+    if resultat.succes:
+        issue = TypeFinExecution.NORMALE
+    elif resultat.forcee:  # §8.5/D25/D53 — escalade d'arrêt appliquée
+        issue = TypeFinExecution.FORCEE
+    else:
+        issue = TypeFinExecution.ANORMALE
+    tache.type_terminaison = issue.value
+    _ecrire_run(racine, tache)  # suivi technique mis à jour — jetable (§8.2)
+    # D25/D53 — l'événement critique de fin porte le motif (crans d'escalade compris).
+    ecrivain.consigner_fin_execution(
+        tache.run_id, issue, fonctionnalite=fonctionnalite, motif=resultat.motif
+    )
+    ecrivain.consigner(
+        CategorieJournal.RESULTATS_RECETTES,
+        fonctionnalite,
+        run_id=tache.run_id,
+        etape=etape,
+        succes=resultat.succes,
+        motif=resultat.motif,
+    )
 
-        if not resultat.succes and resultat.nature == NATURE_TECHNIQUE:
-            # Erreur technique (§8.1) — rejeu de l'étape entière (§8.3), aucun état
-            # partiel sauvé ; la borne n'est pas un comptateur de tentatives (§8.2).
-            raise ApplicationError(f"échec technique de la Recipe : {resultat.motif}")
-        return {
-            "run_id": tache.run_id,
-            "succes": resultat.succes,
-            "nature": resultat.nature,
-            "motif": resultat.motif,
-            # D50/ADR-050 — contexte épinglé transporté par le workflow (durable dans
-            # l'historique Temporal) et transmis tel quel à validate_step.
-            "contexte": contexte.model_dump(mode="json"),
-        }
-
-    return await asyncio.to_thread(_impl)
+    if not resultat.succes and resultat.nature == NATURE_TECHNIQUE:
+        # Erreur technique (§8.1) — rejeu de l'étape entière (§8.3), aucun état
+        # partiel sauvé ; la borne n'est pas un comptateur de tentatives (§8.2).
+        raise ApplicationError(f"échec technique de la Recipe : {resultat.motif}")
+    return {
+        "run_id": tache.run_id,
+        "succes": resultat.succes,
+        "nature": resultat.nature,
+        "motif": resultat.motif,
+        # D50/ADR-050 — contexte épinglé transporté par le workflow (durable dans
+        # l'historique Temporal) et transmis tel quel à validate_step.
+        "contexte": contexte.model_dump(mode="json"),
+    }
 
 
 # -- ValidateStep ------------------------------------------------------------------

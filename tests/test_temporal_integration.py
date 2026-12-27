@@ -465,9 +465,15 @@ class _ExecuteurEnPanne:
         self._appels = 0
 
     def lancer(
-        self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+        self,
+        reference: str,
+        dossier_fonctionnalite: Path,
+        parametres: dict[str, str],
+        sur_metadonnees: Any = None,
     ) -> str:
-        return self._factice.lancer(reference, dossier_fonctionnalite, parametres)
+        return self._factice.lancer(
+            reference, dossier_fonctionnalite, parametres, sur_metadonnees
+        )
 
     def surveiller(self, handle: str) -> ResultatExecution:
         self._appels += 1

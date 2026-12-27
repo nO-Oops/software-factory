@@ -277,10 +277,16 @@ class _ExecuteurEchecCible:
         self._succes_cible = 0
 
     def lancer(
-        self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+        self,
+        reference: str,
+        dossier_fonctionnalite: Path,
+        parametres: dict[str, str],
+        sur_metadonnees: Any = None,
     ) -> str:
         self._dossier = dossier_fonctionnalite  # la position se lit au chemin du dossier
-        return self._factice.lancer(reference, dossier_fonctionnalite, parametres)
+        return self._factice.lancer(
+            reference, dossier_fonctionnalite, parametres, sur_metadonnees
+        )
 
     def surveiller(self, handle: str) -> ResultatExecution:
         dossier = self._dossier

@@ -14,7 +14,9 @@ spike G2 — porte D1.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from orchestrator.executors.contrat import (
     NATURE_FONCTIONNELLE,
@@ -37,8 +39,14 @@ class ExecuteurFactice:
         self._arretes: set[str] = set()
 
     def lancer(
-        self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+        self,
+        reference: str,
+        dossier_fonctionnalite: Path,
+        parametres: dict[str, str],
+        sur_metadonnees: Callable[[dict[str, Any]], None] | None = None,
     ) -> str:
+        # Exécuteur sans processus : aucune métadonnée §8.2 à persister (D54).
+        del sur_metadonnees
         handle = f"factice-{uuid.uuid4()}"
         self._en_attente[handle] = (dossier_fonctionnalite, reference, dict(parametres))
         return handle
@@ -52,7 +60,10 @@ class ExecuteurFactice:
             )
         if handle in self._arretes:
             return ResultatExecution(
-                succes=False, nature=NATURE_TECHNIQUE, motif="interruption par arrêt (§8.5)"
+                succes=False,
+                nature=NATURE_TECHNIQUE,
+                motif="interruption par arrêt (§8.5)",
+                forcee=True,
             )
         echec = parametres.get("echec")
         if echec == NATURE_FONCTIONNELLE:

@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.29,
-  les décisions D45/D46/D47/D48/D49/D50/D51/D52 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-27** (alignement sur la spécification 0.31,
+  les décisions D45 à D54 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.29) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.31) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D52** (`docs/adr/ADR-039-*.md` … `ADR-052-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D52 le 2026-12-27) ; toute ambiguïté du
+  ADR **D39 à D54** (`docs/adr/ADR-039-*.md` … `ADR-054-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D54 le 2026-12-27) ; toute ambiguïté du
   cadrage suit le cycle D36 point 8 (nouvelle décision + ADR + révision du cadrage), aucune
   modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.29) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.31) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-052 ; code livré 0.2.0 (`src/orchestrator/`, 861 tests passés + 1 skip documenté).
+  ADR-039 à ADR-054 ; code livré 0.2.0 (`src/orchestrator/`, 894 tests passés + 1 skip documenté).
 
 ---
 
@@ -552,6 +552,12 @@ delivery approvisionné → signal d'approbation humaine → MoveFolder(complete
   `gate_id` — une décision orpheline (sans `gate_id`, porte close/ancienne, doublon) est sans
   effet et consignée rejetée ; `annulation` interrompt l'attente de porte sans `gate_id` ;
   l'écran projet n'affiche approbation/refus que si la porte est ouverte.
+- **Arrêt effectif** (D53/ADR-053, §8.5) : `run_recipe` est lancé par `workflow.start_activity`
+  (`heartbeat_timeout` 10 s, `cancellation_type = WAIT_CANCELLATION_COMPLETED`) et attendu par
+  `wait_condition` (fin de l'activité **ou** signal `arret`) ; le signal `arret` est consommé
+  **une seule fois**, l'activité est annulée — elle escalade réellement le groupe de processus et
+  confirme la terminaison avant de propager l'annulation — puis l'étape est rejouée exactement
+  une fois (jamais de boucle) ; un signal arrivé avec la fin de la Recipe rejoue sans annulation.
 
 ### 7.3 Activités prédéfinies (§13 — propriétaire du cycle de vie)
 
@@ -562,7 +568,7 @@ parenthèses) :
 |---|---|---|
 | `journal_write` | écriture JSONL (catégories critiques synchrones + fsync) | événement avant mouvement, jamais l'inverse (§12/D24) |
 | `move_folder` | primitive de mouvement détenue exclusivement par la SF (§9.3) : verrou projet, `rename` atomique | écriture préalable de `position_pre_blocage` avant tout mouvement vers `blocked` (D21) ; journal d'abord |
-| `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json` | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; escalade d'arrêt (§8.5) ; bornes C5 épinglées à la source du lanceur |
+| `run_recipe` | cycle de vie complet d'un lancement via `executors/` (D43) : résolution de la référence (D46), **résolution du `ContexteValidation` épinglé (D50)** et retour dans le résultat d'activité, événements critiques début/fin, `runs/<run-id>.json`, **annulation d'activité par heartbeat (D53)**, garde de réconciliation mémoïsée (D54) | référence résolue et empreinte revérifiée au lancement (D29) ; empreinte du contexte en meilleur effort (D50) ; garde `assurer_reconcilie` avant toute exécution (D54, blocage → `ApplicationError` rejouable) ; cœur synchrone en thread + heartbeat 0,5 s, escalade d'arrêt réelle et confirmation avant propagation (D53, issue `forcée`) ; bornes C5 épinglées à la source du lanceur |
 | `validate_step` | contrôles déterministes du **catalogue fermé** (D51 : `livrable_present`, `exigences_gelees_lisibles`) + appréciations `requires_human`, évalués critère par critère avec le **contexte épinglé D50** (5ᵉ paramètre obligatoire) | jamais délégués à Goose (« celui qui exécute ne juge pas son résultat ») ; plancher §3.1 distinct des critères ; contrôle inconnu/exception → `failed` motivé ; `not_applicable` non bloquant ; contexte absent/invalide/d'une autre étape → `ApplicationError` non rejouable ; routage par `prochaine_etape` (D49) |
 | `restore_misplaced_folder` | remise en place tracée (§11.1) | identité établie sinon abstention |
 | `reconstruct_feature` | reconstruction du squelette depuis le journal (§11.2/D24) | aucune invention de contenu ; régime non-électible avant gel complété |
@@ -615,6 +621,33 @@ rend approbation/refus seulement si la porte est ouverte, avec la mention « por
 étape · run », le champ caché `gate_id` et « Aucune porte humaine ouverte » sinon (l'arrêt
 reste proposé sur les étapes d'exécution).
 
+**Arrêt effectif d'une exécution Goose (27 décembre 2026 — D53/ADR-053, audit P0-01)** : le
+signal `arret` annule l'activité `run_recipe` en cours (heartbeat 0,5 s, `heartbeat_timeout`
+10 s, `WAIT_CANCELLATION_COMPLETED`). L'activité exécute son corps synchrone dans un thread et
+bat le heartbeat depuis une boucle asyncio ; sur `asyncio.CancelledError` elle appelle
+`executeur.arreter(handle)`, attend la confirmation de terminaison (thread terminé, journal de fin
+forcée avec crans) puis propage l'annulation — la course « annulation avant publication du handle »
+est rattrapée par le drapeau partagé `arret_demande` relu sous verrou après `lancer`. Le handle
+reste dans `_en_cours` pendant toute la surveillance (`threading.Lock`) ; `arreter` est idempotent
+et sans effet si le processus est déjà terminé ; `ResultatExecution.forcee` porte la terminaison
+forcée ; `ExecuteurGoose` exécute l'escalade une seule fois (SIGTERM → grâce C5 → SIGKILL) et la
+surveillance attend les crans avant de classer (motif « interruption par arrêt (§8.5) — … »).
+Le message de la route d'arrêt est aligné sur cet effet réel.
+
+**Réconciliation des orphelins au démarrage (27 décembre 2026 — D54/ADR-054, audit P0-02)** :
+module `workflows/reconciliation.py` — `servir()` réconcilie tous les projets du registre avant
+le scanner et le lanceur (rapport bloquant → `ReconciliationBloqueeError`, service non démarré) ;
+l'activité `run_recipe` applique une garde mémoïsée par racine (`assurer_reconcilie`, verrou
+threading, rejouée si bloquée) avant toute exécution (blocage → `ApplicationError` rejouable).
+Pour chaque run sans événement de fin : lecture stricte du journal, `runs/<run-id>.json` validé
+(symlink refusé), inspection `ps` (`lstart`, `LC_ALL=C`) et garde anti-réutilisation de PID
+(cohérence pid/pgid + fenêtre `debut ± 120 s`) ; groupe absent → clôture sans signal ; leader
+vérifié ou descendants du groupe → escalade complète et clôture `forcée` tracée ; PID réutilisé
+→ aucun signal ; exécuteur sans processus → clôture ; identité non établie → blocage sûr (constat
+D31 `reconciliation:<run-id>` dans la catégorie existante, run laissé ouvert, constat ignoré par
+la boucle de résolution du scanner). Les métadonnées `pid`/`pgid` sont persistées immédiatement
+après le `Popen` via `sur_metadonnees` (fenêtre de crash réduite).
+
 ### 7.4 Structure de la tâche d'exécution (solde §6.2/D35)
 
 Côté orchestrateur, un lancement est porté par une `ExecutionTask` (`workflows/taches.py`) :
@@ -635,7 +668,10 @@ Temporal et distincte à chaque réexécution de l'étape.
 
 L'exécuteur reçoit de `run_recipe` les paramètres : `reference`, `racine_recettes` (stock
 atelier, D46 — épinglé au lancement), `borne_execution_s`, `grace_period_s`. Le faux-exécuteur
-(Tier 1) ignore les clés supplémentaires — contrat §8.1 inchangé.
+(Tier 1) ignore les clés supplémentaires — contrat §8.1 inchangé. Le callback `sur_metadonnees`
+(D53/D54) est appelé par `ExecuteurGoose.lancer` immédiatement après `Popen`/`getpgid` : `pid`,
+`pgid` et `goose_version` sont persistés aussitôt dans `runs/<run-id>.json` par `ecrire_suivi_run`
+(écriture atomique `mkstemp` + `fsync` + `os.replace`, partagée avec la réconciliation).
 
 ### 7.5 Serveur Temporal de recette (C1)
 
@@ -649,9 +685,12 @@ Les jalons filesystem (E10.1 → E10.4) n'importent pas `temporalio` : testables
 
 ### 8.1 Contrat d'exécuteur (porte G2 et Tier 1 CI)
 
-Contrat minimal (`executors/contrat.py`) : `lancer(reference, dossier_fonctionnalite, parametres)`
-→ handle ; `surveiller(handle)` → `ResultatExecution` (succès / échec classé §8.1 : erreur
-**technique** vs échec **fonctionnel**) ; `arreter(handle, escalade)`. Deux implémentations :
+Contrat minimal (`executors/contrat.py`) : `lancer(reference, dossier_fonctionnalite, parametres,
+sur_metadonnees=None)` → handle (callback de persistance immédiate des métadonnées §8.2 — D54) ;
+`surveiller(handle)` → `ResultatExecution` (succès, ou échec classé §8.1 : erreur **technique**
+vs échec **fonctionnel**, plus `forcee: bool` pour une terminaison forcée par escalade ou borne —
+D53) ; `arreter(handle)` (idempotent, sans effet si processus déjà terminé — D53). Deux
+implémentations :
 `executors/goose.py` (réel — `goose run --recipe <chemin-absolu>`, mode vérifié CLI 1.57.0,
 D37/D38) et `executors/factice.py` (déterministe, fixtures dorées in-tree — CI Tier 1, D38 ;
 écrit un livrable marqueur ou retourne un échec classé selon `parametres["echec"]`). **Le spike
@@ -666,6 +705,13 @@ pgid, horodatage de démarrage (garde anti-réutilisation de PID), référence �
 Goose. La mémoire indépendante reste le **journal** (événements critiques début/fin, D25) ;
 `runs/` n'est qu'un suivi technique jetable.
 
+**Persistance immédiate et garde horodatage (D54/ADR-054)** : `ExecuteurGoose.lancer` appelle le
+callback `sur_metadonnees` juste après `Popen` et `getpgid` — la fenêtre de crash sans identifiant
+durable est réduite au minimum. À la réconciliation, l'identité d'un processus n'est présumée
+établie que si `pid` et `pgid` correspondent **et** si le démarrage réel (`lstart` de `ps`,
+`LC_ALL=C`) tombe dans la fenêtre `debut ± 120 s` (`TOLERANCE_HORODATAGE_S`) — jamais de signal
+sur la seule foi d'un PID potentiellement réutilisé.
+
 ### 8.3 Bornes de durée et délais gracieux (C5 — validées par G2)
 
 Valeurs du produit (aucune n'est enterrée dans le code — configuration `factory.execution`, §5.3) :
@@ -678,7 +724,8 @@ Valeurs du produit (aucune n'est enterrée dans le code — configuration `facto
 Une exécution sans terme — processus vivant au-delà de la borne, sans achèvement — est classée
 **erreur technique** (§8.1/D25) : escalade d'arrêt, rejeu de l'étape entière (§8.4), aucune reprise
 à mi-parcours, aucun état partiel sauvé (protections §11.3 applicables). La borne n'est pas un
-compteur de tentatives (§8.2 inchangé).
+compteur de tentatives (§8.2 inchangé). La terminaison consécutive à la borne est une **fin
+forcée** (`forcee=True` → `TypeFinExecution.FORCEE`, D53).
 
 **Spike G2 (22 décembre 2026)** : SIGTERM au groupe → mort en 0,02 s (escalade gracieuse, SIGKILL
 jamais nécessaire) — les valeurs 7200 s / 60 s (O4) sont validées et conservées. Le flux
@@ -696,6 +743,20 @@ D12/§8.5 — la Software Factory ne met fin à aucun processus hors de ces acti
 journaux**, sans identité d'acteur (D16). Ces mécanismes donnent fin assurée aux attentes « après
 terminaison normale d'une Recipe en cours » (§3.5, §3.6, §4.5).
 
+**Canal d'arrêt effectif (D53/ADR-053)** : le signal `arret` du workflow est traduit en
+**annulation de l'activité** `run_recipe` (lancée par `workflow.start_activity` avec
+`heartbeat_timeout` 10 s et `cancellation_type = WAIT_CANCELLATION_COMPLETED`) ; Temporal ne
+délivre l'annulation qu'en réponse aux heartbeats que l'activité bat toutes les 0,5 s. Sur
+annulation : `executeur.arreter(handle)` applique l'escalade réelle sur le groupe, la terminaison
+est **confirmée** (thread d'exécution terminé, journal de fin `forcée` avec crans) avant que
+l'annulation ne soit propagée ; le workflow, qui a consommé le signal une seule fois, rejoue
+ensuite l'étape exactement une fois. Le handle reste joignable pendant toute la surveillance
+(`threading.Lock`, objet `_ArretEnCours` : demande, crans, événement de fin d'escalade) ;
+`arreter` est idempotent et sans effet si le processus est déjà terminé (`poll()`). L'escalade
+SIGTERM → grâce → SIGKILL n'est exécutée qu'une fois ; la surveillance qui constate la demande
+attend les crans et classe la fin en échec technique forcé (motif « interruption par arrêt (§8.5)
+— crans », D16).
+
 ### 8.5 Réconciliation au redémarrage (§8.5 — mécanisme diffré)
 
 Au démarrage de l'application fabrique ou d'un worker : pour chaque `runs/*.json` sans événement de
@@ -703,6 +764,34 @@ fin au journal — processus encore vivant (pid + garde horodatage) → neutrali
 complète, tracée ; processus mort → clôture technique de la run. Puis Temporal reprend ses workflows
 d'après son historique durable (reprise native). Le journal fait foi comme mémoire indépendante
 (D24/D25) ; aucune exécution n'est relancée avant neutralisation des orphelins.
+
+**Mécanisme implémenté (D54/ADR-054, `workflows/reconciliation.py`)** :
+
+- **Déclenchement** : `servir()` exécute `reconcilier_projets(reglages.factory)` **avant** le
+  scanner et le lanceur ; un rapport bloquant (``en_attente`` non vide) lève
+  `ReconciliationBloqueeError` et le service ne démarre pas. L'activité `run_recipe` appelle
+  `assurer_reconcilie(racine, slug, reglages)` au début de son corps (garde mémoïsée par racine
+  résolue sous verrou threading, rejouée tant qu'elle est bloquée ; blocage →
+  `ApplicationError` rejouable). `reinitialiser_reconciliation()` remet l'état mémoïsé (tests) ;
+  Temporal conserve l'historique : le rejeu du worker est couvert par la garde avant toute
+  nouvelle exécution.
+- **Séquence** : lecture stricte du journal (`executions_sans_termine` — journal corrompu →
+  `journal:illisible`, blocage) ; lecture validée de `runs/<run-id>.json` (lien symbolique refusé
+  §11.3, absent/illisible → identité non établie) ; inspection du groupe via
+  `ps -axo pid=,pgid=,lstart=,command=` (`LC_ALL=C` — macOS sans `/proc` ; primitives injectables
+  `InspecteurProcessus` pour les tests Tier 1) ; garde anti-réutilisation (pid/pgid cohérents +
+  `lstart` dans `debut ± 120 s`).
+- **Décisions** : groupe absent → clôture technique `anormale` sans signal ; leader vérifié ou
+  descendants orphelins du groupe → escalade complète (SIGTERM → grâce C5 → SIGKILL), sondage
+  jusqu'à groupe vide, clôture `forcée` avec crans ; leader hors fenêtre (PID réutilisé) → aucun
+  signal, clôture `anormale` + résolution « PID réutilisé » ; exécuteur sans processus (factice)
+  → clôture sans signal ; identité non établie (runs absent/illisible/symlink, `pid`/`pgid`
+  absents, vivant après SIGKILL) → **blocage sûr** : constat D31 `reconciliation:<run-id>`
+  (catégorie existante `ERREURS_TECHNIQUES_FONCTIONNELLES`, aucune catégorie neuve), run laissé
+  ouvert, aucun signal arbitraire.
+- **Clôture** : événement critique de fin (`issue`, `resolution`, `pid`/`pgid`, `escalade`),
+  suivi `runs/` mis à jour, constat éventuel résolu par la réconciliation elle-même — la boucle
+  de résolution du scanner ignore le préfixe réservé `PREFIXE_CONSTAT_RECONCILIATION`.
 
 ## 9. Recipes — stock atelier, agencement interne et empreintes (→ D42, amendé D46)
 
@@ -908,8 +997,8 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 861 tests passés + 1 skip documenté (862 collectés ; 34 modules de tests),
-  `ruff check src tests scripts` et `mypy src` (49 fichiers) propres.
+- **État 0.2.0** : 894 tests passés + 1 skip documenté (895 collectés ; 36 modules de tests),
+  `ruff check src tests scripts` et `mypy src` (50 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
   défauts + projets (`tests/test_configuration_v2.py`), routage du succès `test` et repli
@@ -942,6 +1031,20 @@ auparavant définies mais non consommées).
   divergent / porte d'une autre étape refusée sans signal ni journal, affichage conditionnel
   (`tests/test_web_usine.py`) ; approbation orpheline sans effet puis porte réelle sur serveur
   Temporal réel (`tests/test_temporal_integration.py`, `tests/test_reprises_integration.py`).
+- **Arrêt effectif (D53/ADR-053)** : faux binaire Goose en sous-processus réel — arrêt pendant la
+  surveillance (thread) tue le leader et son descendant avant la borne, récalcitrant escaladé
+  jusqu'à SIGKILL, processus déjà terminé (no-op), aucun fichier écrit après l'arrêt
+  (`tests/test_arret_effectif.py`) ; annulation d'activité → `arreter` + confirmation de la fin
+  forcée avant propagation, course « annulation avant publication du handle » rattrapée par le
+  thread ; configuration `start_activity` (heartbeat 10 s, `WAIT_CANCELLATION_COMPLETED`) et
+  rejeu unique (`tests/test_workflows_feature.py`) ; handle joignable pendant la surveillance,
+  idempotence, `forcee` (`tests/test_executeur_goose.py`).
+- **Réconciliation des orphelins (D54/ADR-054)** : inspecteur de processus injecté — clôture sans
+  signal, escalade complète (SIGTERM puis SIGKILL) avec clôture forcée, descendants orphelins
+  sans leader, PID réutilisé (aucun signal), blocage sûr avec constat D31 et résolution à la
+  clôture, `runs` absent/illisible/symlink, journal illisible, garde mémoïsée et réinitialisée,
+  `run_recipe` refusé tant que la réconciliation est bloquée, `servir()` qui refuse de démarrer,
+  scanner qui ne résout pas les constats `reconciliation:` (`tests/test_reconciliation.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -973,8 +1076,8 @@ auparavant définies mais non consommées).
 | Résolution des références, vérification d'empreinte, politique de sélection fine (§6.1/§6.2 — D29) | §9 (amendé D46 : stock atelier) | D42 / D46 |
 | Agencement interne du dossier `recipes/` (D37 pt 7) | §9.1 — pas de registre distinct | D42 |
 | Valeur et configurabilité de la borne de durée (§8.5 — C5) | §8.3 (validée par G2) | D43 |
-| Choix des signaux, suivi technique des processus dans `.orchestrator/` (§8.5) | §8.2, §8.4 — groupe de processus, `runs/`, escalade SIGTERM→SIGKILL | D43 |
-| Mécanisme de réconciliation au redémarrage (§8.5) | §8.5 — journal-mémoire, garde anti-réutilisation de PID | D43 |
+| Choix des signaux, suivi technique des processus dans `.orchestrator/` (§8.5) | §8.2, §8.4 — groupe de processus, `runs/`, escalade SIGTERM→SIGKILL, annulation d'activité (D53) | D43 / D53 |
+| Mécanisme de réconciliation au redémarrage (§8.5) | §8.5 — journal-mémoire, garde anti-réutilisation de PID, blocage sûr, garde avant toute Recipe | D43 / D54 |
 | Limites de ressources entre projets (§8.5 — G6) | §12 | D44 |
 | Évolution du schéma `project.yaml` pour la V2 (§9.1 — D34) | §4.3 — aucune évolution, contrat V1 repris tel quel | D44 (constat) |
 | Contrôle d'exécution du gel des exigences (§9.4 — D23) | §4.2 — photographie gelée au journal, détection + restauration | D41 |
@@ -1009,7 +1112,14 @@ des critères, configuration `controles`/`appreciations`, journal structuré et 
 humaine — spécification rév. 0.28) ; **D52/ADR-052** — §7.1, §7.2, §7.3 et §7.4 complétés (portes
 humaines identifiées par étape et par run : `PorteHumaine`, query `porte_humaine`, `gate_id` dans
 les signaux, décisions orphelines rejetées et consignées, ordres globaux inchangés, interface
-conditionnelle — spécification rév. 0.29).
+conditionnelle — spécification rév. 0.29) ; **D53/ADR-053** — §7.1, §7.2, §7.3, §7.4, §8.1 et
+§8.4 complétés (arrêt effectif par annulation d'activité : `start_activity` + heartbeat,
+`CancelledError` → `arreter(handle)` + confirmation avant propagation, rejeu unique, handle
+conservé pendant la surveillance, `forcee` — spécification rév. 0.30) ; **D54/ADR-054** — §7.1,
+§7.2, §7.3, §7.4, §8.1, §8.2, §8.5, §13 et §14 complétés (réconciliation des orphelins au
+démarrage : lecture stricte du journal, `runs/` validé, inspection `ps`, garde horodatage ±120 s,
+blocage sûr, garde mémoïsée dans `run_recipe`, persistance immédiate des métadonnées —
+spécification rév. 0.31).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -1047,6 +1157,12 @@ conditionnelle — spécification rév. 0.29).
    spécification rév. 0.28. **D52/ADR-052** — portes humaines identifiées par étape et par run
    (`PorteHumaine`, query `porte_humaine`, `gate_id` dans les signaux, décisions orphelines
    rejetées et consignées, interface conditionnelle, P1-05 clos) ; spécification rév. 0.29.
+   **D53/ADR-053** — arrêt effectif d'une exécution Goose (annulation d'activité + heartbeat,
+   handle conservé pendant la surveillance, escalade réelle et terminaison confirmée avant rejeu
+   unique, fin forcée — P0-01 clos) ; spécification rév. 0.30. **D54/ADR-054** — réconciliation
+   des orphelins au démarrage et garde avant toute nouvelle Recipe (inspection `ps`, garde
+   horodatage ±120 s, blocage sûr, persistance immédiate des métadonnées — P0-02 clos) ;
+   spécification rév. 0.31.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran

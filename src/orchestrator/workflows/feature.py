@@ -16,13 +16,16 @@ routage (§3.3/§8.4) précède les portes humaines qui ne s'ouvrent que sur ré
 valide (« mixte : contrôles automatiques **précèdent** l'approbation humaine ») ;
 erreur technique → rejeu Temporal dans l'étape (interdiction 5).
 ``delivery`` approvisionné → signal d'approbation humaine → ``MoveFolder(completed)``
-**précède la clôture** (D17/§7.4). Annulation (§4.5/D22) : terminaison normale d'une
-Recipe en cours, puis ``MoveFolder(cancelled)`` et clôture — l'arrêt global est levé si
-la fonctionnalité était en ``blocked``.
+**précède la clôture** (D17/§7.4). Annulation (§4.5/D22) : la Recipe en cours va à son
+terme, puis ``MoveFolder(cancelled)`` et clôture — l'arrêt global est levé si la
+fonctionnalité était en ``blocked``. Arrêt (§8.5/D53) : annulation de l'activité
+``run_recipe`` en cours (heartbeat — escalade réelle du groupe de processus et
+terminaison confirmée), puis rejeu unique de l'étape.
 """
 
 from __future__ import annotations
 
+import contextlib
 from datetime import timedelta
 from typing import Any
 
@@ -50,6 +53,11 @@ _REESSAI_TECHNIQUE = RetryPolicy(
 )
 
 _TIMEOUT_COURT = timedelta(seconds=60)
+
+#: Heartbeat de l'activité ``run_recipe`` (D53/ADR-053) — canal d'arrêt §8.5 : Temporal
+#: ne délivre la demande d'annulation d'une activité en cours qu'en réponse à ses
+#: heartbeats ; l'activité bat toutes les 0,5 s (``activites.INTERVALLE_HEARTBEAT_S``).
+_HEARTBEAT_RECIPE = timedelta(seconds=10)
 
 
 @workflow.defn
@@ -195,14 +203,35 @@ class FeatureWorkflow:
             # ou une étape automatique) : sans effet, consignées rejetées.
             await self._consigner_rejets(slug, nom, self._decisions_hors_porte())
 
-            resultat = await workflow.execute_activity(
+            # D53/ADR-053 — l'activité est lancée sans être attendue en ligne : le
+            # signal d'arrêt §8.5 peut l'annuler en cours d'exécution (heartbeat).
+            tache_recipe = workflow.start_activity(
                 run_recipe,
                 args=[slug, nom, position.value],  # multi-paramètres — forme SDK (§8.1)
                 start_to_close_timeout=timedelta(seconds=entree.borne_execution_s),
+                heartbeat_timeout=_HEARTBEAT_RECIPE,
                 retry_policy=_REESSAI_TECHNIQUE,  # rejeu technique dans l'étape (§8.1/§8.3)
+                cancellation_type=(
+                    workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED
+                ),
             )
+            def _recipe_terminee_ou_arret(tache: Any = tache_recipe) -> bool:
+                # Défaut lié à l'itération courante (pas de capture de boucle).
+                return bool(tache.done()) or self._arret
 
-            if self._arret:  # §8.5 — terminaison normale de la Recipe en cours, puis rejeu
+            await workflow.wait_condition(_recipe_terminee_ou_arret)
+            if self._arret and not tache_recipe.done():
+                # §8.5/D53 — arrêt effectif : annulation de l'activité (escalade réelle
+                # sur le groupe de processus) ; la confirmation (WAIT_CANCELLATION_
+                # COMPLETED : processus terminé et consigné) est attendue avant le rejeu.
+                self._arret = False  # signal consommé — un seul rejeu, jamais en boucle
+                tache_recipe.cancel()
+                with contextlib.suppress(BaseException):  # confirmation ou fin en erreur
+                    await tache_recipe
+                continue
+
+            resultat = await tache_recipe
+            if self._arret:  # signal arrivé avec la fin de la Recipe — consommé, rejeu
                 self._arret = False
                 continue
 

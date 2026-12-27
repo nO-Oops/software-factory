@@ -8,7 +8,10 @@ exécutions » (§12/D25) et dans ``runs/<run-id>.json`` (suivi technique jetabl
 
 from __future__ import annotations
 
+import os
+import tempfile
 import uuid
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -90,6 +93,27 @@ class ExecutionTask(BaseModel):
     def vers_runs_json(self) -> str:
         """JSON canonique pour ``runs/<run-id>.json`` — écriture atomique (§11.3)."""
         return self.model_dump_json(indent=2)
+
+
+def ecrire_suivi_run(racine: Path, tache: ExecutionTask) -> None:
+    """``runs/<run-id>.json`` — suivi technique jetable (§8.2/D43) ; écriture atomique
+    (temporaire + fsync + ``os.replace``, protections §11.3). La mémoire indépendante
+    demeure le journal (événements critiques D25) ; ``runs/`` n'est qu'un suivi.
+
+    Partagé par l'activité ``run_recipe`` et la réconciliation au redémarrage (D54)."""
+    dossier = racine / ".orchestrator" / "runs"
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = dossier / f"{tache.run_id}.json"
+    descriptor, temporaire = tempfile.mkstemp(dir=str(dossier), prefix=".run-", suffix=".json")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as flux:
+            flux.write(tache.vers_runs_json())
+            flux.flush()
+            os.fsync(flux.fileno())
+        os.replace(temporaire, chemin)
+    except BaseException:
+        Path(temporaire).unlink(missing_ok=True)
+        raise
 
 
 def nouvelle_tache(

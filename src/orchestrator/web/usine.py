@@ -716,9 +716,10 @@ async def refus(
 
 @router.post("/usine/{slug}/{nom}/arret")
 async def arret(request: Request, slug: str, nom: str) -> RedirectResponse:
-    """§8.5 — bouton d'arrêt : signal au workflow ; l'exécution en cours se termine
-    normalement puis l'étape est rejouée (§8.3). Retour d'escalade = bandeau honnête
-    (délévré / non délivré)."""
+    """§8.5/D53 — bouton d'arrêt : signal au workflow ; l'activité en cours est
+    annulée (escalade réelle sur le groupe de processus, crans consignés), la
+    terminaison est confirmée puis l'étape est rejouée (§8.3). Retour d'escalade =
+    bandeau honnête (délivré / non délivré)."""
 
     def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
         """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
@@ -732,8 +733,9 @@ async def arret(request: Request, slug: str, nom: str) -> RedirectResponse:
             f"« {nom} » — aucun workflow ouvert, rien à arrêter (§6.3 d).", erreur=True
         )
     return _retour_projet(
-        f"arrêt demandé pour « {nom} » — l'exécution se termine normalement puis "
-        "l'étape est rejouée (§8.5)."
+        f"arrêt demandé pour « {nom} » — l'exécution en cours est interrompue par "
+        "escalade (SIGTERM puis SIGKILL sur le groupe, §8.5/D53) ; l'étape est rejouée "
+        "une fois la terminaison confirmée."
     )
 
 

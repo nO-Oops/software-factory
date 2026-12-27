@@ -20,8 +20,13 @@ Cycle de vie (conception §8.2/§8.4) : lancement en **groupe de processus dédi
 (``start_new_session``), terminaison par ``killpg`` (arbre complet, Subrecipes
 comprises — §6.2/D25) ; escalade SIGTERM au groupe → grace bornée
 (``grace_period_s``, C5) → SIGKILL ; chaque cran est tracé dans le motif du
-résultat (D16 — sans identité d'acteur). La réconciliation au redémarrage (§8.5)
-est un mécanisme diffré — il n'appartient pas à E10.7.
+résultat (D16 — sans identité d'acteur).
+
+Arrêt effectif (§8.5/D53, audit P0-01) : le handle reste accessible dans l'état
+``_en_cours`` **pendant toute la surveillance** (accès protégé par un verrou) ;
+``arreter`` déclenche l'escalade réelle sur le groupe même en pleine surveillance,
+est idempotent et sans effet si le processus est déjà terminé. La réconciliation
+au redémarrage (§8.5, D54/ADR-054) vit dans ``workflows/reconciliation.py``.
 """
 
 from __future__ import annotations
@@ -31,9 +36,11 @@ import re
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +93,18 @@ class _Execution:
     grace_period_s: int
     sortie: Path  # capture temporisée — stdout stream-json (bannière filtrée, O3)
     erreurs: Path  # capture temporisée — stderr (tail consigné au motif, D25)
+
+
+@dataclass
+class _ArretEnCours:
+    """Suivi d'un arrêt demandé (§8.5/D53) — ``demande`` est posé sous verrou avant
+    tout signal ; ``crans`` est renseigné à la fin de l'escalade, juste avant de
+    lever ``termine`` : la surveillance qui constate la demande attend toujours les
+    crans avant de classer la terminaison."""
+
+    demande: bool = False
+    crans: str | None = None
+    termine: threading.Event = field(default_factory=threading.Event)
 
 
 def resoudre_reference(reference: str, racine_recettes: Path) -> tuple[Path, str]:
@@ -205,11 +224,18 @@ class ExeciteurGoose:
     nom = "goose"
 
     def __init__(self) -> None:
+        # Accès protégé : la surveillance s'exécute dans un thread d'activité et
+        # l'arrêt peut être demandé depuis un autre thread (D53/ADR-053).
+        self._verrou = threading.Lock()
         self._en_cours: dict[str, _Execution] = {}
-        self._arretes: dict[str, str] = {}  # handle → crans de l'escalade (§8.4)
+        self._arrets: dict[str, _ArretEnCours] = {}
 
     def lancer(
-        self, reference: str, dossier_fonctionnalite: Path, parametres: dict[str, str]
+        self,
+        reference: str,
+        dossier_fonctionnalite: Path,
+        parametres: dict[str, str],
+        sur_metadonnees: Callable[[dict[str, Any]], None] | None = None,
     ) -> str:
         brut_stock = parametres.get("racine_recettes")
         if not brut_stock:
@@ -254,7 +280,7 @@ class ExeciteurGoose:
             os.close(descriptor_erreurs)
 
         handle = f"goose-{uuid.uuid4()}"
-        self._en_cours[handle] = _Execution(
+        execution = _Execution(
             processus=processus,
             pid=processus.pid,
             pgid=os.getpgid(processus.pid),  # garde §8.2 — anti-réutilisation de PID
@@ -265,36 +291,46 @@ class ExeciteurGoose:
             sortie=Path(nom_sortie),
             erreurs=Path(nom_erreurs),
         )
+        # D53 — le handle reste dans ``_en_cours`` pendant toute la surveillance : il
+        # est donc joignable par ``arreter`` même en pleine exécution.
+        with self._verrou:
+            self._en_cours[handle] = execution
+        if sur_metadonnees is not None:
+            # D54 — fenêtre Popen → persistance réduite : le suivi est écrit aussitôt.
+            sur_metadonnees(self._metadonnees_execution(execution))
         return handle
 
     def surveiller(self, handle: str) -> ResultatExecution:
-        execution = self._en_cours.pop(handle, None)
+        with self._verrou:
+            execution = self._en_cours.get(handle)
         if execution is None:
             return ResultatExecution(
                 succes=False, nature=NATURE_TECHNIQUE, motif="handle inconnu ou déjà résolu"
             )
-        crans_arret = self._arretes.pop(handle, None)
-        if crans_arret is not None:  # arrêt demandé avant résolution (§8.5)
-            return ResultatExecution(
-                succes=False,
-                nature=NATURE_TECHNIQUE,
-                motif=f"interruption par arrêt (§8.5) — {crans_arret}",
-            )
         try:
             code = execution.processus.wait(timeout=execution.borne_execution_s)
         except subprocess.TimeoutExpired:
+            arret = self._arret_actif(handle)
+            if arret is not None:  # arrêt demandé pendant l'attente (§8.5/D53)
+                return self._resolution_arret(handle, execution, arret)
             # §8.3 — exécution sans terme : erreur technique + escalade d'arrêt (§8.4).
             crans = self._escalader(execution)
             self._nettoyer(execution)
+            self._retirer(handle)
             return ResultatExecution(
                 succes=False,
                 nature=NATURE_TECHNIQUE,
                 motif=(
                     f"borne de durée dépassée ({execution.borne_execution_s} s) — {crans}"
                 ),
+                forcee=True,
             )
+        arret = self._arret_actif(handle)
+        if arret is not None:  # arrêt demandé — terminaison forcée tracée (§8.5/D53)
+            return self._resolution_arret(handle, execution, arret)
         motif_stderr = _tail_stderr(execution.erreurs)  # avant nettoyage des captures
         self._nettoyer(execution)
+        self._retirer(handle)
 
         if code == 0:
             return ResultatExecution(succes=True)
@@ -328,25 +364,69 @@ class ExeciteurGoose:
     def arreter(self, handle: str) -> None:
         """§8.4/§8.5 — terminaison assurée : escalade gracieuse → forcée sur le
         groupe. Chaque cran est tracé dans le motif du résultat (D16 — sans identité
-        d'acteur). Idempotent ; un handle inconnu est un no-op."""
-        if handle in self._arretes:
-            return  # déjà escaladé — idempotence (§8.5)
-        execution = self._en_cours.get(handle)
-        if execution is None:
-            return  # rien à arrêter (déjà résolu ou jamais lancé) — no-op
-        self._arretes[handle] = self._escalader(execution)
+        d'acteur). Idempotent ; sans effet si le handle est inconnu ou si le
+        processus est déjà terminé ; utilisable pendant toute la surveillance."""
+        with self._verrou:
+            execution = self._en_cours.get(handle)
+            if execution is None:
+                return  # rien à arrêter (déjà résolu ou jamais lancé) — no-op
+            arret = self._arrets.get(handle)
+            if arret is not None and arret.demande:
+                return  # déjà demandé — idempotence (§8.5)
+            if execution.processus.poll() is not None:
+                return  # processus déjà terminé — l'arrêt est sans objet (D53)
+            arret = self._arrets[handle] = _ArretEnCours(demande=True)
+        crans = "escalade interrompue avant consignation"
+        try:
+            crans = self._escalader(execution)
+        finally:
+            with self._verrou:
+                arret.crans = crans
+                arret.termine.set()  # crans posés — la surveillance peut classer
 
     def metadonnees(self, handle: str) -> dict[str, Any]:
         """§8.2 — métadonnées de suivi technique (pid, pgid, version Goose) pour
         ``runs/<run-id>.json`` ; dictionnaire vide si le handle est inconnu."""
-        execution = self._en_cours.get(handle)
+        with self._verrou:
+            execution = self._en_cours.get(handle)
         if execution is None:
             return {}
+        return self._metadonnees_execution(execution)
+
+    @staticmethod
+    def _metadonnees_execution(execution: _Execution) -> dict[str, Any]:
         return {
             "pid": execution.pid,
             "pgid": execution.pgid,
             "goose_version": execution.goose_version,
         }
+
+    def _arret_actif(self, handle: str) -> _ArretEnCours | None:
+        with self._verrou:
+            arret = self._arrets.get(handle)
+        return arret if arret is not None and arret.demande else None
+
+    def _resolution_arret(
+        self, handle: str, execution: _Execution, arret: _ArretEnCours
+    ) -> ResultatExecution:
+        """Terminaison par arrêt demandé (§8.5/D53) — attend la fin de l'escalade
+        (bornée) pour porter les crans dans le motif, nettoie et résout le handle."""
+        arret.termine.wait()
+        crans = arret.crans or "escalade non consignée"
+        self._nettoyer(execution)
+        self._retirer(handle)
+        return ResultatExecution(
+            succes=False,
+            nature=NATURE_TECHNIQUE,
+            motif=f"interruption par arrêt (§8.5) — {crans}",
+            forcee=True,
+        )
+
+    def _retirer(self, handle: str) -> None:
+        """Libère le handle une fois la surveillance résolue (suivi et arrêt)."""
+        with self._verrou:
+            self._en_cours.pop(handle, None)
+            self._arrets.pop(handle, None)
 
     def _escalader(self, execution: _Execution) -> str:
         """§8.4 — SIGTERM au groupe → grace bornée (C5) → SIGKILL ; crans tracés
