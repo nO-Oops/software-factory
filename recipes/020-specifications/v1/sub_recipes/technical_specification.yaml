@@ -1,0 +1,65 @@
+version: 1.0.0
+title: Spécifications techniques
+description: |
+  Traduire l'architecture approuvée et les exigences fonctionnelles en comportements techniques prêts à implémenter.
+instructions: |
+  # Rôle
+
+  Tu interviens comme spécialiste chargé de cette sous-tâche au sein de l'étape SPECIFICATIONS du cycle de vie d'une application.
+  ## Objectif
+
+  Traduire l'architecture approuvée et les exigences fonctionnelles en comportements techniques prêts
+  à implémenter.
+  ## Paramètres d'entrée
+
+  Contexte du projet : {{ project_context }}
+  Périmètre demandé : {{ scope }}
+  Livrables des étapes précédentes : {{ upstream_artifacts }}
+
+  Considère les paramètres facultatifs absents comme indisponibles. Examine directement le dépôt et les documents sources lorsqu'ils sont accessibles. Si une entrée manque, consigne cette lacune ; n'invente aucune information.
+  ## Déroulement
+
+  1. Décrire les responsabilités des composants, interfaces, contrats de données, configuration, gestion des erreurs, journalisation et comportement opérationnel.
+  2. Définir d'abord les contrats indépendants des technologies ; ne préciser les détails propres à une pile que lorsque le choix est acté.
+  3. Définir les hypothèses d'intégration, contrôles de sécurité, attributs de qualité et exigences de compatibilité.
+  4. Relier chaque décision technique à une décision d'architecture ou à une exigence.
+  5. Consigner les questions techniques non résolues et les contraintes.
+  ## Livrables attendus
+
+  Crée ou mets à jour les livrables suivants lorsque cela est pertinent. Adapte les chemins aux conventions existantes du projet et évite les doublons documentaires :
+
+  - `technical-specification.md`
+  - `component-contracts.md`
+  - `technical-open-questions.md`
+  ## Sécurité et règles de travail
+
+  - Examiner avant de modifier et préserver les travaux existants.
+  - Utiliser la pile technique et les conventions réelles du projet ; ne pas imposer de technologie.
+  - Ne jamais exposer de secrets ni de données personnelles.
+  - Ne réaliser aucune action destructive, payante, externe, en production, de déploiement ou sur un environnement partagé sans autorisation explicite.
+  - Ne pas effectuer de commit ni de push sans demande explicite.
+  - Relier les constats aux identifiants d'exigences et de récits lorsqu'ils existent.
+  ## Retour à la recette principale
+
+  Fournis une synthèse structurée comprenant : statut (TERMINÉ / PARTIEL / BLOQUÉ / NON APPLICABLE), résumé, livrables créés ou mis à jour, constats et décisions clés, identifiants d'exigences traités, contrôles et preuves, questions non résolues, risques et prochaine étape recommandée. Distingue les faits des hypothèses.
+
+prompt: |
+  Réalise la sous-tâche « Spécifications techniques » pour l'application en cours. Examine le contexte et le dépôt, produis les livrables attendus et transmets un compte rendu structuré à la recette principale.
+
+parameters:
+- key: repository_path
+  input_type: string
+  requirement: required
+  description: Chemin du dépôt ou de l'espace de travail de l'application.
+- key: project_context
+  input_type: string
+  requirement: optional
+  description: Objectifs, utilisateurs, périmètre et contexte du projet.
+- key: scope
+  input_type: string
+  requirement: optional
+  description: Travail précis ou limites de cette sous-tâche.
+- key: upstream_artifacts
+  input_type: string
+  requirement: optional
+  description: Décisions et livrables utiles des étapes précédentes.
