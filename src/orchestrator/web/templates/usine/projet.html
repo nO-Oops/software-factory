@@ -15,6 +15,16 @@
     <a href="/usine"
        class="rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-sm font-medium text-gris shadow-sm transition hover:border-accent hover:text-accent">← Usine</a>
     <h1 class="text-2xl font-bold tracking-tight">{{ slug }}</h1>
+    {#- E11-F04 — accès à l'observabilité des exécutions (liste + fiches de synthèse) -#}
+    <a href="/usine/{{ slug }}/executions"
+       title="Historique et fiches des exécutions"
+       class="inline-flex items-center gap-1.5 rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-xs font-semibold text-accent shadow-sm transition hover:border-accent">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.75" class="h-4 w-4 shrink-0" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+      </svg>
+      Exécutions
+    </a>
   </div>
   <a href="/usine/{{ slug }}/modifier"
      title="Modifier le projet « {{ slug }} »"

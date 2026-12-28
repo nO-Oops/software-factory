@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{#- E11-F04 — Historique des exécutions du projet (lecture seule, zéro JavaScript).
+    Tri : plus récents d'abord ; pagination selon ARB-11/ADR-074. La purge
+    paresseuse des journaux expirés est déclenchée à chaque consultation
+    (ARB-02/ADR-066) et son résultat est annoncé honnêtement. -#}
+{% block titre %}{{ slug }} — exécutions{% endblock %}
+{% block contenu %}
+
+<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="/usine/{{ slug }}/journal"
+       class="rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-sm font-medium text-gris shadow-sm transition hover:border-accent hover:text-accent">← Projet</a>
+    <h1 class="text-2xl font-bold tracking-tight">Exécutions — {{ slug }}</h1>
+  </div>
+  <p class="text-xs italic text-gris">Données relevées le {{ releve_le }} (UTC) — rafraîchir le navigateur pour actualiser.</p>
+</div>
+
+{% include "_messages.html" %}
+
+{% if purges %}
+<p class="mb-4 rounded-xl border border-ligne bg-fond px-4 py-2.5 text-sm text-gris">
+  Purge paresseuse à la lecture : {{ purges }} capture{{ "s" if purges > 1 }} expirée{{ "s" if purges > 1 }} supprimée{{ "s" if purges > 1 }} (rétention conforme à l'ADR-066).
+</p>
+{% endif %}
+{% if journal_motif %}
+<p class="mb-4 rounded-xl border border-orange/25 bg-orange-doux px-4 py-2.5 text-sm font-medium text-orange">
+  {{ journal_motif }} — la liste des runs reste fidèle au suivi technique ; les succès/motifs proviennent du journal.
+</p>
+{% endif %}
+
+{% if resumes %}
+<div class="overflow-hidden rounded-xl border border-ligne shadow-sm">
+  <table class="w-full text-sm">
+    <thead>
+      <tr class="border-b border-ligne bg-fond text-left">
+        <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Début (UTC)</th>
+        <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Fonctionnalité</th>
+        <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Étape</th>
+        <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Issue</th>
+        <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Durée</th>
+        <th class="px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-gris">Motif</th>
+        <th class="px-3 py-2.5"></th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-ligne">
+      {% for run in resumes %}
+      <tr class="align-top transition-colors odd:bg-carte even:bg-fond/50 hover:bg-accent-doux/40">
+        {% if run.illisible %}
+        <td colspan="6" class="px-3 py-2.5">
+          <code class="font-mono text-xs text-gris">{{ run.run_id }}</code> —
+          <span class="font-medium text-orange">{{ run.illisible }}</span>
+          (suivi technique corrompu : motif rendu tel quel, jamais de synthèse inventée).
+        </td>
+        <td class="px-3 py-2.5"></td>
+        {% else %}
+        <td class="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-gris">{{ run.debut or "—" }}</td>
+        <td class="px-3 py-2.5 font-medium">{{ run.fonctionnalite or "—" }}</td>
+        <td class="px-3 py-2.5"><span class="rounded-full bg-fond px-2 py-0.5 text-xs">{{ run.etape or "—" }}</span></td>
+        <td class="px-3 py-2.5">
+          {% if run.succes %}
+          <span class="rounded-full bg-vert-doux px-2 py-0.5 text-xs font-medium text-vert">réussite</span>
+          {% elif run.succes is none %}
+          <span class="rounded-full bg-fond px-2 py-0.5 text-xs text-gris">inconnue</span>
+          {% else %}
+          <span class="rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-medium text-rouge">échec</span>
+          {% endif %}
+          {% if run.type_terminaison %}
+          <span class="ml-1 rounded-full bg-fond px-2 py-0.5 text-xs text-gris">{{ run.type_terminaison }}</span>
+          {% endif %}
+        </td>
+        <td class="whitespace-nowrap px-3 py-2.5 text-gris">{{ formater_duree(run.duree_s) }}</td>
+        <td class="max-w-xs truncate px-3 py-2.5 text-xs text-gris" title="{{ run.motif or '' }}">{{ run.motif or "—" }}</td>
+        <td class="whitespace-nowrap px-3 py-2.5">
+          <a href="/usine/{{ slug }}/executions/{{ run.run_id }}"
+             class="rounded-lg border border-ligne bg-carte px-2.5 py-1 text-xs font-semibold text-accent shadow-sm transition hover:border-accent">Fiche</a>
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if nb_pages > 1 %}
+<nav class="mt-4 flex items-center justify-between text-sm" aria-label="Pagination des exécutions">
+  {% if page > 1 %}
+  <a href="?page={{ page - 1 }}" class="rounded-lg border border-ligne bg-carte px-3 py-1.5 font-medium text-accent shadow-sm transition hover:border-accent">← Précédent</a>
+  {% else %}<span></span>{% endif %}
+  <span class="text-gris">Page {{ page }} / {{ nb_pages }} — {{ nb_total }} exécution{{ "s" if nb_total > 1 }} au total</span>
+  {% if page < nb_pages %}
+  <a href="?page={{ page + 1 }}" class="rounded-lg border border-ligne bg-carte px-3 py-1.5 font-medium text-accent shadow-sm transition hover:border-accent">Suivant →</a>
+  {% else %}<span></span>{% endif %}
+</nav>
+{% endif %}
+
+{% else %}
+<p class="rounded-xl border border-ligne bg-carte px-4 py-8 text-center text-sm text-gris">
+  Aucune exécution consignée pour ce projet pour l'instant — le suivi technique
+  <code class="font-mono text-xs">.orchestrator/runs/</code> est vide ou absent.
+</p>
+{% endif %}
+
+{% endblock %}

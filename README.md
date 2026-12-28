@@ -24,6 +24,9 @@ src/orchestrator/
 │   ├── pilotage.py     Routeur E11 /usine/configuration : console de configuration
 │   │                   centralisée (E11-F08 — application immédiate D27, confirmation
 │   │                   des paramètres sensibles D29, historique consultatif D28)
+│   ├── executions.py   Routeur E11 /usine/<slug>/executions : observabilité des
+│   │                   exécutions (E11-F04 — liste paginée, fiche de synthèse,
+│   │                   journaux techniques persistants masqués et purgés à la lecture)
 │   ├── tailwind/       Outillage de compilation Tailwind (build local — jamais à l'exécution)
 │   └── static/         Assets vendorisés : tailwind.css, app.css (crochets), htmx.min.js
 ├── features/     Domaine E10 : positions sous states/ (D45), contrat feature.yaml (§9.4),
@@ -40,9 +43,10 @@ src/orchestrator/
 ├── filesystem/   Repository YAML V1 : atomique, verrouillé, confiné (§11.3)
 └── pilote/       E11 pilotage opérationnel (additif — conception validée 2026-12-28,
                   ADR-065…ADR-076) : console de configuration (F08), référentiel
-                  qualité strict (F05 — socle commun + snapshots + porte §9.5) ;
-                  lots suivants F04…F01 à venir (pas de base de données,
-                  filesystem autoritaire)
+                  qualité strict (F05 — socle commun + snapshots + porte §9.5),
+                  observabilité des exécutions (F04 — logs persistants, fiches de
+                  synthèse, purge paresseuse) ; lots suivants F06…F01 à venir
+                  (pas de base de données, filesystem autoritaire)
 ```
 
 ## Arbre d'un projet géré et stock atelier de Recipes
@@ -99,7 +103,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (1039 tests + 1 skip documenté)
+pytest -q                          # suite complète (1074 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 

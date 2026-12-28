@@ -9,6 +9,26 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — lot 3 : observabilité des exécutions (E11-F04)**. Les journaux techniques
+  cessent d'être éphémères : l'exécuteur Goose dépose désormais ses captures dans
+  ``<projet>/.orchestrator/logs/<run_id>-{sortie,erreurs}.log`` quand ``run_recipe``
+  lui transmet ``dossier_logs`` + ``run_id`` (clés supplémentaires du contrat §8.1 —
+  le factice les ignore, protocole inchangé) ; elles survivent à la terminaison du
+  processus (REC-009), avec repli éphémère honnête et tracé si la destination est
+  impossible ou le ``run_id`` non conforme (traversée refusée, §11.3). Nouveau module
+  ``orchestrator/pilote/executions.py`` : liste des runs triée par récence avec
+  jointure du journal (succès/motifs), suivi technique corrompu rendu tel quel
+  (jamais de synthèse inventée), **fiche de synthèse** assemblée (début/fin/durée,
+  terminaison D25, verdicts D51, chronologie des événements du run, livrable §3.1
+  réel — lien symbolique jamais accepté), consultation bornée des captures (pagination
+  ARB-11, filtres stdout/stderr, **masquage conservatif** des secrets évidents REC-012
+  — heuristique assumée, pas un scan exhaustif) et **purge paresseuse** des captures
+  expireées à la lecture (REC-011, ARB-02/ADR-066 — chirurgical : UUID + suffixes
+  connus uniquement, liens et noms tiers intacts, aucun cron). Nouveaux écrans web en
+  lecture seule (zéro JavaScript) : ``/usine/<slug>/executions`` (liste paginée) et
+  ``/usine/<slug>/executions/<run_id>`` (fiche), liés depuis la fiche projet ; motifs
+  d'absence explicites (factice, échec avant processus, rétention). 35 tests Tier 1
+  dédiés (`tests/test_observabilite_e11.py`) ; suite complète : 1074 tests verts.
 - **E11 — lot 2 : référentiel qualité strict (E11-F05)**. Socle commun
   `configuration/qualite-commune.yaml` (inventaire minimal ARB-03 :
   `livrable_present`, `exigences_gelees_lisibles`, `empreinte_recipe_verifiee` —

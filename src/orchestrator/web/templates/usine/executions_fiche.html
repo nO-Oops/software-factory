@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{#- E11-F04 — Fiche de synthèse d'une exécution (lecture seule, zéro JavaScript).
+    Assemblage honnête : suivi technique runs/<run-id>.json (§8.2/D43), événements
+    du journal portant ce run_id (D25/D51), livrable §3.1, captures techniques
+    paginées (ARB-11) et masquées (heuristique assumée — ARB-11/ADR-074).
+    Les journaux techniques ne remplacent jamais le journal métier (D25). -#}
+{% block titre %}Exécution {{ fiche.run_id[:8] }}… — {{ slug }}{% endblock %}
+{% block contenu %}
+
+<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="/usine/{{ slug }}/executions"
+       class="rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-sm font-medium text-gris shadow-sm transition hover:border-accent hover:text-accent">← Exécutions</a>
+    <h1 class="text-2xl font-bold tracking-tight">Exécution <code class="font-mono text-xl">{{ fiche.run_id }}</code></h1>
+  </div>
+  <p class="text-xs italic text-gris">Données relevées le {{ fiche.releve_le }} (UTC).</p>
+</div>
+
+{% include "_messages.html" %}
+
+{% if fiche.journal_motif %}
+<p class="mb-4 rounded-xl border border-orange/25 bg-orange-doux px-4 py-2.5 text-sm font-medium text-orange">
+  {{ fiche.journal_motif }} — la synthèse ci-dessous se limite aux sources lisibles.
+</p>
+{% endif %}
+
+{#- Synthèse — faits épinglés au lancement et terminaison consignée (D25) -#}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold">Synthèse</h2>
+  <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+    {% macro ligne(cle, valeur) %}
+    <div class="flex gap-2"><dt class="shrink-0 font-medium text-gris">{{ cle }} :</dt><dd class="min-w-0 break-words">{{ valeur }}</dd></div>
+    {% endmacro %}
+    {{ ligne("Fonctionnalité", fiche.tache.fonctionnalite or "—") }}
+    {{ ligne("Étape", fiche.tache.etape.value) }}
+    {{ ligne("Recipe épinglée", fiche.tache.recipe_reference or "—") }}
+    {{ ligne("Mode de validation", fiche.tache.mode.value) }}
+    {{ ligne("Exécuteur", fiche.tache.executer) }}
+    {{ ligne("Version Goose", fiche.tache.goose_version or "—") }}
+    {{ ligne("PID / PGID", (fiche.tache.pid ~ " / " ~ fiche.tache.pgid) if fiche.tache.pid else "—") }}
+    {{ ligne("Début (UTC)", fiche.tache.debut or "—") }}
+    {{ ligne("Fin (UTC)", fiche.tache.fin or "—") }}
+    {{ ligne("Durée", formater_duree(fiche.duree_s)) }}
+    <div class="flex gap-2"><dt class="shrink-0 font-medium text-gris">Issue :</dt><dd>
+      {% if fiche.issue == "normale" %}
+      <span class="rounded-full bg-vert-doux px-2 py-0.5 text-xs font-medium text-vert">normale</span>
+      {% elif fiche.issue %}
+      <span class="rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-medium text-rouge">{{ fiche.issue }}</span>
+      {% else %}<span class="text-gris">—</span>{% endif %}
+      {% if fiche.succes is not none %}
+      <span class="ml-1 rounded-full {% if fiche.succes %}bg-vert-doux text-vert{% else %}bg-rouge-doux text-rouge{% endif %} px-2 py-0.5 text-xs font-medium">
+        {% if fiche.succes %}Recipe réussie{% else %}Recipe en échec{% endif %}
+      </span>
+      {% endif %}
+    </dd></div>
+    {{ ligne("Empreinte Recipe", fiche.tache.contexte_validation.empreinte_recipe if fiche.tache.contexte_validation and fiche.tache.contexte_validation.empreinte_recipe else "—") }}
+    {{ ligne("Validité déterministe", ("oui" if fiche.deterministe_valide else "non") if fiche.deterministe_valide is not none else "—") }}
+    {% if fiche.referentiel_empreinte %}
+    {{ ligne("Empreinte référentiel qualité", fiche.referentiel_empreinte[:24] ~ "…") }}
+    {% endif %}
+    <div class="flex gap-2"><dt class="shrink-0 font-medium text-gris">Livrable (§3.1) :</dt><dd>
+      {% if fiche.livrable_relpath %}
+      <code class="break-all rounded bg-fond px-1.5 py-0.5 font-mono text-xs">{{ fiche.livrable_relpath }}</code>
+      <span class="ml-1 rounded-full bg-vert-doux px-2 py-0.5 text-xs font-medium text-vert">présent</span>
+      {% else %}
+      <span class="rounded-full bg-fond px-2 py-0.5 text-xs text-gris">absent ou lié par lien symbolique</span>
+      {% endif %}
+    </dd></div>
+  </dl>
+  {% if fiche.motif_resultat %}
+  <p class="mt-3 rounded-lg border border-ligne bg-fond px-3 py-2 text-sm">
+    <span class="font-medium text-gris">Motif consigné :</span> {{ fiche.motif_resultat }}
+  </p>
+  {% endif %}
+</section>
+
+{#- Verdicts D51 — derniers résultats de validation consignés au journal -#}
+{% if fiche.verdicts %}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold">Verdicts de validation (D51)</h2>
+  <div class="mt-3 overflow-hidden rounded-xl border border-ligne">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-ligne bg-fond text-left">
+          <th class="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-gris">Contrôle</th>
+          <th class="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-gris">Verdict</th>
+          <th class="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-gris">Preuve / motif</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-ligne">
+        {% for v in fiche.verdicts %}
+        <tr class="align-top odd:bg-carte even:bg-fond/50">
+          <td class="px-3 py-2"><code class="font-mono text-xs">{{ v.id }}</code><br><span class="text-xs text-gris">{{ v.libelle }}</span></td>
+          <td class="whitespace-nowrap px-3 py-2">
+            {% if v.verdict == "passed" %}<span class="rounded-full bg-vert-doux px-2 py-0.5 text-xs font-medium text-vert">passed</span>
+            {% elif v.verdict == "failed" %}<span class="rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-medium text-rouge">failed</span>
+            {% elif v.verdict == "not_run" %}<span class="rounded-full bg-orange-doux px-2 py-0.5 text-xs font-medium text-orange">not_run</span>
+            {% elif v.verdict == "requires_human" %}<span class="rounded-full bg-accent-doux px-2 py-0.5 text-xs font-medium text-accent">requires_human</span>
+            {% else %}<span class="rounded-full bg-fond px-2 py-0.5 text-xs text-gris">{{ v.verdict }}</span>{% endif %}
+          </td>
+          <td class="max-w-md px-3 py-2 text-xs">
+            {% if v.motif %}<span class="text-rouge">{{ v.motif }}</span>{% endif %}
+            {% if v.preuve %}<code class="mt-1 block max-h-20 overflow-y-auto whitespace-pre-wrap break-all rounded bg-fond px-2 py-1 font-mono">{{ v.preuve }}</code>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{#- Chronologie — événements du journal portant ce run_id (mémoire indépendante, D25) -#}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold">Chronologie (journal)</h2>
+  {% if fiche.chronologie %}
+  <ol class="mt-3 space-y-2 text-sm">
+    {% for evt in fiche.chronologie %}
+    <li class="flex flex-wrap items-baseline gap-2 border-b border-ligne pb-2 last:border-0">
+      <span class="shrink-0 font-mono text-xs text-gris">{{ evt.horodatage }}</span>
+      <span class="shrink-0 rounded-full bg-fond px-2 py-0.5 text-xs text-gris">{{ evt.categorie }}</span>
+      <span>{{ evt.resume }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="mt-3 text-sm italic text-gris">Aucun événement du journal ne porte ce <code class="font-mono text-xs">run_id</code>.</p>
+  {% endif %}
+</section>
+
+{#- Journaux techniques — captures persistantes paginées et masquées (E11-F04) -#}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h2 class="text-lg font-bold">Journaux techniques</h2>
+    <nav class="flex items-center gap-2 text-xs" aria-label="Filtre des flux">
+      {% for flux, libelle in (("tout", "tous"), ("sortie", "stdout"), ("erreurs", "stderr")) %}
+      <a href="?niveau={{ flux }}"
+         class="rounded-lg border px-2.5 py-1 font-medium shadow-sm transition {% if niveau == flux %}border-accent bg-accent-doux text-accent{% else %}border-ligne bg-carte text-gris hover:border-accent hover:text-accent{% endif %}">{{ libelle }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+  <p class="mt-2 text-xs italic text-gris">
+    Captures brutes persistées dans <code class="font-mono">.orchestrator/logs/</code> — elles ne remplacent pas le journal métier (D25).
+    Les paires clé/valeur contenant un mot-clé sensible sont masquées (heuristique conservatrice assumée — ce n'est pas un scan exhaustif, ARB-11).
+  </p>
+  {% if fiche.logs.motifs %}
+  <ul class="mt-2 space-y-1 text-xs text-gris">
+    {% for motif in fiche.logs.motifs %}<li>• {{ motif }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if logs.total_lignes %}
+  <pre class="mt-3 max-h-96 overflow-auto rounded-xl border border-ligne bg-fond p-3 font-mono text-xs leading-relaxed"><code>{% for l in logs.lignes %}<span class="{% if l.masque %}rounded bg-orange-doux text-orange{% else %}text-encre{% endif %}">{{ "%4d"|format(l.numero) }} │ {{ l.flux }} │ {{ l.texte }}
+</span>{% endfor %}</code></pre>
+  <nav class="mt-3 flex items-center justify-between text-sm" aria-label="Pagination des journaux">
+    {% if logs.page > 1 %}
+    <a href="?niveau={{ niveau }}&page={{ logs.page - 1 }}" class="rounded-lg border border-ligne bg-carte px-3 py-1.5 font-medium text-accent shadow-sm transition hover:border-accent">← Précédent</a>
+    {% else %}<span></span>{% endif %}
+    <span class="text-gris">Page {{ logs.page }} / {{ logs.nb_pages }} — {{ logs.total_lignes }} ligne{{ "s" if logs.total_lignes > 1 }}</span>
+    {% if logs.page < logs.nb_pages %}
+    <a href="?niveau={{ niveau }}&page={{ logs.page + 1 }}" class="rounded-lg border border-ligne bg-carte px-3 py-1.5 font-medium text-accent shadow-sm transition hover:border-accent">Suivant →</a>
+    {% else %}<span></span>{% endif %}
+  </nav>
+  {% elif logs.motif_absence %}
+  <p class="mt-3 rounded-xl border border-ligne bg-fond px-4 py-6 text-center text-sm text-gris">{{ logs.motif_absence }}</p>
+  {% endif %}
+</section>
+
+{% endblock %}

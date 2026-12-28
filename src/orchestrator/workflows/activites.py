@@ -506,12 +506,15 @@ def _executer_recipe(
 
     # Cycle de vie réel (E10.7) — bornes C5 épinglées à la source du lanceur
     # (D43) et stock atelier de Recipes pour la résolution D46 ; le factice
-    # ignore ces clés supplémentaires (contrat §8.1 inchangé).
+    # ignore ces clés supplémentaires (contrat §8.1 inchangé). E11-F04/ADR-066 :
+    # destination persistante des journaux techniques, indexée par run_id.
     parametres = {
         "reference": reference,
         "racine_recettes": str(load_settings().storage.recipes_root),
         "borne_execution_s": str(reglages.execution.max_duration_s),
         "grace_period_s": str(reglages.execution.grace_period_s),
+        "dossier_logs": str(racine / ".orchestrator" / "logs"),
+        "run_id": tache.run_id,
     }
 
     def _sur_metadonnees(meta: dict[str, Any]) -> None:

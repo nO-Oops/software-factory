@@ -27,10 +27,19 @@ Arrêt effectif (§8.5/D53, audit P0-01) : le handle reste accessible dans l'ét
 ``arreter`` déclenche l'escalade réelle sur le groupe même en pleine surveillance,
 est idempotent et sans effet si le processus est déjà terminé. La réconciliation
 au redémarrage (§8.5, D54/ADR-054) vit dans ``workflows/reconciliation.py``.
+
+Journaux techniques persistants (E11-F04/ADR-066) : lorsque l'appelant renseigne
+``dossier_logs`` et ``run_id`` dans ``parametres`` (contrat §8.1 inchangé — clés
+supplémentaires que le factice ignore), les captures stdout/stderr deviennent
+``<dossier_logs>/<run_id>-sortie.log`` et ``-erreurs.log`` : elles survivent à la
+terminaison du processus (REC-009) et leur conservation relève de la purge
+paresseuse de ``pilote.executions``. Sans ces paramètres, les captures restent
+éphémères (comportement historique — supprimées par ``_nettoyer``).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import signal
@@ -56,6 +65,8 @@ from orchestrator.features.recipes import (
     motif_libelle,
     motif_nom_bundle,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Plancher de version Goose (D38 pt 1) — consignée à chaque lancement ; une version
 #: lisible inférieure est un échec fonctionnel (montée de version = événement gouverné).
@@ -91,8 +102,11 @@ class _Execution:
     goose_version: str | None
     borne_execution_s: int
     grace_period_s: int
-    sortie: Path  # capture temporisée — stdout stream-json (bannière filtrée, O3)
-    erreurs: Path  # capture temporisée — stderr (tail consigné au motif, D25)
+    sortie: Path  # capture stdout stream-json (bannière filtrée, O3)
+    erreurs: Path  # capture stderr (tail consigné au motif, D25)
+    #: E11-F04/ADR-066 — True quand les captures sont persistantes (répertoire de
+    #: journaux fourni par l'appelant) : ``_nettoyer`` les préserve alors.
+    persistants: bool = False
 
 
 @dataclass
@@ -205,6 +219,52 @@ def _entier(brut: str | None, repli: int) -> int:
         return repli
 
 
+def _ouvrir_captures(
+    parametres: dict[str, str],
+) -> tuple[int, Path, int, Path, bool]:
+    """Descripteurs + chemins des captures stdout/stderr (E11-F04/ADR-066).
+
+    Retourne ``(descriptor_sortie, chemin_sortie, descriptor_erreurs,
+    chemin_erreurs, persistants)``. Si ``dossier_logs`` et ``run_id`` sont fournis
+    (clés supplémentaires du contrat §8.1), les captures sont **persistantes** :
+    ``<dossier_logs>/<run_id>-sortie.log`` et ``-erreurs.log``, survivant à la
+    terminaison du processus (REC-009) ; la rétention relève alors de la purge
+    paresseuse de ``pilote.executions`` (ARB-02/ADR-066). Sinon, captures
+    éphémères classiques (``mkstemp``, supprimées par ``_nettoyer``).
+
+    Un échec de création ne coupe jamais l'exécution : repli honnête sur la
+    capture éphémère, tracé au journal d'application — le journal métier demeure
+    la mémoire indépendante de référence (D25)."""
+    dossier_brut = parametres.get("dossier_logs")
+    run_id = parametres.get("run_id")
+    if dossier_brut and run_id and "/" not in run_id and ".." not in run_id:
+        dossier = Path(dossier_brut)
+        chemin_sortie = dossier / f"{run_id}-sortie.log"
+        chemin_erreurs = dossier / f"{run_id}-erreurs.log"
+        try:
+            dossier.mkdir(parents=True, exist_ok=True)
+            descriptor_sortie = os.open(
+                chemin_sortie, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644
+            )
+            try:
+                descriptor_erreurs = os.open(
+                    chemin_erreurs, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644
+                )
+            except OSError:
+                os.close(descriptor_sortie)
+                chemin_sortie.unlink(missing_ok=True)
+                raise
+            return descriptor_sortie, chemin_sortie, descriptor_erreurs, chemin_erreurs, True
+        except OSError as exc:
+            logger.warning(
+                "journaux techniques persistants indisponibles (%s) — capture éphémère",
+                type(exc).__name__,
+            )
+    descriptor_sortie, nom_sortie = tempfile.mkstemp(prefix="goose-", suffix=".sortie.log")
+    descriptor_erreurs, nom_erreurs = tempfile.mkstemp(prefix="goose-", suffix=".erreurs.log")
+    return descriptor_sortie, Path(nom_sortie), descriptor_erreurs, Path(nom_erreurs), False
+
+
 def _tail_stderr(chemin: Path) -> str:
     """Dernière ligne non vide de stderr, tronquée — motif consigné (G2 : erreurs
     explicites en une ligne). Les classes d'erreur restantes de Goose ne portent
@@ -260,8 +320,9 @@ class ExeciteurGoose:
         borne = _entier(parametres.get("borne_execution_s"), _BORNE_REPLI_S)
         grace = _entier(parametres.get("grace_period_s"), _GRACE_REPLIE_S)
 
-        descriptor_sortie, nom_sortie = tempfile.mkstemp(prefix="goose-", suffix=".sortie.log")
-        descriptor_erreurs, nom_erreurs = tempfile.mkstemp(prefix="goose-", suffix=".erreurs.log")
+        descriptor_sortie, chemin_sortie, descriptor_erreurs, chemin_erreurs, persistants = (
+            _ouvrir_captures(parametres)
+        )
         try:
             processus = subprocess.Popen(  # noqa: S603 — invocation canonique G2
                 ["goose", "run", "--recipe", str(chemin)],
@@ -288,8 +349,9 @@ class ExeciteurGoose:
             goose_version=version,
             borne_execution_s=borne,
             grace_period_s=grace,
-            sortie=Path(nom_sortie),
-            erreurs=Path(nom_erreurs),
+            sortie=chemin_sortie,
+            erreurs=chemin_erreurs,
+            persistants=persistants,
         )
         # D53 — le handle reste dans ``_en_cours`` pendant toute la surveillance : il
         # est donc joignable par ``arreter`` même en pleine exécution.
@@ -458,7 +520,11 @@ class ExeciteurGoose:
         return f"SIGTERM au groupe — terminaison en {time.monotonic() - debut:.2f} s"
 
     def _nettoyer(self, execution: _Execution) -> None:
-        """Captures temporisées supprimées — jetables (§8.2 : la mémoire indépendante
-        demeure le journal, D25)."""
+        """Captures éphémères supprimées — jetables (§8.2 : la mémoire indépendante
+        demeure le journal, D25). Les captures **persistantes** (E11-F04/ADR-066 —
+        répertoire de journaux fourni par l'appelant) sont préservées : leur
+        conservation relève de la purge paresseuse de ``pilote.executions``."""
+        if execution.persistants:
+            return
         execution.sortie.unlink(missing_ok=True)
         execution.erreurs.unlink(missing_ok=True)
