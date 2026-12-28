@@ -33,6 +33,8 @@ src/orchestrator/
 │   ├── diagnostics.py  Routeur E11 /usine/diagnostics : santé des composants (ADR-071),
 │   │                   scans historisés, matrice de réconciliation ADR-072 avec décisions
 │   │                   humaines (E11-F07 — revalidation REC-023, historique intégral D25)
+│   ├── alertes.py      Routeur E11 /usine/alertes : alertes graduées actives et historique
+│   │                   résolu (E11-F03 — gravités D09, filtres locaux, pagination ARB-11)
 │   ├── tailwind/       Outillage de compilation Tailwind (build local — jamais à l'exécution)
 │   └── static/         Assets vendorisés : tailwind.css, app.css (crochets), htmx.min.js
 ├── features/     Domaine E10 : positions sous states/ (D45), contrat feature.yaml (§9.4),
@@ -54,8 +56,10 @@ src/orchestrator/
                   synthèse, purge paresseuse), catalogue des Recipes (F06 — cycle de
                   vie des candidates ADR-070, flux _publications.jsonl, exclusion au
                   lancement D19), diagnostics et réconciliation contrôlée (F07 — six
-                  sondes ADR-071, matrice ADR-072, scan manuel REC-021) ; lots suivants
-                  F03…F01 à venir (pas de base de données, filesystem autoritaire)
+                  sondes ADR-071, matrice ADR-072, scan manuel REC-021), actions opérationnelles et
+                  alertes graduées (F03 — dérivation §6.3/ADR-069, jetons d'idempotence
+                  §6.7/D07) ; lots suivants F02…F01 à venir (pas de base de données,
+                  filesystem autoritaire)
 ```
 
 ## Arbre d'un projet géré et stock atelier de Recipes
@@ -112,7 +116,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (1147 tests + 1 skip documenté)
+pytest -q                          # suite complète (1201 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 

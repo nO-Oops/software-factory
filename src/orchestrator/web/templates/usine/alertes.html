@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{#- E11-F03 — Page Alertes : actives + historique résolu (D09/D10, ADR-069).
+    Filtres locaux (gravité, projet, catégorie, période) et pagination ordinaire
+    (ARB-11) ; zéro JavaScript ; aucune suppression possible depuis l'interface —
+    la résolution découle uniquement de la vérification effective (relecture de la
+    source), jamais d'une action manuelle. Bandeaux portés par base.html. -#}
+{% macro badge_gravite(gravite) -%}
+{%- set tons = {"critique": "bg-rouge-doux text-rouge", "avertissement": "bg-orange-doux text-orange", "information": "bg-ligne text-gris"} -%}
+<span class="rounded-full {{ tons.get(gravite.value, 'bg-ligne') }} px-2 py-0.5 text-xs font-semibold">{{ libelles_gravites[gravite] }}</span>
+{%- endmacro %}
+{% block titre %}Alertes{% endblock %}
+{% block contenu %}
+
+<div class="mb-2 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl font-bold tracking-tight">Alertes</h1>
+  <div class="flex flex-wrap items-center gap-2">
+    {% for gravite in gravites %}
+    <span class="inline-flex items-center gap-1.5 rounded-full border border-ligne bg-carte px-2.5 py-1 text-xs font-medium">
+      {{ badge_gravite(gravite) }}
+      <strong>{{ comptes[gravite] }}</strong>
+    </span>
+    {% endfor %}
+  </div>
+</div>
+<p class="mb-6 text-xs italic text-gris">
+  Relevé du {{ releve_le }} (UTC) — flux append-only rejoués à chaque visite (ADR-073/§6.3).
+  Déduplication ARB-05 : une condition déjà active incrémente son compteur d'occurrences au
+  lieu de dupliquer l'alerte. Résolution seulement après vérification de la disparition de
+  la condition ; l'historique résolu reste consultable et n'est jamais effaçable (D09).
+  Aucune notification externe n'est émise (D10).
+</p>
+
+{% if avis_filtres %}
+<div class="mb-4 rounded-lg border border-orange/25 bg-orange-doux px-4 py-2 text-xs text-gris">
+  {% for avis in avis_filtres %}<p>{{ avis }}</p>{% endfor %}
+</div>
+{% endif %}
+{% if motifs %}
+<div class="mb-4 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-2 text-xs text-rouge">
+  <strong>Sources illisibles pendant le relevé</strong> (jamais traitées comme « zéro alerte » — §11) :
+  <ul class="mt-1 list-disc pl-4">{% for motif in motifs %}<li>{{ motif }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form method="get" action="/usine/alertes" class="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-ligne bg-carte p-4">
+  <label class="flex flex-col gap-1 text-xs font-medium text-gris">Gravité
+    <select name="gravite" class="rounded-lg border border-ligne bg-carte px-2 py-1.5 text-sm text-encre">
+      <option value="">toutes</option>
+      {% for gravite in gravites %}
+      <option value="{{ gravite.value }}" {% if filtres.gravite == gravite.value %}selected{% endif %}>{{ libelles_gravites[gravite] }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="flex flex-col gap-1 text-xs font-medium text-gris">Projet
+    <select name="projet" class="rounded-lg border border-ligne bg-carte px-2 py-1.5 text-sm text-encre">
+      <option value="">tous</option>
+      {% for slug_item in slugs %}
+      <option value="{{ slug_item }}" {% if filtres.projet == slug_item %}selected{% endif %}>{{ slug_item }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="flex flex-col gap-1 text-xs font-medium text-gris">Catégorie
+    <select name="categorie" class="rounded-lg border border-ligne bg-carte px-2 py-1.5 text-sm text-encre">
+      <option value="">toutes</option>
+      {% for categorie_item in categories_vues %}
+      <option value="{{ categorie_item }}" {% if filtres.categorie == categorie_item %}selected{% endif %}>{{ categorie_item }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="flex flex-col gap-1 text-xs font-medium text-gris">Période
+    <select name="periode" class="rounded-lg border border-ligne bg-carte px-2 py-1.5 text-sm text-encre">
+      {% for periode_item in periodes %}
+      <option value="{{ periode_item }}" {% if filtres.periode == periode_item or (not filtres.periode and periode_item == 'tout') %}selected{% endif %}>{{ periode_item }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Filtrer</button>
+  <a href="/usine/alertes" class="rounded-lg border border-ligne bg-carte px-3.5 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">Réinitialiser</a>
+</form>
+
+{% macro ligne_alerte(alerte, resolue=false) %}
+<tr class="border-t border-ligne align-top">
+  <td class="px-3 py-2">{{ badge_gravite(alerte.gravite) }}</td>
+  <td class="px-3 py-2 text-xs font-mono">{{ alerte.categorie }}</td>
+  <td class="px-3 py-2 text-xs">
+    {% if alerte.sujet.projet %}{{ alerte.sujet.projet }}{% endif %}
+    {% if alerte.sujet.fonctionnalite %} · {{ alerte.sujet.fonctionnalite }}{% endif %}
+    {% if alerte.sujet.composant %} · {{ alerte.sujet.composant }}{% endif %}
+    {% if alerte.sujet.run_id %} · run {{ alerte.sujet.run_id[:8] }}{% endif %}
+  </td>
+  <td class="px-3 py-2 text-sm">{{ alerte.description }}</td>
+  <td class="whitespace-nowrap px-3 py-2 text-xs text-gris">{{ alerte.ouverture }}</td>
+  <td class="whitespace-nowrap px-3 py-2 text-xs text-gris">{{ alerte.derniere_vue }}</td>
+  <td class="px-3 py-2 text-xs text-center">{{ alerte.occurrences }}</td>
+  {% if resolue %}
+  <td class="px-3 py-2 text-xs">
+    <p class="whitespace-nowrap">{{ alerte.resolution }}</p>
+    <p class="italic text-gris">{{ alerte.motif_resolution }}</p>
+  </td>
+  {% endif %}
+</tr>
+{% endmacro %}
+
+<section class="mb-8">
+  <h2 class="mb-3 text-lg font-semibold">
+    Alertes actives
+    <span class="text-sm font-normal text-gris">({{ nb_actives_total }})</span>
+  </h2>
+  {% if actives %}
+  <div class="overflow-x-auto rounded-xl border border-ligne bg-carte">
+    <table class="w-full text-left">
+      <thead class="bg-fond text-xs uppercase tracking-wide text-gris">
+        <tr>
+          <th class="px-3 py-2">Gravité</th><th class="px-3 py-2">Catégorie</th>
+          <th class="px-3 py-2">Sujet</th><th class="px-3 py-2">Description</th>
+          <th class="px-3 py-2">Ouverture</th><th class="px-3 py-2">Dernière vue</th>
+          <th class="px-3 py-2">Occ.</th>
+        </tr>
+      </thead>
+      <tbody>{% for alerte in actives %}{{ ligne_alerte(alerte) }}{% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="rounded-xl border border-ligne bg-carte px-4 py-3 text-sm italic text-gris">
+    Aucune alerte active au relevé du {{ releve_le }} (UTC) — les flux rejoués sont silencieux.
+    Ce constat est daté : il ne prédit rien (fraîcheur honnête, §6.3).
+  </p>
+  {% endif %}
+</section>
+
+<section class="mb-8">
+  <h2 class="mb-3 text-lg font-semibold">
+    Historique résolu
+    <span class="text-sm font-normal text-gris">({{ nb_resolues_total }})</span>
+  </h2>
+  {% if resolues %}
+  <div class="overflow-x-auto rounded-xl border border-ligne bg-carte">
+    <table class="w-full text-left">
+      <thead class="bg-fond text-xs uppercase tracking-wide text-gris">
+        <tr>
+          <th class="px-3 py-2">Gravité</th><th class="px-3 py-2">Catégorie</th>
+          <th class="px-3 py-2">Sujet</th><th class="px-3 py-2">Description</th>
+          <th class="px-3 py-2">Ouverture</th><th class="px-3 py-2">Dernière vue</th>
+          <th class="px-3 py-2">Occ.</th><th class="px-3 py-2">Résolution vérifiée</th>
+        </tr>
+      </thead>
+      <tbody>{% for alerte in resolues %}{{ ligne_alerte(alerte, true) }}{% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="rounded-xl border border-ligne bg-carte px-4 py-3 text-sm italic text-gris">
+    Aucune alerte résolue pour l'instant — chaque résolution exigera la vérification
+    effective de la disparition de sa condition (motif consigné).
+  </p>
+  {% endif %}
+</section>
+
+{% if total_pages > 1 %}
+<nav class="flex items-center gap-3 text-sm" aria-label="Pagination">
+  {% if page > 1 %}
+  <a class="rounded-lg border border-ligne bg-carte px-3 py-1.5 transition hover:border-accent hover:text-accent"
+     href="/usine/alertes?page={{ page - 1 }}{% if filtres.gravite %}&gravite={{ filtres.gravite }}{% endif %}{% if filtres.projet %}&projet={{ filtres.projet }}{% endif %}{% if filtres.categorie %}&categorie={{ filtres.categorie }}{% endif %}{% if filtres.periode %}&periode={{ filtres.periode }}{% endif %}">← Précédent</a>
+  {% endif %}
+  <span class="text-xs text-gris">page {{ page }} / {{ total_pages }} — {{ par_page }} par page (ARB-11)</span>
+  {% if page < total_pages %}
+  <a class="rounded-lg border border-ligne bg-carte px-3 py-1.5 transition hover:border-accent hover:text-accent"
+     href="/usine/alertes?page={{ page + 1 }}{% if filtres.gravite %}&gravite={{ filtres.gravite }}{% endif %}{% if filtres.projet %}&projet={{ filtres.projet }}{% endif %}{% if filtres.categorie %}&categorie={{ filtres.categorie }}{% endif %}{% if filtres.periode %}&periode={{ filtres.periode }}{% endif %}">Suivant →</a>
+  {% endif %}
+</nav>
+{% endif %}
+
+{% endblock %}

@@ -382,18 +382,19 @@ def test_ecran_projet_boutons_de_porte_seulement_si_porte_ouverte(
 ) -> None:
     _deposer(usine.racine, "f", Position.ANALYSIS)
 
+    # E11-F03 — les boutons-post directs sont devenus des liens vers le dialogue de
+    # confirmation ; la sémantique D52 est inchangée : rien n'est proposé sans porte.
     sans_porte = usine.client.get("/usine/demo/journal").text
-    assert 'action="/usine/demo/f/approbation"' not in sans_porte  # D52 — pas de porte
-    assert 'action="/usine/demo/f/refus"' not in sans_porte
+    assert "/usine/demo/f/confirmation/approbation" not in sans_porte  # D52 — pas de porte
+    assert "/usine/demo/f/confirmation/refus" not in sans_porte
     assert "Aucune porte humaine ouverte" in sans_porte
-    assert 'action="/usine/demo/f/arret"' in sans_porte  # ordre global — toujours proposé
+    assert "/usine/demo/f/confirmation/arret" in sans_porte  # ordre global — toujours proposé
 
-    porte_id = _ouvrir_porte(usine, "f", mode="mixte")
+    _ouvrir_porte(usine, "f", mode="mixte")
     avec_porte = usine.client.get("/usine/demo/journal").text
-    assert 'action="/usine/demo/f/approbation"' in avec_porte
-    assert 'action="/usine/demo/f/refus"' in avec_porte
-    assert 'name="gate_id" value="' + porte_id + '"' in avec_porte  # champ caché (D52)
-    assert "porte ouverte — analysis" in avec_porte
+    assert "/usine/demo/f/confirmation/approbation" in avec_porte
+    assert "/usine/demo/f/confirmation/refus" in avec_porte
+    assert "porte ouverte — analysis" in avec_porte  # pastille d'état (D52)
 
 
 def test_ecran_projet_porte_dune_autre_etape_non_affichee(usine: SimpleNamespace) -> None:
@@ -742,20 +743,22 @@ def test_creation_fonctionnalite_formulaire_propose_sur_ecran_projet(
 
 
 def test_ecran_projet_toutes_les_actions_portent_le_slug_complet(usine: SimpleNamespace) -> None:
-    """Régression terrain — chaque formulaire d'action doit porter le slug entier :
-    une clé ``projet.slug`` indéfinie rendait vide et produisait une URL « //»
-    donc un 404 au clic, sur TOUTES les actions de l'écran projet."""
+    """Régression terrain — chaque action de l'écran projet doit porter le slug
+    entier : une clé ``projet.slug`` indéfinie rendait vide et produisait une URL
+    « //» donc un 404 au clic. E11-F03 : les mutations passent désormais par le
+    dialogue de confirmation — les deux familles d'URL sont vérifiées."""
     _deposer(usine.racine, "f-backlog", Position.BACKLOG)
     _deposer(usine.racine, "f-etape", Position.ANALYSIS)
-    _ouvrir_porte(usine, "f-etape")  # porte ouverte — le formulaire d'approbation est rendu
+    _ouvrir_porte(usine, "f-etape")  # porte ouverte — le lien d'approbation est rendu
 
     corps = usine.client.get("/usine/demo/journal").text
 
     actions = re.findall(r'action="(/usine/[^"]*)"', corps)
-    assert actions, "aucun formulaire d'action trouvé sur l'écran projet"
+    actions += re.findall(r'href="(/usine/[^"]*/confirmation/[^"]*)"', corps)
+    assert actions, "aucune action trouvée sur l'écran projet"
     assert all("//" not in a for a in actions), f"URL suspecte (segment vide) : {actions}"
     assert "/usine/demo/f-backlog/vers-ready" in actions  # §4.2/D14
-    assert "/usine/demo/f-etape/approbation" in actions  # §7.3
+    assert "/usine/demo/f-etape/confirmation/approbation" in actions  # §7.3 via dialogue F03
 
 
 def test_reglage_intervalle_ecrit_et_valide(usine: SimpleNamespace) -> None:

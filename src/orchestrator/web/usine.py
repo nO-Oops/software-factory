@@ -92,6 +92,7 @@ from orchestrator.features.recipes import (
 from orchestrator.features.squelette import creer_squelette
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal, horodatage_courant
+from orchestrator.pilote import jetons as pilote_jetons
 from orchestrator.pilote import qualite as pilote_qualite
 from orchestrator.workflows.activites import deplacer_fonctionnalite
 from orchestrator.workflows.commandes import (
@@ -662,6 +663,120 @@ async def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectRe
     )
 
 
+# -- Confirmation détaillée des actions E11-F03 (CA-2 + jetons §6.7) ----------------------------
+
+#: Tables figées du dialogue de confirmation — libellés et conséquences par action.
+#: Aucune règle métier nouvelle : chaque conséquence reformate la doctrine E10 citée
+#: (D52/D58 approbation-refus, D53 arrêt, D55 reprise, D22 annulation).
+ACTIONS_CONFIRMATION: dict[str, dict[str, object]] = {
+    "approbation": {
+        "libelle": "Approuver la porte humaine",
+        "consequences": (
+            "La décision est consignée **d'abord** au journal (decision_id, D24/P1-09), puis "
+            "le signal portant gate_id et decision_id est livré au workflow avec accusé.",
+            "Une fois livrée, la porte humaine se ferme et l'exécution reprend (D52).",
+            "Si la porte ferme entre-temps, rien n'est émis — la décision est marquée "
+            "« non livrée » au journal (§6.3 d).",
+        ),
+    },
+    "refus": {
+        "libelle": "Refuser avec motif",
+        "consequences": (
+            "Le motif et les observations sont consignés **d'abord** au journal (decision_id), "
+            "puis le signal est livré au workflow avec accusé.",
+            "Après livraison, la fonctionnalité passe en « blocked » en conservant sa position "
+            "de pré-blocage (D21).",
+            "La reprise devra ensuite être autorisée explicitement depuis l'interface (§8.4).",
+        ),
+    },
+    "arret": {
+        "libelle": "Arrêter l'exécution",
+        "consequences": (
+            "L'exécution en cours est interrompue par escalade réelle : SIGTERM puis SIGKILL "
+            "sur le groupe de processus (§8.5/D53) — pas seulement un signal d'interface.",
+            "La terminaison de l'arbre de processus est confirmée avant tout relancement "
+            "(aucun orphelin laissé pour compte).",
+            "L'étape est rejouée une fois la terminaison confirmée (§8.3).",
+        ),
+    },
+    "reprise": {
+        "libelle": "Autoriser la reprise",
+        "consequences": (
+            "L'autorisation est consignée comme décision humaine au journal — **aucune "
+            "intention n'est émise directement par l'interface** (§8.4).",
+            "Le scanner la détecte au tick suivant et ramène la fonctionnalité vers sa "
+            "position de pré-blocage (D21).",
+            "Prérequis vérifiés au moment du clic : dossier en « blocked/ », contrat lisible "
+            "portant une position pré-blocage activée dans la configuration effective (D55).",
+        ),
+    },
+    "annulation": {
+        "libelle": "Annuler la fonctionnalité",
+        "consequences": (
+            "L'annulation est possible depuis tout état sauf « completed » (double garde "
+            "§4.5/D22 — la primitive refuse elle-même).",
+            "Si le workflow est ouvert : terminaison gracieuse via l'escalade (§8.5) ; sinon "
+            "mouvement direct tracé, journal d'abord (D24).",
+            "Disposition métier irréversible — la fonctionnalité s'installe dans « cancelled/ ».",
+        ),
+    },
+}
+
+
+@router.get("/usine/{slug}/{nom}/confirmation/{action}", response_model=None)
+async def confirmation_action(
+    request: Request, slug: str, nom: str, action: str
+) -> HTMLResponse | RedirectResponse:
+    """E11-F03 — Dialogue de confirmation détaillé (CA-2) autour des routes d'action
+    E10 existantes : projet, fonctionnalité, position, conséquences, motif éventuel —
+    plus le jeton d'idempotence généré pour cette visite (§6.7/D07). Zéro JavaScript :
+    formulaire natif, retour 303 + bandeaux. Cette page ne décide rien : toutes les
+    gardes métier restent celles des POST existants (revalidation à la consommation)."""
+    fiche = ACTIONS_CONFIRMATION.get(action)
+    if fiche is None:
+        return _retour(
+            f"action « {action} » inconnue — confirmation impossible (ensemble clos F03).",
+            erreur=True,
+            projet=slug,
+        )
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
+    try:
+        position, _ = localiser_unique(racine, nom)
+    except FonctionnaliteAmbigueError as exc:
+        return _retour(f"« {nom} » — {exc}", erreur=True, projet=slug)
+    except FonctionnaliteIntrouvableError:
+        return _retour(
+            f"« {nom} » introuvable dans toute position connue (§10.2).", erreur=True, projet=slug
+        )
+    porte: dict[str, str] | None = None
+    if action in ("approbation", "refus"):
+        porte = await _porte_ouverte(request, slug, nom)
+    return templates.TemplateResponse(
+        request,
+        "usine/confirmation_action.html",
+        {
+            "slug": slug,
+            "nom": nom,
+            "position": position.value,
+            "action": action,
+            "libelle": fiche["libelle"],
+            "consequences": fiche["consequences"],
+            "route_post": f"/usine/{slug}/{nom}/{action}",
+            "porte": porte,
+            "gate_requise": action in ("approbation", "refus"),
+            "motif_obligatoire": action == "refus",
+            "motif_recommande": action == "annulation",
+            "observations": action == "refus",
+            "commande_id": pilote_jetons.generer_jetons(),
+            "info": request.query_params.get("info"),
+            "erreur": request.query_params.get("erreur"),
+        },
+    )
+
+
 # -- Création d'une fonctionnalité (§4.1/D62) -------------------------------------------------
 
 
@@ -704,7 +819,37 @@ async def creation_fonctionnalite(
 
 @router.post("/usine/{slug}/{nom}/approbation")
 async def approbation(
-    request: Request, slug: str, nom: str, gate_id: str = Form("")
+    request: Request,
+    slug: str,
+    nom: str,
+    gate_id: str = Form(""),
+    commande_id: str = Form(""),
+) -> RedirectResponse:
+    """E11-F03 — §6.7/D07 : idempotence de la commande UI (REC-008). Jeton connu →
+    même accusé rejoué (second effet nul) ; issue terminale consignée au registre
+    append-only ; issue transitoire (marqueurs explicites) ne consomme pas le jeton.
+    Le corps métier reste celui des gardes E10 — inchangées (D52/D58)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if commande_id and racine is not None:
+        deja = pilote_jetons.rejeu(racine, commande_id)
+        if deja is not None:
+            return _retour(deja.message, erreur=deja.erreur, projet=slug)
+    reponse = await _approbation_interne(request, slug, nom, gate_id)
+    if commande_id and racine is not None:
+        pilote_jetons.enregistrer(
+            reponse.headers.get("location", ""),
+            commande_id=commande_id,
+            racine=racine,
+            action="approbation",
+            slug=slug,
+            fonctionnalite=nom,
+        )
+    return reponse
+
+
+async def _approbation_interne(
+    request: Request, slug: str, nom: str, gate_id: str
 ) -> RedirectResponse:
     """§7.3 — approbation du résultat global d'une porte ouverte (D52/ADR-052), commande
     humaine durable (P1-09/D58) : la décision est consignée **d'abord** avec un
@@ -771,6 +916,36 @@ async def refus(
     motif: str = Form(...),
     observations: str = Form(""),
     gate_id: str = Form(""),
+    commande_id: str = Form(""),
+) -> RedirectResponse:
+    """E11-F03 — §6.7/D07 : idempotence de la commande UI (REC-008), cf. wrapper
+    d'approbation. Gardes métier E10 inchangées (D52/D58, motif exigé §7.3)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if commande_id and racine is not None:
+        deja = pilote_jetons.rejeu(racine, commande_id)
+        if deja is not None:
+            return _retour(deja.message, erreur=deja.erreur, projet=slug)
+    reponse = await _refus_interne(request, slug, nom, motif, observations, gate_id)
+    if commande_id and racine is not None:
+        pilote_jetons.enregistrer(
+            reponse.headers.get("location", ""),
+            commande_id=commande_id,
+            racine=racine,
+            action="refus",
+            slug=slug,
+            fonctionnalite=nom,
+        )
+    return reponse
+
+
+async def _refus_interne(
+    request: Request,
+    slug: str,
+    nom: str,
+    motif: str,
+    observations: str,
+    gate_id: str,
 ) -> RedirectResponse:
     """§7.3 — refus d'une porte ouverte (D52/ADR-052), commande humaine durable
     (P1-09/D58) : le ``gate_id`` doit correspondre à la porte ouverte de l'étape
@@ -831,7 +1006,31 @@ async def refus(
 
 
 @router.post("/usine/{slug}/{nom}/arret")
-async def arret(request: Request, slug: str, nom: str) -> RedirectResponse:
+async def arret(
+    request: Request, slug: str, nom: str, commande_id: str = Form("")
+) -> RedirectResponse:
+    """E11-F03 — §6.7/D07 : idempotence de la commande UI (REC-008), cf. wrapper
+    d'approbation. Corps métier E10 inchangé (§8.5/D53 — escalade réelle)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if commande_id and racine is not None:
+        deja = pilote_jetons.rejeu(racine, commande_id)
+        if deja is not None:
+            return _retour(deja.message, erreur=deja.erreur, projet=slug)
+    reponse = await _arret_interne(request, slug, nom)
+    if commande_id and racine is not None:
+        pilote_jetons.enregistrer(
+            reponse.headers.get("location", ""),
+            commande_id=commande_id,
+            racine=racine,
+            action="arret",
+            slug=slug,
+            fonctionnalite=nom,
+        )
+    return reponse
+
+
+async def _arret_interne(request: Request, slug: str, nom: str) -> RedirectResponse:
     """§8.5/D53 — bouton d'arrêt : signal au workflow ; l'activité en cours est
     annulée (escalade réelle sur le groupe de processus, crans consignés), la
     terminaison est confirmée puis l'étape est rejouée (§8.3). Retour d'escalade =
@@ -859,7 +1058,31 @@ async def arret(request: Request, slug: str, nom: str) -> RedirectResponse:
 
 
 @router.post("/usine/{slug}/{nom}/reprise")
-async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
+async def reprise(
+    request: Request, slug: str, nom: str, commande_id: str = Form("")
+) -> RedirectResponse:
+    """E11-F03 — §6.7/D07 : idempotence de la commande UI (REC-008), cf. wrapper
+    d'approbation. Corps métier E10 inchangé (§8.4/D55 — autorisation consignée)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if commande_id and racine is not None:
+        deja = pilote_jetons.rejeu(racine, commande_id)
+        if deja is not None:
+            return _retour(deja.message, erreur=deja.erreur, projet=slug)
+    reponse = await _reprise_interne(request, slug, nom)
+    if commande_id and racine is not None:
+        pilote_jetons.enregistrer(
+            reponse.headers.get("location", ""),
+            commande_id=commande_id,
+            racine=racine,
+            action="reprise",
+            slug=slug,
+            fonctionnalite=nom,
+        )
+    return reponse
+
+
+async def _reprise_interne(request: Request, slug: str, nom: str) -> RedirectResponse:
     """§8.4 — autorisation de reprise : événement journal « deblocage » (Décisions
     humaines), détecté par le scanner au tick suivant — **aucune intention n'est émise
     directement par l'interface**.
@@ -932,7 +1155,37 @@ async def reprise(request: Request, slug: str, nom: str) -> RedirectResponse:
 
 
 @router.post("/usine/{slug}/{nom}/annulation")
-async def annulation(request: Request, slug: str, nom: str) -> RedirectResponse:
+async def annulation(
+    request: Request,
+    slug: str,
+    nom: str,
+    motif: str = Form(""),
+    commande_id: str = Form(""),
+) -> RedirectResponse:
+    """E11-F03 — §6.7/D07 : idempotence de la commande UI (REC-008), cf. wrapper
+    d'approbation. Le motif recommandé (§4 du cadrage F03) est tracé durablement
+    dans le registre des jetons ; corps métier E10 inchangé (§4.5/D22)."""
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if commande_id and racine is not None:
+        deja = pilote_jetons.rejeu(racine, commande_id)
+        if deja is not None:
+            return _retour(deja.message, erreur=deja.erreur, projet=slug)
+    reponse = await _annulation_interne(request, slug, nom)
+    if commande_id and racine is not None:
+        pilote_jetons.enregistrer(
+            reponse.headers.get("location", ""),
+            commande_id=commande_id,
+            racine=racine,
+            action="annulation",
+            slug=slug,
+            fonctionnalite=nom,
+            motif=motif,
+        )
+    return reponse
+
+
+async def _annulation_interne(request: Request, slug: str, nom: str) -> RedirectResponse:
     """§4.5/D22 — annulation depuis tout état sauf ``completed`` : signal si le workflow
     est ouvert (terminaison gracieuse via l'escalade §8.5), sinon mouvement direct tracé
     (§9.3/D24 — journal d'abord).

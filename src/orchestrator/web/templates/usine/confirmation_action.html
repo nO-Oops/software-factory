@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{#- E11-F03 — Dialogue de confirmation détaillé (CA-2 du lot : projet, fonctionnalité,
+    position, conséquences, motif éventuel) autour des routes d'action E10 existantes.
+    Zéro JavaScript : formulaire natif + jeton d'idempotence caché (§6.7/D07 — REC-008).
+    Le corps métier reste celui des gardes E10 (D52/D58/D53/D55/D22) : cette page ne
+    décide rien, elle éclaire et protège du double envoi. Bandeaux portés par base.html. -#}
+{% block titre %}Confirmation — {{ libelle }}{% endblock %}
+{% block contenu %}
+
+<div class="mx-auto max-w-3xl">
+  <nav class="mb-4 text-xs text-gris" aria-label="Fil d'Ariane">
+    <a href="/usine" class="hover:text-accent hover:underline">Usine</a> ·
+    <a href="/usine/{{ slug }}/journal" class="hover:text-accent hover:underline">{{ slug }}</a> ·
+    <span>{{ nom }}</span>
+  </nav>
+
+  <article class="rounded-xl border border-ligne bg-carte p-6">
+    <h1 class="mb-1 text-xl font-bold tracking-tight">{{ libelle }}</h1>
+    <dl class="mb-5 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
+      <dt class="font-medium text-gris">Projet</dt><dd>« {{ slug }} »</dd>
+      <dt class="font-medium text-gris">Fonctionnalité</dt><dd>« {{ nom }} »</dd>
+      <dt class="font-medium text-gris">Position actuelle</dt><dd><code>{{ position }}</code></dd>
+      {% if porte %}
+      <dt class="font-medium text-gris">Porte humaine ouverte</dt>
+      <dd>étape <code>{{ porte.etape }}</code> · run <code>{{ porte.run_id[:8] }}</code> · id <code>{{ porte.id[:8] }}…</code></dd>
+      {% endif %}
+    </dl>
+
+    <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gris">Conséquences</h2>
+    <ul class="mb-6 list-disc space-y-1.5 pl-5 text-sm">
+      {% for consequence in consequences %}<li>{{ consequence }}</li>{% endfor %}
+    </ul>
+
+    {% if gate_requise and not porte %}
+    <p class="mb-4 rounded-lg border border-orange/25 bg-orange-doux px-4 py-3 text-sm text-gris">
+      <strong>Aucune porte humaine ouverte</strong> pour cette fonctionnalité au relevé actuel —
+      la décision serait sans objet (D52) et le serveur la refuserait sans effet. Rafraîchissez
+      la fiche projet si l'état vient de changer.
+    </p>
+    <a href="/usine/{{ slug }}/journal"
+       class="inline-block rounded-lg border border-ligne bg-carte px-3.5 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">← Retour à la fiche projet</a>
+    {% else %}
+    <form method="post" action="{{ route_post }}" class="space-y-4">
+      <input type="hidden" name="commande_id" value="{{ commande_id }}" />
+      {% if porte %}<input type="hidden" name="gate_id" value="{{ porte.id }}" />{% endif %}
+      {% if motif_obligatoire %}
+      <label class="block text-sm">
+        <span class="font-medium">Motif du refus <abbr title="obligatoire (§7.3)">*</abbr></span>
+        <textarea name="motif" required rows="3" aria-required="true"
+                  class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+                  placeholder="Motif consigné au journal avec la décision (D24)"></textarea>
+      </label>
+      {% elif motif_recommande %}
+      <label class="block text-sm">
+        <span class="font-medium">Motif (recommandé)</span>
+        <textarea name="motif" rows="2"
+                  class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+                  placeholder="Facultatif mais recommandé — tracé durablement avec la commande"></textarea>
+      </label>
+      {% endif %}
+      {% if observations %}
+      <label class="block text-sm">
+        <span class="font-medium">Observations (conservées)</span>
+        <input type="text" name="observations"
+               class="mt-1 w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+               placeholder="Facultatif — consignées avec la décision" />
+      </label>
+      {% endif %}
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="submit"
+                class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">
+          Confirmer — {{ libelle }}
+        </button>
+        <a href="/usine/{{ slug }}/journal"
+           class="rounded-lg border border-ligne bg-carte px-3.5 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">Annuler — retour à la fiche</a>
+      </div>
+      <p class="text-[11px] italic text-gris">
+        Jeton d'idempotence <code>{{ commande_id[:8] }}…</code> — un double envoi produit un seul
+        effet métier (§6.7/REC-008) ; toute commande est revalidée côté serveur au moment de sa
+        consommation (D07).
+      </p>
+    </form>
+    {% endif %}
+  </article>
+</div>
+
+{% endblock %}

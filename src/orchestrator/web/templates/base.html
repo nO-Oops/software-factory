@@ -15,12 +15,17 @@
     <div class="mx-auto flex max-w-6xl items-baseline justify-between gap-4 px-4 py-3">
       <a class="text-lg font-bold text-encre no-underline" href="/">Software&nbsp;Factory
         <span class="ml-2 align-middle text-sm font-normal text-gris">V2 · usine</span></a>
+      {% set alertes_nav = badge_alertes() if badge_alertes is defined else none %}
+      {% set tons_nav = {"critique": "bg-rouge-doux text-rouge", "avertissement": "bg-orange-doux text-orange", "information": "bg-ligne text-gris"} %}
       <nav class="flex items-center gap-3 text-sm">
         <a href="/usine" class="font-medium text-accent hover:underline">Usine</a>
         <span aria-hidden="true" class="text-ligne select-none">|</span>
         <a href="/usine/recipes" class="font-medium text-accent hover:underline">Recipes</a>
         <span aria-hidden="true" class="text-ligne select-none">|</span>
         <a href="/usine/diagnostics" class="font-medium text-accent hover:underline">Diagnostics</a>
+        <span aria-hidden="true" class="text-ligne select-none">|</span>
+        {#- E11-F03 — badge global : alertes actives par gravité (cache TTL 5 s côté app) -#}
+        <a href="/usine/alertes" class="font-medium text-accent hover:underline">Alertes{% if alertes_nav is not none %}{% for gravite, nombre in alertes_nav.comptes.items() if nombre %}<span class="ml-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold {{ tons_nav.get(gravite.value, 'bg-ligne text-gris') }}" title="{{ gravite.value }} actives">{{ nombre }}</span>{% endfor %}{% endif %}</a>
         <span aria-hidden="true" class="text-ligne select-none">|</span>
         <a href="/usine/configuration" class="font-medium text-accent hover:underline">Configuration</a>
         <span aria-hidden="true" class="text-ligne select-none">|</span>

@@ -31,6 +31,7 @@ from collections.abc import Callable
 from orchestrator.config import Settings, resoudre_workflow
 from orchestrator.errors import DomainError
 from orchestrator.journal.evenements import horodatage_courant
+from orchestrator.pilote.alertes import derive_alertes
 from orchestrator.pilote.diagnostics import TickScan, consigner_tick_scan
 from orchestrator.scanner.balayage import balayer_si_libre
 
@@ -78,6 +79,11 @@ async def boucle_scanner(obtenir_reglages: Callable[[], Settings], arreter: asyn
                     erreurs=tuple(erreurs),
                 ),
             )
+        # E11-F03 — dérivation best-effort des alertes (§6.3/ADR-069) : constats D31,
+        # fins anormales/forcées, durée C5, sonde Temporal. Zéro changement de cadence ;
+        # un échec d'écriture ou de sonde n'interrompt jamais la boucle périodique.
+        with contextlib.suppress(Exception):
+            derive_alertes(reglages)
         # Intervalle écoulé → le tick suivant relit la configuration (§15/D20).
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(arreter.wait(), timeout=intervalle)

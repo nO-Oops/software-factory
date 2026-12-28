@@ -9,6 +9,39 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — lot 6 : actions opérationnelles et alertes graduées (E11-F03)**. Dialogue de
+  confirmation détaillé (CA-2) autour des cinq mutations E10 existantes — approbation/refus
+  d'une porte humaine (D52/D58), arrêt (D53), reprise autorisée (D55), annulation (D22) :
+  ``GET /usine/{slug}/{nom}/confirmation/{action}`` (ensemble clos), projet, fonctionnalité,
+  position, conséquences énumérées, motif obligatoire pour le refus (§7.3) et recommandé pour
+  l'annulation (tracé durablement au registre) ; formulaire natif zéro JavaScript (D3), les
+  boutons-post directs de l'écran projet deviennent des liens vers le dialogue — toutes les
+  gardes métier E10 sont inchangées et revalidées à la consommation. **Jetons d'idempotence**
+  (``pilote/jetons.py``, conception §6.7/D07 — REC-008) : ``uuid4`` généré à l'ouverture du
+  dialogue, rejoué tel quel, déduplication serveur dans un registre append-only
+  (``<projet>/.orchestrator/actions/jetons.jsonl``) ; asymétrie documentée et assumée — issue
+  terminale consumée (rejeu = même accusé), issue transitoire non consumée (marqueurs
+  explicites : Temporal injoignable, livraison différée…), jeton régénéré à chaque visite
+  (l'opérateur n'est jamais piégé). **Alertes graduées** (``pilote/alertes.py``, §6.3/ADR-069) :
+  trois gravités closes critique/avertissement/information (D09), état actif→résolu, table de
+  correspondance gravité ← catégorie figée à la revue d'implémentation ; dérivation depuis
+  quatre sources — constats persistants D31, fins anormales/forcées D25, seuil temporel C5
+  (``max_duration_s`` défaut 7200 s), sondes Temporal (injoignable/inconnu) — sur des flux
+  append-only séparés (``<projet>/.orchestrator/alertes/alertes.jsonl``,
+  ``logs/alertes-usine.jsonl``, sérialisation canonique ADR-073, état courant par rejeu) ;
+  déduplication ARB-05 par empreinte normalisée avec compteur ``occurrences`` +
+  ``derniere_vue`` et fenêtre de regroupement ``alertes.fenetre_regroupement_s`` (défaut 3600 s,
+  bornes [60..86400]) ; résolution **uniquement** après vérification effective de la
+  disparition par relecture de la source (§11 — jamais fictive), historique résolu consultable,
+  aucune suppression depuis l'UI. Écran ``/usine/alertes`` : relevé frais à chaque visite,
+  filtres locaux validés contre les ensembles clos (avis franc si valeur inconnue), pagination
+  ordinaire ARB-11 ; badge de navigation à compteurs par gravité (décoration — cache TTL 5 s,
+  panne réduite à un badge muet, jamais un écran cassé). Dérivation branchée best-effort dans
+  la boucle scanner (zéro changement de cadence, §10/D26). Correctifs annexes : include
+  ``_messages.html`` dupliqué supprimé sur cinq gabarits hérités (bandeau affiché deux fois) ;
+  deux tests E10 adaptés au flux de liens (sémantique D52 préservée). 54 tests Tier 1 nouveaux
+  (27 alertes + 27 actions opérationnelles) — suite complète à 1201 tests passés.
+
 - **E11 — lot 5 : diagnostics et réconciliation contrôlée (E11-F07)**. Six sondes de santé
   (``pilote/sante.py``, ADR-071) : handshake Temporal (délai configurable 3 s [1..30]),
   version Goose ≥ plancher 1.57, fraîcheur du scanner (dernier tick < 2 × intervalle, d'après

@@ -101,18 +101,14 @@
             <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
             {#- Actions primaires dégagées — une critique, jamais repliée -#}
             {% if f.bloquee %}
-            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/reprise">
-              <button type="submit" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Autoriser la reprise</button>
-            </form>
+            {#- E11-F03 — dialogue de confirmation détaillé (CA-2) + jeton §6.7 -#}
+            <a href="/usine/{{ slug }}/{{ f.nom }}/confirmation/reprise" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Autoriser la reprise</a>
             {% endif %}
             {% if f.porte %}
             <span class="inline-flex items-center whitespace-nowrap rounded-full bg-accent-doux px-2 py-0.5 text-xs font-semibold text-accent" title="Porte humaine ouverte (D52) — étape et run">
               porte ouverte — {{ f.porte.etape }} · run {{ f.porte.run_id[:8] }}
             </span>
-            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/approbation">
-              <input type="hidden" name="gate_id" value="{{ f.porte.id }}">
-              <button type="submit" class="rounded-lg bg-vert px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-vert/85">Approuver</button>
-            </form>
+            <a href="/usine/{{ slug }}/{{ f.nom }}/confirmation/approbation" class="rounded-lg bg-vert px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-vert/85">Approuver</a>
             {% elif f.en_etape %}
             <span class="text-xs italic text-gris">Aucune porte humaine ouverte</span>
             {% endif %}
@@ -130,24 +126,14 @@
             {#- Actions secondaires affichées directement (plus de liste déroulante — choix
                 explicite §12) : refus motivé (§7.3), arrêt (§8.5), annulation (§4.5/D22). -#}
             {% if f.porte %}
-            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/refus" class="flex flex-wrap items-center gap-1.5">
-              <input type="hidden" name="gate_id" value="{{ f.porte.id }}">
-              <input type="text" name="motif" placeholder="Motif du refus" required aria-label="Motif du refus (§7.3)"
-                     class="w-44 rounded-lg border border-ligne bg-carte px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30">
-              <input type="text" name="observations" placeholder="Observations" aria-label="Observations (conservées)"
-                     class="w-36 rounded-lg border border-ligne bg-carte px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30">
-              <button type="submit" class="rounded-lg border border-rouge/40 bg-carte px-3 py-2 text-sm font-medium text-rouge transition hover:bg-rouge-doux">Refuser</button>
-            </form>
+            {#- E11-F03 — motif et observations collectés par le dialogue de confirmation -#}
+            <a href="/usine/{{ slug }}/{{ f.nom }}/confirmation/refus" class="rounded-lg border border-rouge/40 bg-carte px-3 py-2 text-sm font-medium text-rouge transition hover:bg-rouge-doux">Refuser</a>
             {% endif %}
             {% if f.en_etape %}
-            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/arret">
-              <button type="submit" class="rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">Arrêt</button>
-            </form>
+            <a href="/usine/{{ slug }}/{{ f.nom }}/confirmation/arret" class="rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">Arrêt</a>
             {% endif %}
             {% if f.annulable %}
-            <form method="post" action="/usine/{{ slug }}/{{ f.nom }}/annulation">
-              <button type="submit" class="rounded-lg border border-rouge/40 bg-carte px-3 py-2 text-sm font-medium text-rouge transition hover:bg-rouge-doux">Annuler</button>
-            </form>
+            <a href="/usine/{{ slug }}/{{ f.nom }}/confirmation/annulation" class="rounded-lg border border-rouge/40 bg-carte px-3 py-2 text-sm font-medium text-rouge transition hover:bg-rouge-doux">Annuler</a>
             {% endif %}
             </div>
           </div>
