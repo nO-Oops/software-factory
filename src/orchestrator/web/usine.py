@@ -1200,6 +1200,7 @@ def _enregistrer_projet_sous_verrou(
     slug: str,
     root: Path,
     surcharges_recipes: dict[str, str] | None = None,
+    surcharges_validation: dict[str, list[str]] | None = None,
 ) -> tuple[bool, str]:
     """Insertion chirurgicale dans ``factory.projets`` (§5.1) — tout le reste conservé
     octet pour octet, relecture de vérification intégrale, retour arrière atomique en cas
@@ -1215,13 +1216,25 @@ def _enregistrer_projet_sous_verrou(
         ``root:`` puis, le cas échéant, ``surcharges: recipes:`` — uniquement les écarts
         au défaut global, triés pour un registre déterministe."""
         lignes = [f'{indent}  {slug}:', f'{indent}    root: "{root}"']
-        if surcharges_recipes:
+        if surcharges_recipes or surcharges_validation:
             lignes.append(f"{indent}    surcharges:")
-            lignes.append(f"{indent}      recipes:")
-            lignes.extend(
-                f'{indent}        {cle}: "{ref}"'
-                for cle, ref in sorted(surcharges_recipes.items())
-            )
+            if surcharges_recipes:
+                lignes.append(f"{indent}      recipes:")
+                lignes.extend(
+                    f'{indent}        {cle}: "{ref}"'
+                    for cle, ref in sorted(surcharges_recipes.items())
+                )
+            if surcharges_validation:
+                # Micro-lot E11 (F05) — contrôles qualité ajoutés au projet : fusion
+                # strictement additive au socle commun au lancement (REC-016).
+                lignes.append(f"{indent}      validation:")
+                for cle in sorted(surcharges_validation):
+                    lignes.append(f"{indent}        {cle}:")
+                    lignes.append(f"{indent}          controles:")
+                    lignes.extend(
+                        f'{indent}            - "{identifiant}"'
+                        for identifiant in surcharges_validation[cle]
+                    )
         return "\n".join(lignes)
 
     # PyYAML retient la DERNIÈRE clé en cas de doublon (régression terrain E10.11) :
@@ -1281,6 +1294,17 @@ def _enregistrer_projet_sous_verrou(
             with contextlib.suppress(OSError):
                 _ecrire_configuration(chemin, texte)
             return False, "surcharges Recipes invisibles après insertion — retour arrière"
+    if surcharges_validation:  # micro-lot E11 (F05) — idem pour les contrôles qualité
+        brut_validation = (inscrit.surcharges.validation or {}) if inscrit.surcharges else {}
+        lues_validation = {
+            str(position.value): list(regles.controles or [])
+            for position, regles in brut_validation.items()
+        }
+        attendues = {cle: list(ids) for cle, ids in surcharges_validation.items()}
+        if lues_validation != attendues:
+            with contextlib.suppress(OSError):
+                _ecrire_configuration(chemin, texte)
+            return False, "surcharges qualité invisibles après insertion — retour arrière"
     return True, ""
 
 
@@ -1624,6 +1648,51 @@ async def projet_supprimer(
     )
 
 
+def _formulaire_qualite_projet(
+    reglages: FactorySettings, slug: str
+) -> tuple[list[dict[str, object]], str | None]:
+    """Micro-lot E11 (E11-F05/F07) — ajouts de contrôles qualité propres au projet.
+
+    Pré-cochage : valeurs EFFECTIVES hors socle commun (fusion §3.4) ; les entrées du
+    socle sont affichées figées — il ne peut être ni retiré ni affaibli (REC-016).
+    Un socle illisible se rend honnêtement (motif) au lieu d'un formulaire trompeur."""
+    from orchestrator.pilote import qualite as pilote_qualite
+
+    try:
+        socle = pilote_qualite.charger_socle()
+    except pilote_qualite.ReferentielRefuseError as exc:
+        return [], f"référentiel qualité commun illisible — {exc}"
+    workflow = resoudre_workflow(reglages, slug)
+    from orchestrator.features.controles import CONTROLES_DETERMINISTES
+
+    lignes: list[dict[str, object]] = []
+    for position in ETAPES_EXECUTION:
+        instantane_vide = pilote_qualite.instantaner(position, socle, [])
+        identifiants_socle = sorted(
+            entree.id
+            for entree in instantane_vide.entrees
+            if entree.origine == "socle_commun"
+        )
+        effectifs = sorted(workflow.controles.get(position) or [])
+        # Options filtrées par applicabilité réelle (D51) — un contrôle non applicable
+        # à l'étape ne serait de toute façon pas recevable en configuration.
+        options = [
+            identifiant
+            for identifiant in sorted(pilote_qualite.MOTEURS_CONNUES - set(identifiants_socle))
+            if identifiant not in CONTROLES_DETERMINISTES
+            or position in CONTROLES_DETERMINISTES[identifiant].etapes_applicables
+        ]
+        lignes.append(
+            {
+                "position": position.value,
+                "socle": identifiants_socle,
+                "options": options,
+                "coches": sorted(set(effectifs) - set(identifiants_socle)),
+            }
+        )
+    return lignes, None
+
+
 @router.get("/usine/{slug}/modifier", response_model=None)  # union — doctrine V1
 def projet_modifier_formulaire(request: Request, slug: str) -> HTMLResponse | RedirectResponse:
     """§3.1/D34 — formulaire d'édition pré-rempli (nom, description, Recipes effectuelles
@@ -1639,6 +1708,7 @@ def projet_modifier_formulaire(request: Request, slug: str) -> HTMLResponse | Re
     # Pré-cochage sur les valeurs EFFECTIVES du projet (surcharges fusionnées au défaut
     # global — §3.4/D44) : la modification mirror le catalogue de la création.
     etapes, anomalies = _catalogue_recettes(resoudre_workflow(reglages, slug).recipes)
+    qualite_formulaire, qualite_motif = _formulaire_qualite_projet(reglages, slug)
     return templates.TemplateResponse(
         request,
         "usine/modifier.html",
@@ -1648,6 +1718,8 @@ def projet_modifier_formulaire(request: Request, slug: str) -> HTMLResponse | Re
             "manifeste": manifeste,
             "etapes_recettes": etapes,
             "anomalies_stock": anomalies,
+            "qualite_formulaire": qualite_formulaire,
+            "qualite_motif": qualite_motif,
         },
     )
 
@@ -1673,6 +1745,79 @@ async def projet_modifier_post(
     # des surcharges (§3.4). Aucun champ recipe_* soumis → registre laissé intact.
     formulaire = await request.form()
     champs_recettes = [cle for cle in formulaire if str(cle).startswith("recipe_")]
+    champs_qualite = [cle for cle in formulaire if str(cle).startswith("ctrl_")]
+    # Marqueurs par étape (micro-lot E11) : le formulaire n'en émet que pour les étapes
+    # offrant réellement une saisie — ils distinguent « étape présentée, rien de coché »
+    # (effacement explicite des ajouts de cette étape) de « étape non présentée »
+    # (valeur conservée — le formulaire ne détruit jamais ce qu'il ne présente pas).
+    etapes_marquees = {
+        str(cle)[len("qualite_etape_") :]
+        for cle in formulaire
+        if str(cle).startswith("qualite_etape_")
+    }
+    # Marqueur de section : soumission SANS aucune étape exprimée = remise à zéro
+    # explicite de tous les ajouts qualité — sinon indistinguable d'un envoi étranger
+    # à la section (rétrocompatibilité : sans marqueur ni champ, comportement E10).
+    qualite_soumise = bool(
+        "qualite_section" in formulaire or champs_qualite or etapes_marquees
+    )
+    # État courant des deux familles de surcharges — relu UNE fois ici (instantané de la
+    # requête) pour la comparaison honnête « avant/après » et la consignation au journal.
+    entree_projet = reglages.projets.get(slug)  # type: ignore[arg-type]
+    surcharges_projet = entree_projet.surcharges if entree_projet is not None else None
+    validation_courantes = {
+        str(position.value): list(regles.controles or [])
+        for position, regles in (
+            (surcharges_projet.validation if surcharges_projet else None) or {}
+        ).items()
+    }
+    courantes = {
+        str(cle): valeur
+        for cle, valeur in (
+            (surcharges_projet.recipes if surcharges_projet else {}) or {}
+        ).items()
+    }
+    # Micro-lot E11 (E11-F05) — contrôles qualité ajoutés : catalogue fermé uniquement
+    # (D51), étapes du cycle connues, validé AVANT toute écriture comme les Recipes.
+    validation_nouvelles: dict[str, list[str]] = {}
+    if champs_qualite or etapes_marquees:
+        from orchestrator.pilote.qualite import MOTEURS_CONNUES
+
+        positions_valides = {str(position) for position in ETAPES_EXECUTION}
+        exprimees = {str(cle)[len("ctrl_") :] for cle in champs_qualite} | etapes_marquees
+        etapes_inconnues = sorted(exprimees - positions_valides)
+        if etapes_inconnues:
+            return _retour(
+                f"étape « {', '.join(etapes_inconnues)} » hors du cycle d'exécution — refusée.",
+                erreur=True,
+            )
+        for cle in sorted(champs_qualite):
+            position = str(cle)[len("ctrl_") :]
+            identifiants = sorted({str(valeur) for valeur in formulaire.getlist(cle)})
+            inconnus = [
+                identifiant
+                for identifiant in identifiants
+                if identifiant not in MOTEURS_CONNUES
+            ]
+            if inconnus:
+                return _retour(
+                    f"contrôle(s) « {', '.join(inconnus)} » inconnu(s) du catalogue fermé "
+                    f"pour « {position} » — refusé (D51).",
+                    erreur=True,
+                )
+        # Mise à jour chirurgicale PAR ÉTAPE : les étapes exprimées prennent leurs
+        # valeurs cochées (rien de coché ⇒ effacement de cette étape) ; les étapes non
+        # exprimées conservent leur valeur actuelle. Marqueur de section seul (aucune
+        # étape exprimée) ⇒ remise à zéro explicite de tous les ajouts.
+        validation_nouvelles = {cle: list(ids) for cle, ids in validation_courantes.items()}
+        for position in sorted(exprimees):
+            proposes = sorted(
+                {str(valeur) for valeur in formulaire.getlist(f"ctrl_{position}")}
+            )
+            if proposes:
+                validation_nouvelles[position] = proposes
+            else:
+                validation_nouvelles.pop(position, None)
     ecarts: dict[str, str] = {}
     if champs_recettes:
         stock = _stock_recettes()
@@ -1707,56 +1852,66 @@ async def projet_modifier_post(
         except (OSError, StorageError) as exc:  # modifié mais non consigné — jamais mentir
             return _retour(f"projet modifié mais non consigné — journal : {exc}", erreur=True)
         morceaux.append(f"projet modifié (§3.1/D34) — champs : {', '.join(modifies)}")
-    if champs_recettes:  # surcharges Recipes — mise à jour chirurgicale du registre
-        entree = reglages.projets.get(slug)  # type: ignore[arg-type]
-        courantes = {
-            str(cle): valeur
-            for cle, valeur in (
-                (entree.surcharges.recipes if entree is not None and entree.surcharges else {})
-                or {}
-            ).items()
-        }
-        if ecarts != courantes:
-            chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
-            try:
-                with _verrou_configuration(chemin_config):  # paire retrait + insertion atomique
-                    sauvegarde = chemin_config.read_text(encoding="utf-8")
-                    ok, motif_registre = _retirer_projet_sous_verrou(chemin_config, slug)
-                    if not ok:
-                        return _retour(
-                            f"projet modifié mais registre non mis à jour — {motif_registre}.",
-                            erreur=True,
-                        )
-                    ok, motif_registre = _enregistrer_projet_sous_verrou(
-                        chemin_config, slug, racine, ecarts or None
+    # Déclenchement sur ÉCart REAL des deux familles de surcharges (Recipes E10 et
+    # contrôles qualité du micro-lot E11) — sinon une soumission qualité seule serait
+    # silencieusement ignorée (« aucun changement effectif » trompeur).
+    if (champs_recettes or qualite_soumise) and (
+        ecarts != courantes or validation_nouvelles != validation_courantes
+    ):  # surcharges — mise à jour chirurgicale du registre
+        chemin_config = Path(os.environ.get(CONFIG_ENV_VAR, str(DEFAULT_CONFIG_PATH)))
+        try:
+            with _verrou_configuration(chemin_config):  # paire retrait + insertion atomique
+                sauvegarde = chemin_config.read_text(encoding="utf-8")
+                ok, motif_registre = _retirer_projet_sous_verrou(chemin_config, slug)
+                if not ok:
+                    return _retour(
+                        f"projet modifié mais registre non mis à jour — {motif_registre}.",
+                        erreur=True,
                     )
-                    if not ok:
-                        with contextlib.suppress(OSError):  # restauration atomique (§11.3)
-                            _ecrire_configuration(chemin_config, sauvegarde)
-                        return _retour(
-                            f"projet modifié mais registre non mis à jour — {motif_registre} "
-                            "(configuration restaurée).",
-                            erreur=True,
-                        )
-            except (OSError, StorageError) as exc:
-                return _retour(
-                    f"projet modifié mais registre non mis à jour — verrou de configuration "
-                    f"indisponible : {exc}.",
-                    erreur=True,
+                ok, motif_registre = _enregistrer_projet_sous_verrou(
+                    chemin_config, slug, racine, ecarts or None, validation_nouvelles or None
                 )
-            echec_journal = _consigner_configuration(
-                {
-                    "nature": "modification de projet",
-                    "projet": slug,
-                    "surcharges_recipes": {"avant": dict(courantes), "apres": dict(ecarts)},
-                }
+                if not ok:
+                    with contextlib.suppress(OSError):  # restauration atomique (§11.3)
+                        _ecrire_configuration(chemin_config, sauvegarde)
+                    return _retour(
+                        f"projet modifié mais registre non mis à jour — {motif_registre} "
+                        "(configuration restaurée).",
+                        erreur=True,
+                    )
+        except (OSError, StorageError) as exc:
+            return _retour(
+                f"projet modifié mais registre non mis à jour — verrou de configuration "
+                f"indisponible : {exc}.",
+                erreur=True,
             )
+        payloads: dict[str, object] = {
+            "nature": "modification de projet",
+            "projet": slug,
+            "surcharges_recipes": {"avant": dict(courantes), "apres": dict(ecarts)},
+        }
+        if qualite_soumise:
+            payloads["surcharges_qualite"] = {
+                "avant": validation_courantes,
+                "apres": dict(validation_nouvelles),
+            }
+        echec_journal = _consigner_configuration(payloads)
+        if ecarts != courantes:
             precision = (
                 f" — surcharges Recipes : {', '.join(sorted(ecarts))}"
                 if ecarts
                 else " — surcharges Recipes effacées (entrée pure)"
             )
             morceaux.append(f"surcharges Recipes mises à jour (§3.4/D44){precision}")
+        if qualite_soumise:
+            detail_qualite = (
+                "; ".join(
+                    f"{position} : {', '.join(identifiants)}"
+                    for position, identifiants in sorted(validation_nouvelles.items())
+                )
+                or "tous les ajouts qualité effacés (retour au défaut global)"
+            )
+            morceaux.append(f"contrôles qualité projet mis à jour (E11-F05) — {detail_qualite}")
     if not morceaux:  # sans changement effectif — aucune écriture (doctrine V1)
         return _retour(f"projet « {slug} » — aucun changement effectif, manifeste intact.")
     if echec_journal is not None:

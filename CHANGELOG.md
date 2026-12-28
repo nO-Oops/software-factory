@@ -9,6 +9,49 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — lot 5 : diagnostics et réconciliation contrôlée (E11-F07)**. Six sondes de santé
+  (``pilote/sante.py``, ADR-071) : handshake Temporal (délai configurable 3 s [1..30]),
+  version Goose ≥ plancher 1.57, fraîcheur du scanner (dernier tick < 2 × intervalle, d'après
+  ``logs/scans.jsonl``), runs ouverts confrontés aux processus vivants, filesystem (racines
+  listables/stat + collisions), écart d'orchestration ≤ tolérance ; états
+  ``sain/dégradé/indisponible/inconnu`` — toute vérification impossible vaut inconnu, jamais
+  sain (§11) ; cache TTL 5 s reconstructible et coutures d'injection (``_ping_temporal``,
+  ``_version_goose_brute``, ``inspecteur=``, ``workflows_ouverts=``). Nouveaux modules
+  ``pilote/diagnostics.py`` (flux séparés ADR-073 : ``logs/scans.jsonl``,
+  ``logs/diagnostics-usine.jsonl``, ``<projet>/.orchestrator/diagnostics/diagnostics.jsonl`` —
+  sérialisation canonique UTC ISO-8601 Z, clés triées, UTF-8 non échappé ; cinq genres
+  OBSERVATION/PROPOSITION/DECISION/APPLICATION/VERIFICATION) et ``pilote/scan_manuel.py``
+  (passage ajouté sans toucher la cadence périodique — même verrou single-flight D40,
+  REC-021). **Matrice ADR-072 à six cas** : run ouvert sans processus (clôture via escalade
+  D54, identité stricte pid+pgid+lstart ±120 s D63), déplacement manuel d'exécution terminée
+  (primitive E10 différée D61, refus si exécution ouverte), collision d'identité (**aucune
+  correction** — rappel de la disposition humaine D60), intention pending périmée (rejet tracé
+  du lanceur existant, TOCTOU), fin absente mais processus vivant (**enquête seule**, blocage
+  sûr), écart Temporal↔journal (réconciliation prudente D58, idempotence ``decision_id``).
+  Décisions humaines par correction avec **revalidation des préconditions juste avant
+  application** (REC-023), état différé tracé si le monde a changé (CA-6), protection des
+  fonctionnalités en exécution active (REC-024/D61). Instrumentation best-effort de
+  ``boucle_scanner`` : historisation des ticks, zéro changement de cadence (§10/D26 — un échec
+  d'écriture n'interrompt jamais la boucle). Nouvel écran ``/usine/diagnostics`` (zéro
+  JavaScript) : santé des composants, scans historisés, propositions en attente avec
+  justification/précondition/risque/effet attendu, approbation/refus explicites, historique
+  intégral (D25) ; lien « Diagnostics » dans la navigation. Correctif annexe signalé par mypy
+  strict : la validation de configuration déclarait les moteurs contextuels E11 acceptés mais
+  évaluait leur applicabilité sur un contrôle absent — branche rendue explicite. 37 tests Tier 1
+  dédiés (``tests/test_diagnostic_e11.py``, ``tests/test_micro_lot_qualite_projet.py``) ;
+  suite complète : 1147 tests verts.
+- **E11 — micro-lot (reliquat du lot F05) : formulaire des contrôles qualité propres au
+  projet**. Les ajouts projet deviennent éditables depuis ``/usine/<slug>/modifier`` : socle
+  commun figé rappelé à l'écran (fusion strictement additive REC-016 — aucun écran ni route ne
+  peut le retirer ni l'affaiblir), options filtrées par applicabilité réelle (catalogue fermé
+  D51), note honnête quand aucune saisie additionnelle n'est offerte, pré-cochage des valeurs
+  effectuelles hors socle. Soumission validée **avant toute écriture** (identifiant inconnu ⇒
+  refus ; étape hors cycle ⇒ refus ; combinaison invalide ⇒ rejet de la configuration avec
+  retour arrière atomique après relecture intégrale), réécriture chirurgicale du registre sous
+  verrou, **par étape** : les étapes exprimées prennent leurs valeurs cochées, les étapes non
+  exprimées conservent la leur (le formulaire ne détruit jamais ce qu'il ne présente pas),
+  jeton de section seul = remise à zéro explicite. Consignation au journal global
+  ``config-changes.jsonl`` (famille ``surcharges_qualite`` avant/après, D16/D28).
 - **E11 — lot 4 : catalogue et administration des Recipes (E11-F06)**. Nouveau module
   ``orchestrator/pilote/catalogue.py`` : inventaire du stock atelier par réutilisation de la
   résolution E10 ``reconnaitre`` (D42 « lister = résoudre »), étendue de l'espace réservé

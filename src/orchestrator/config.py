@@ -147,6 +147,16 @@ class ReglesValidation(BaseModel):
         return donnees
 
 
+def _moteurs_supplementaires_connus() -> frozenset[str]:
+    """Moteurs de contrôle hors catalogue E10 — import paresseux pour éviter le cycle
+    ``config`` ↔ ``pilote.qualite`` (qui importe déjà ``config``). Ces identifiants
+    (E11-F05/ADR-067) sont applicables à toutes les étapes d'exécution ; leur évaluation
+    contextuelle relève du référentiel qualité, pas du catalogue §7.1."""
+    from orchestrator.pilote.qualite import MOTEURS_CONNUES
+
+    return MOTEURS_CONNUES - frozenset(CONTROLES_DETERMINISTES)
+
+
 def _motifs_checklist(validation: dict[Position, ReglesValidation]) -> list[str]:
     """Valide les checklists configurées (§7.1/D51) — identifiants du catalogue fermé,
     applicabilité à l'étape clé, cohérence avec le mode effectif, non-vacuité."""
@@ -170,15 +180,19 @@ def _motifs_checklist(validation: dict[Position, ReglesValidation]) -> list[str]
             motifs.append(f"contrôles en double pour « {etape.value} » (D51)")
         for nom in controles:
             controle = CONTROLES_DETERMINISTES.get(nom)
-            if controle is None:
+            moteur_contextuel = nom in _moteurs_supplementaires_connus()
+            if controle is None and not moteur_contextuel:
                 motifs.append(
                     f"contrôle « {nom} » inconnu du catalogue pour « {etape.value} » "
                     "(§7.1, D51)"
                 )
-            elif etape not in controle.etapes_applicables:
+            elif controle is not None and etape not in controle.etapes_applicables:
                 motifs.append(
                     f"contrôle « {nom} » non applicable à l'étape « {etape.value} » (D51)"
                 )
+            # Moteur contextuel E11 (empreinte_recipe_verifiee) : son applicabilité est
+            # portée par le référentiel qualité (étapes du socle), pas par le catalogue
+            # déterministe — aucune vérification d'étape ici (E11-F05/ARB-03).
         if len(set(appreciations)) != len(appreciations):
             motifs.append(f"appréciations en double pour « {etape.value} » (D51)")
         for libelle in appreciations:

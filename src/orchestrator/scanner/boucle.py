@@ -31,6 +31,7 @@ from collections.abc import Callable
 from orchestrator.config import Settings, resoudre_workflow
 from orchestrator.errors import DomainError
 from orchestrator.journal.evenements import horodatage_courant
+from orchestrator.pilote.diagnostics import TickScan, consigner_tick_scan
 from orchestrator.scanner.balayage import balayer_si_libre
 
 logger = logging.getLogger(__name__)
@@ -51,14 +52,32 @@ async def boucle_scanner(obtenir_reglages: Callable[[], Settings], arreter: asyn
         compteur += 1
         tick_id = f"{horodatage_courant()}-{compteur:04d}"
         projets = sorted(reglages.factory.projets.items(), key=lambda paire: str(paire[0]))
+        balayes: list[str] = []
+        erreurs: list[str] = []
         for slug, inscrit in projets:
             try:
                 workflow = resoudre_workflow(reglages.factory, str(slug))
                 # Single-flight (D40) : verrou occupé → tick sauté (« missed », sûr
                 # par idempotence §10) ; échec du projet → constaté, les autres suivent.
                 balayer_si_libre(inscrit.root, str(slug), workflow, tick_id=tick_id)
+                balayes.append(str(slug))
             except (DomainError, OSError) as exc:
                 logger.warning("balayage du projet %s sauté : %s", slug, exc)
+                erreurs.append(f"{slug} : {exc}")
+        # E11-F07/ADR-073 — historisation best-effort du tick (support de la sonde
+        # scanner) : écriture légère, AUCUN changement de cadence (§10/D26) ; un échec
+        # d'écriture ne doit jamais interrompre la boucle périodique.
+        with contextlib.suppress(Exception):
+            consigner_tick_scan(
+                reglages.logging.root,
+                TickScan(
+                    horodatage=horodatage_courant(),
+                    origine="periodique",
+                    tick_id=tick_id,
+                    projets=tuple(balayes),
+                    erreurs=tuple(erreurs),
+                ),
+            )
         # Intervalle écoulé → le tick suivant relit la configuration (§15/D20).
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(arreter.wait(), timeout=intervalle)
