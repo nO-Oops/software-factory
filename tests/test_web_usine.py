@@ -24,7 +24,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from orchestrator.api.main import create_app
-from orchestrator.features.contract import FeatureYaml, serialiser
+from orchestrator.features.contract import FeatureYaml, decharger, serialiser
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal
@@ -662,6 +662,83 @@ def test_vers_ready_propose_seulement_en_backlog(usine: SimpleNamespace) -> None
 
     assert 'action="/usine/demo/dans-backlog/vers-ready"' in corps  # slug complet
     assert corps.count("/vers-ready") == 1  # action primaire réservée aux membres du backlog
+
+
+# -- Création d'une fonctionnalité depuis l'interface (§4.1/D62 — DOC-02) --------------------
+
+
+def test_creation_fonctionnalite_creee_en_backlog_et_tracee(usine: SimpleNamespace) -> None:
+    reponse = usine.client.post(
+        "/usine/demo/fonctionnalites", data={"nom": "nouvelle-feature"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    dossier = usine.racine / "states" / "backlog" / "nouvelle-feature"
+    assert dossier.is_dir()  # dossier nu — aucun descriptif obligatoire en backlog (§4.1)
+    assert not (dossier / "feature.yaml").exists()
+    mouvements = [
+        e.donnees
+        for e in EcrivainJournal(usine.racine).lire_evenements()
+        if e.categorie is CategorieJournal.DEPLACEMENTS_DOSSIERS
+    ]
+    assert mouvements == [{"source": None, "cible": "backlog", "creation": True}]  # D24/D62
+    assert list((usine.racine / ".orchestrator" / "intents" / "pending").iterdir()) == []
+    assert usine.lanceur.signaux == []  # aucun signal — la création n'ouvre aucun workflow
+
+
+def test_creation_fonctionnalite_avec_description_ecrit_contrat(usine: SimpleNamespace) -> None:
+    reponse = usine.client.post(
+        "/usine/demo/fonctionnalites",
+        data={"nom": "f-desc", "description": "Décrire la chose"},
+        follow_redirects=False,
+    )
+
+    assert reponse.status_code == 303 and "info=" in reponse.headers["location"]
+    chemin = usine.racine / "states" / "backlog" / "f-desc" / "feature.yaml"
+    contrat = decharger(chemin.read_text(encoding="utf-8"))  # contrat clos §9.4
+    assert contrat.description == "Décrire la chose" and contrat.criteres_acceptation is None
+
+
+def test_creation_fonctionnalite_nom_invalide_refusee(usine: SimpleNamespace) -> None:
+    reponse = usine.client.post(
+        "/usine/demo/fonctionnalites", data={"nom": "nom.invalide"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert "nom invalide" in unquote(reponse.headers["location"])  # garde-fou en amont §4.1
+    assert list((usine.racine / "states" / "backlog").iterdir()) == []  # aucune écriture
+    assert EcrivainJournal(usine.racine).lire_evenements() == []  # aucune trace
+
+
+def test_creation_fonctionnalite_doublon_refusee(usine: SimpleNamespace) -> None:
+    _deposer(usine.racine, "Feature", Position.READY)  # déjà porté (casse différente)
+
+    reponse = usine.client.post(
+        "/usine/demo/fonctionnalites", data={"nom": "feature"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert "unicité" in unquote(reponse.headers["location"])
+    assert not (usine.racine / "states" / "backlog" / "feature").exists()
+
+
+def test_creation_fonctionnalite_projet_absent_refusee(usine: SimpleNamespace) -> None:
+    reponse = usine.client.post(
+        "/usine/inconnu/fonctionnalites", data={"nom": "f"}, follow_redirects=False
+    )
+
+    assert reponse.status_code == 303 and "erreur=" in reponse.headers["location"]
+    assert "registre" in unquote(reponse.headers["location"])
+
+
+def test_creation_fonctionnalite_formulaire_propose_sur_ecran_projet(
+    usine: SimpleNamespace,
+) -> None:
+    corps = usine.client.get("/usine/demo/journal").text
+
+    assert 'action="/usine/demo/fonctionnalites"' in corps  # slug complet
+    assert 'name="nom"' in corps and 'name="description"' in corps
+    assert "Créer une fonctionnalité" in corps
 
 
 def test_ecran_projet_toutes_les_actions_portent_le_slug_complet(usine: SimpleNamespace) -> None:

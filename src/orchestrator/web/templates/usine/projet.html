@@ -154,6 +154,31 @@
   {% endif %}
 </section>
 
+{#- Création d'une fonctionnalité (§4.1/D62) — formulaire explicite, zéro JavaScript :
+    dossier states/backlog/<nom> créé par la Software Factory (nom valide, unicité du nom
+    dans tout le projet, verrou projet) ; le dépôt est tracé aux journaux. -#}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold">Créer une fonctionnalité</h2>
+  <p class="mt-1 text-sm text-gris">§4.1 — création directe en <code class="rounded bg-fond px-1 py-0.5 font-mono text-xs">backlog</code> : nom valide obligatoire, unicité du nom dans tout le projet (NFC, casse ignorée). Le passage à <code class="rounded bg-fond px-1 py-0.5 font-mono text-xs">ready</code> reste une décision explicite.</p>
+  <form method="post" action="/usine/{{ slug }}/fonctionnalites" class="mt-3 grid gap-x-4 gap-y-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
+    <label for="creation-nom" class="text-sm font-semibold sm:self-start sm:pt-2">Nom</label>
+    <div>
+      <input id="creation-nom" type="text" name="nom" required maxlength="100" placeholder="Nom du dossier de la fonctionnalité"
+             class="w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30">
+      <p class="mt-1 text-xs text-gris">Lettres latines, accents compris, chiffres, espaces, tirets et soulignés — 100 points de code au plus (§4.1).</p>
+    </div>
+    <label for="creation-description" class="text-sm font-semibold sm:self-start sm:pt-2">Description <span class="font-normal text-gris">(optionnelle)</span></label>
+    <div>
+      <textarea id="creation-description" name="description" rows="2"
+                class="w-full rounded-lg border border-ligne bg-carte px-3 py-2 text-sm font-normal focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"></textarea>
+      <p class="mt-1 text-xs text-gris">Renseignée → écrite dans <code class="rounded bg-fond px-1 py-0.5 font-mono text-xs">feature.yaml</code> (contrat §9.4) ; vide → dossier nu, aucun fichier descriptif obligatoire en backlog.</p>
+    </div>
+    <div class="sm:col-start-2">
+      <button type="submit" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Créer en backlog</button>
+    </div>
+  </form>
+</section>
+
 {#- Constats persistants (D31) — état courant recalculé par relecture du journal -#}
 {% if projet.constats %}
 <section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">

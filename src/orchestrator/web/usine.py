@@ -12,6 +12,11 @@ tick suivant), suppression d'un projet depuis le tableau (§5.1/D44 — corbeill
 du nom, confirmation explicite par saisie de l'identifiant : retrait chirurgical du
 registre puis données supprimées sous garde anti-erreur de registre).
 
+Création d'une fonctionnalité (§4.1/D62) : formulaire explicite du nom (et description
+facultative), garde-fous en amont (nom valide D28, unicité NFC + casse sur l'index global
+nom → positions D60), dossier ``states/backlog/<nom>`` créé par la Software Factory sous
+verrou projet et dépôt tracé aux journaux (``features/creation.py``).
+
 Le glisser-déposer manuel n'autorise jamais rien (§4.2) : seuls des formulaires explicites
 existent, chacun tracé sans identité d'acteur (D16). Les écrans projets V1 sont préservés —
 routeur séparé ; les règles métier restent dans les services et primitives (§9.3), les
@@ -54,9 +59,10 @@ from orchestrator.config import (
     load_settings,
     resoudre_workflow,
 )
-from orchestrator.errors import CorruptProjectDataError, StorageError
+from orchestrator.errors import CorruptProjectDataError, StorageError, UnsafePathError
 from orchestrator.features.admission import FICHIER_CONTRAT, evaluer_dossier_ready
 from orchestrator.features.contract import decharger
+from orchestrator.features.creation import CreationRefuseeError, creer_fonctionnalite
 from orchestrator.features.graph import construire_graphe_effectif
 from orchestrator.features.mouvements import (
     FonctionnaliteAmbigueError,
@@ -647,6 +653,43 @@ async def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectRe
             "info": request.query_params.get("info"),
             "erreur": request.query_params.get("erreur"),
         },
+    )
+
+
+# -- Création d'une fonctionnalité (§4.1/D62) -------------------------------------------------
+
+
+@router.post("/usine/{slug}/fonctionnalites")
+async def creation_fonctionnalite(
+    request: Request, slug: str, nom: str = Form(""), description: str = Form("")
+) -> RedirectResponse:
+    """§4.1/D62 — création d'une fonctionnalité depuis l'interface : dossier
+    ``states/backlog/<nom>`` créé par la Software Factory sous verrou projet, garde-fous
+    en amont (nom valide D28, unicité NFC + casse sur l'index global nom → positions,
+    D60), aucun écrasement. Description facultative → ``feature.yaml`` (contrat §9.4) ;
+    le dépôt est tracé aux journaux (catégorie « Déplacements de dossiers »,
+    ``source: null``, ``creation: true``) — aucun signal, aucune intention."""
+
+    def _retour_projet(message: str | None, *, erreur: bool = False) -> RedirectResponse:
+        """Bandeau porté par l'écran projet — l'action ne fait jamais quitter la fiche (§12)."""
+        return _retour(message, erreur=erreur, projet=slug)
+
+    reglages = _reglages_factory()
+    racine = _racine_projet(reglages, slug)
+    if racine is None:
+        return _retour_projet(
+            f"création refusée — projet « {slug} » absent du registre (D44).", erreur=True
+        )
+    try:
+        creer_fonctionnalite(racine, nom, description=description)
+    except CreationRefuseeError as exc:
+        return _retour_projet(f"création refusée — {exc}", erreur=True)
+    except (OSError, StorageError, UnsafePathError, VerrouIndisponibleError) as exc:
+        return _retour_projet(
+            f"création de « {nom} » impossible — {type(exc).__name__} : {exc}", erreur=True
+        )
+    return _retour_projet(
+        f"« {nom} » créée en « backlog » — dépôt tracé aux journaux (§4.1/D62)."
     )
 
 

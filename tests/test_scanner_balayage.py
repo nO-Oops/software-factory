@@ -28,6 +28,7 @@ from pydantic import ValidationError
 from orchestrator.config import FactorySettings, ProjetInscrit, Settings, WorkflowResolu
 from orchestrator.errors import StorageError
 from orchestrator.features.contract import FeatureYaml, serialiser
+from orchestrator.features.creation import creer_fonctionnalite
 from orchestrator.features.positions import ETAPES_EXECUTION, Position
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal, TypeFinExecution
@@ -827,3 +828,24 @@ def test_p1_08_reparation_differee_pendant_execution_puis_emise(tmp_path: Path) 
 
     (intention,) = [i for i in apres.intentions if i.kind is NatureIntention.REMISE_EN_PLACE]
     assert (intention.position_source, intention.position_cible) == ("test", "analysis")
+
+
+def test_d62_creation_interface_tracee_puis_supprimee_intention_reconstruction(
+    tmp_path: Path,
+) -> None:
+    # D62 (§4.1) — la création depuis l'interface est tracée (source nulle, cible backlog) :
+    # l'identité est connue du journal, une suppression ultérieure est reconstruite (§11.2).
+    racine = _projet(tmp_path)
+    cree = creer_fonctionnalite(racine, "nouvelle")
+
+    sain = balayer_projet(racine, "demo", _workflow(), tick_id=TICK)
+    assert sain.constats == () and sain.intentions == ()  # dépôt en entry — constat nul
+
+    shutil.rmtree(cree)
+    rapport = balayer_projet(racine, "demo", _workflow(), tick_id="tick-test-0002")
+
+    (intention,) = [
+        i for i in rapport.intentions if i.kind is NatureIntention.RECONSTRUCTION
+    ]
+    assert intention.feature == "nouvelle" and intention.position_cible == "backlog"
+    assert "dossier-manquant:nouvelle" in _cles(rapport)

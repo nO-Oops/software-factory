@@ -3,7 +3,7 @@
 Ce projet adhère aux principes de [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 et au versionnage sémantique. Les décisions de conception sont consignées dans
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
-révision (actuellement **0.38**).
+révision (actuellement **0.39**).
 
 ## [0.2.0] — 2026-12-27
 
@@ -233,6 +233,18 @@ interface d'administration complète.
   toute trace par `ExecutionEnCoursError` ; l'activité `restore_misplaced_folder`
   traduit ce refus en `ApplicationError` rejouable.
 
+- Création d'une fonctionnalité depuis l'interface (ADR-062/D62,
+  spécification rév. 0.39 — audit DOC-02) : formulaire explicite de l'écran
+  projet (`POST /usine/{slug}/fonctionnalites`, nom obligatoire, description
+  facultative), primitive `features/creation.py::creer_fonctionnalite` sous
+  verrou projet (`mkdir` exclusif, liens symboliques refusés), garde-fous en
+  amont avant toute écriture et toute trace (nom valide D28, unicité NFC +
+  repli de casse sur l'index global nom → positions D60, description conforme
+  §9.4) ; description renseignée → `feature.yaml` (critères nuls), vide →
+  dossier nu ; dépôt tracé en « Déplacements de dossiers » (`source: null`,
+  `cible: backlog`, `creation: true`) — l'identité devient connue du journal,
+  une suppression ultérieure relève du §11.2 ; aucun signal, aucune intention.
+
 ### Archivé
 
 - Cinq scripts d'acceptation E10 placés sous `scripts/archive/` (audit de
@@ -375,8 +387,16 @@ interface d'administration complète.
   émise après la fin ; intention `remise_en_place` différée puis appliquée ; remise en
   place directe refusée pendant l'exécution sans mouvement journalisé
   (`test_scanner_balayage.py`, `test_workflows_lancement.py`).
-- Suite de tests : 951 passés / 1 skip légitime ; ruff et mypy clean
-  (51 fichiers sourcés).
+- Création d'une fonctionnalité depuis l'interface (D62/ADR-062) : dossier
+  `states/backlog/<nom>` créé et tracé (`source: null`, `cible: backlog`,
+  `creation: true`), description facultative écrite au contrat (§9.4),
+  description vide → dossier nu ; noms invalides, doublons (casse, NFD),
+  collision d'identité entre positions, description hors bornes, `backlog`
+  absent ou lié par lien symbolique → refus sans écriture ni trace ; création
+  tracée puis supprimée → intention `reconstruction` vers `backlog`
+  (`test_features_creation.py`, `test_web_usine.py`, `test_scanner_balayage.py`).
+- Suite de tests : 975 passés / 1 skip légitime ; ruff et mypy clean
+  (52 fichiers sourcés).
 
 ### Limites connues
 

@@ -1,19 +1,19 @@
 # Conception technique — Software Factory V2 (E10)
 
-- **Date** : 2026-12-21 — **révision du 2026-12-28** (alignement sur la spécification 0.38,
-  les décisions D45 à D61 et l'état livré 0.2.0).
+- **Date** : 2026-12-21 — **révision du 2026-12-28** (alignement sur la spécification 0.39,
+  les décisions D45 à D62 et l'état livré 0.2.0).
 - **Nature** : livrable P0.a du plan de jalons E10 — conception technique détaillée. Document de
   pilotage et d'architecture, non normatif : la seule base fonctionnelle de référence demeure la
   spécification 03 (`specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md`,
-  révision 0.38) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
+  révision 0.39) ; l'historique des versions : `CHANGELOG.md` (version courante 0.2.0).
 - **Gouvernance** : décision D36 / ADR-036 (méthodologie) ; décisions techniques consignées aux
-  ADR **D39 à D61** (`docs/adr/ADR-039-*.md` … `ADR-061-*.md`) — **toutes ACTÉES** (D39–D44
-  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D56 le 2026-12-27 ; D57 à D61 le
+  ADR **D39 à D62** (`docs/adr/ADR-039-*.md` … `ADR-062-*.md`) — **toutes ACTÉES** (D39–D44
+  validées le 2026-12-21 ; D45 le 2026-12-26 ; D46 à D56 le 2026-12-27 ; D57 à D62 le
   2026-12-28) ; toute ambiguïté du cadrage suit le cycle D36 point 8 (nouvelle décision + ADR +
   révision du cadrage), aucune modification silencieuse.
-- **Entrées** : spécification 03 (rév. 0.38) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
+- **Entrées** : spécification 03 (rév. 0.39) ; `docs/plan-jalons-e10.md` (validé 2026-12-21) ;
   ADR-036 (méthodologie), ADR-037 (Recipes, C2 arbitrée), ADR-038 (Goose et CI, C3 arbitré),
-  ADR-039 à ADR-061 ; code livré 0.2.0 (`src/orchestrator/`, 951 tests passés + 1 skip documenté).
+  ADR-039 à ADR-062 ; code livré 0.2.0 (`src/orchestrator/`, 975 tests passés + 1 skip documenté).
 
 ---
 
@@ -37,7 +37,9 @@ durable de démarrage — l'intention pending est le journal de bord du lancemen
 idempotente), **D58** (commandes humaines durables — journal d'abord, `decision_id`, accusé,
 réconciliation), **D59** (annulation traitée dès la fin normale de la Recipe), **D60**
 (collision d'identité entre positions — constat global, aucune intention, disposition humaine
-explicite) et **D61** (réparation d'un déplacement manuel différée pendant une exécution Goose).
+explicite), **D61** (réparation d'un déplacement manuel différée pendant une exécution Goose)
+et **D62** (création d'une fonctionnalité depuis l'interface — formulaire explicite,
+garde-fous en amont, dépôt tracé).
 La livraison formelle (archive, empreinte hors archive, preuve en venv frais — sections E/F de la
 recette E10.11) reste à produire pour 0.2.0 (§16).
 
@@ -65,6 +67,7 @@ src/orchestrator/
 │   ├── criteres.py       squelette des critères de validation (§7.1, D30)
 │   ├── mouvements.py     primitives contrôlées §9.3 (déplacer, revenir_en_backlog,
 │   │                     remettre_en_place, reconstruire, rechercher_dossier) — verrou projet
+│   ├── creation.py       création d'une fonctionnalité depuis l'interface (§4.1/D62) — verrou projet
 │   ├── projet.py         lecture/écriture du manifeste project.yaml (D34)
 │   ├── squelette.py      création d'un projet géré (arbre §9.1 ; D37/D45/D46)
 │   ├── recipes.py        reconnaissance du stock atelier (lister = résoudre, D42/D46), noms
@@ -137,6 +140,15 @@ le modèle `Project` reste le contrat de `project.yaml`) ; l'accueil `/` redirig
   configurable). Le **retour en backlog** des non-admis est exécuté en **mouvement direct
   journalisé** (`revenir_en_backlog`) — la nature d'intention `retour_backlog` reste dans
   l'ensemble clos C4 et traitée défensivement au lancement (§6.3).
+- **Création d'une fonctionnalité depuis l'interface** (`POST /usine/{slug}/fonctionnalites`,
+  formulaire de la fiche projet, §4.1/D62) : champs `nom` obligatoire et `description`
+  facultative ; la primitive `features/creation.py::creer_fonctionnalite` crée le dossier
+  `states/backlog/<nom>` sous verrou projet (`mkdir` exclusif, symlinks refusés) après
+  garde-fous en amont (nom valide D28, unicité NFC + casse sur l'index global nom → positions
+  D60, description conforme §9.4) — rien n'est écrit ni tracé en cas de refus ; description
+  renseignée → `feature.yaml` (critères nuls), vide → dossier nu ; dépôt tracé en
+  « Déplacements de dossiers » (`source: null`, `cible: backlog`, `creation: true`), ni
+  signal ni intention.
 - **Modification d'un projet** (`GET/POST /usine/<slug>/modifier`) : formulaire miroir de la
   création (D47/ADR-047) — nom et description du manifeste (`modifier_projet` — écriture
   atomique, relecture pydantic), identifiant et racine immuables, et **choix des Recipes par
@@ -1136,8 +1148,8 @@ auparavant définies mais non consommées).
 - **Règle du jalon vert** (D36 pt 2) : suite complète passée à chaque jalon — l'ensemble des
   tests V1 jamais en régression ; ruff et mypy propres ; au moins un test de scénario par critère
   du §15 couvert (matrice complète = livrable E10.11, `docs/matrice-couverture-e10.md`).
-- **État 0.2.0** : 951 tests passés + 1 skip documenté (952 collectés ; 36 modules de tests),
-  `ruff check src tests scripts` et `mypy src` (51 fichiers) propres.
+- **État 0.2.0** : 975 tests passés + 1 skip documenté (976 collectés ; 37 modules de tests),
+  `ruff check src tests scripts` et `mypy src` (52 fichiers) propres.
 - **Graphe exécutable (D48/ADR-048)** : invariants G1–G5 et refus d'arcs arrière / sortants de
   `delivery` (`tests/test_features_graphe.py`), validation au chargement sur le workflow résolu
   défauts + projets (`tests/test_configuration_v2.py`), routage du succès `test` et repli
@@ -1233,6 +1245,13 @@ auparavant définies mais non consommées).
   après la fin ; intention `remise_en_place` différée puis appliquée ; remise en place directe
   refusée pendant l'exécution sans mouvement journalisé (`tests/test_scanner_balayage.py`,
   `tests/test_workflows_lancement.py`).
+- **Création depuis l'interface (D62/ADR-062)** : dossier `states/backlog/<nom>` créé et
+  tracé (`source: null`, `cible: backlog`, `creation: true`), description facultative écrite
+  au contrat (§9.4), description vide → dossier nu ; noms invalides, doublons (casse, NFD),
+  collision d'identité entre positions, description hors bornes, `backlog` absent ou lié par
+  lien symbolique → refus sans écriture ni trace ; création tracée puis supprimée → intention
+  `reconstruction` vers `backlog` (`tests/test_features_creation.py`,
+  `tests/test_web_usine.py`, `tests/test_scanner_balayage.py`).
 - **Stock livré** : `tests/test_stock_recipes_livre.py` — garde-fou Tier 1 sur les 49 YAML de
   `recipes/` (placeholders ↔ paramètres, `default` des optionnels, mapping par défaut de
   `configuration/application.yaml` résolu vers le stock).
@@ -1335,7 +1354,11 @@ refus avant toute trace des primitives, du lanceur et des routes web — spécif
 différée pendant une exécution Goose : `fonctionnalites_en_execution` dérivé du journal,
 constat mentionnant le report, aucune intention `remise_en_place` pendant l'exécution, statut
 `differe` au lanceur, `ExecutionEnCoursError` avant toute trace, activité rejouable —
-spécification rév. 0.38).
+spécification rév. 0.38) ; **D62/ADR-062** — §2.2, §4.1, §12, §13 et §14 complétés (création
+d'une fonctionnalité depuis l'interface : formulaire explicite, primitive
+`features/creation.py`, garde-fous en amont dont l'unicité sur l'index global nom → positions
+D60, description facultative au contrat §9.4, dépôt tracé `source: null` / `cible: backlog` /
+`creation: true` — spécification rév. 0.39).
 
 ## 15. Points ouverts — statut au 27 décembre 2026
 
@@ -1401,7 +1424,12 @@ spécification rév. 0.38).
    P1-07 clos) ; spécification rév. 0.37. **D61/ADR-061** — réparation d'un déplacement manuel
    différée pendant une exécution Goose (`fonctionnalites_en_execution` dérivé du journal,
    constat de report sans intention, lanceur `differe`, `ExecutionEnCoursError` avant toute
-   trace, activité rejouable — P1-08 clos) ; spécification rév. 0.38.
+   trace, activité rejouable — P1-08 clos) ; spécification rév. 0.38. **D62/ADR-062** —
+   création d'une fonctionnalité depuis l'interface (formulaire explicite de la fiche projet,
+   primitive `features/creation.py` sous verrou projet, garde-fous en amont — nom valide,
+   unicité NFC + casse sur l'index global nom → positions, description conforme §9.4 —,
+   description facultative au contrat, dépôt tracé `source: null` / `cible: backlog` /
+   `creation: true`, ni signal ni intention — DOC-02 clos) ; spécification rév. 0.39.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
    `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran
