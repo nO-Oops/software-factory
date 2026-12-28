@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{#- E11-F06 — Catalogue des Recipes : inventaire du stock atelier (lister = résoudre,
+    D42) + file des candidates en attente (ADR-070). Zéro JavaScript ; les actions
+    humaines (validation, refus, publication, disponibilité) sont des formulaires
+    natifs POST — la publication reste write-once et jamais automatique. -#}
+{% macro badge_cycle(statut) -%}
+{%- set tons = {
+      "publiee": "bg-vert-doux",
+      "controles_reussis": "bg-vert-doux",
+      "remise_disponible": "bg-vert-doux",
+      "validee": "bg-accent-doux",
+      "deposee": "bg-ligne",
+      "refusee": "bg-ligne",
+      "controles_echoues": "bg-rouge-doux",
+      "indisponible": "bg-rouge-doux",
+    } -%}
+<span class="rounded-full {{ tons.get(statut, 'bg-ligne') }} px-2 py-0.5 text-xs font-medium">{{ statut }}</span>
+{%- endmacro %}
+{% block titre %}Catalogue des Recipes{% endblock %}
+{% block contenu %}
+
+<div class="mb-6 flex flex-wrap items-baseline justify-between gap-3">
+  <h1 class="text-2xl font-bold tracking-tight">Catalogue des Recipes</h1>
+  <p class="text-xs italic text-gris">
+    Stock atelier : <code class="not-italic">{{ stock }}</code> — relevé le {{ releve_le }} (UTC).
+  </p>
+</div>
+
+{% include "_messages.html" %}
+
+{% if inventaire.motif %}
+<p class="mb-4 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-3 text-sm font-medium text-rouge">
+  Inventaire impossible — {{ inventaire.motif }}
+</p>
+{% endif %}
+
+{% if inventaire.anomalies %}
+<div class="mb-6 rounded-xl border border-orange/25 bg-orange-doux p-4">
+  <h2 class="mb-2 text-sm font-semibold">Anomalies d'agencement (affichées, jamais corrigées silencieusement — §11)</h2>
+  <ul class="list-inside list-disc space-y-1 text-sm text-gris">
+    {% for anomalie in inventaire.anomalies %}<li>{{ anomalie }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<section class="mb-8">
+  <h2 class="mb-3 text-lg font-semibold">Versions publiées</h2>
+  {% if not inventaire.bundles %}
+  <p class="rounded-xl border border-ligne bg-carte p-6 text-sm text-gris">
+    Aucune Recipe publiée au stock atelier — déposez une candidate ci-dessous.
+  </p>
+  {% else %}
+  <div class="overflow-x-auto rounded-xl border border-ligne bg-carte">
+    <table class="w-full text-left text-sm">
+      <thead class="border-b border-ligne text-xs uppercase tracking-wide text-gris">
+        <tr>
+          <th class="px-4 py-2">Bundle</th>
+          <th class="px-4 py-2">Version</th>
+          <th class="px-4 py-2">Disponibilité</th>
+          <th class="px-4 py-2">Titre</th>
+          <th class="px-4 py-2">Fichiers</th>
+          <th class="px-4 py-2">Empreinte SHA-256</th>
+          <th class="px-4 py-2"></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-ligne">
+        {% for bundle in inventaire.bundles %}
+          {% for version in bundle.versions %}
+        <tr>
+          <td class="px-4 py-2 font-mono text-xs">{{ version.bundle }}</td>
+          <td class="px-4 py-2 font-mono text-xs">{{ version.libelle }}</td>
+          <td class="px-4 py-2">
+            {% if version.disponible %}
+            <span class="rounded-full bg-vert-doux px-2 py-0.5 text-xs font-medium">disponible</span>
+            {% else %}
+            <span class="rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-medium">indisponible</span>
+            {% endif %}
+            <p class="mt-1 text-[11px] text-gris">{{ version.statut_affiche }}</p>
+          </td>
+          <td class="px-4 py-2">
+            {{ version.titre or "—" }}
+            {% for motif in version.motifs %}
+            <p class="mt-1 text-[11px] text-orange" title="anomalie relevée — affichée, jamais corrigée silencieusement (§11)">{{ motif }}</p>
+            {% endfor %}
+          </td>
+          <td class="px-4 py-2 text-gris">{{ version.nombre_fichiers }}</td>
+          <td class="px-4 py-2 font-mono text-[11px] text-gris" title="{{ version.empreinte or '' }}">
+            {{ (version.empreinte or "—")[:16] }}…
+          </td>
+          <td class="px-4 py-2">
+            <a href="/usine/recipes/{{ version.bundle }}/{{ version.libelle }}"
+               class="font-medium text-accent hover:underline">Fiche</a>
+          </td>
+        </tr>
+          {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<section>
+  <h2 class="mb-3 text-lg font-semibold">Candidates en attente</h2>
+  {% if not inventaire.candidats %}
+  <p class="rounded-xl border border-ligne bg-carte p-4 text-sm text-gris">
+    Aucune candidate en attente — sans validation humaine explicite, rien n'est publié (CA-4).
+  </p>
+  {% else %}
+  <div class="space-y-4">
+    {% for candidat in inventaire.candidats %}
+    <article class="rounded-xl border border-ligne bg-carte p-4">
+      <header class="mb-2 flex flex-wrap items-center gap-3">
+        <h3 class="font-mono text-sm font-semibold">{{ candidat.bundle }}@{{ candidat.libelle }}</h3>
+        {{ badge_cycle(candidat.statut_courant) }}
+        <span class="text-xs text-gris">id {{ candidat.candidate_id[:8] }}… — déposée le {{ candidat.deposee_le or "?" }}</span>
+      </header>
+      {% if candidat.validation %}
+      <p class="mb-1 text-xs text-gris">Contrôles automatiques : {{ candidat.validation }}</p>
+      {% endif %}
+      {% if candidat.motif %}
+      <p class="mb-2 text-xs text-rouge">{{ candidat.motif }}</p>
+      {% endif %}
+      {% if candidat.statut_courant == "controles_echoues" %}
+      <p class="mb-2 text-xs italic text-gris">
+        Un contrôle automatique échoué interdit la publication (CA-3) — corrigez et déposez une nouvelle candidate.
+      </p>
+      {% endif %}
+      <div class="flex flex-wrap items-end gap-3">
+        {% if candidat.statut_courant in ("controles_reussis", "validee") %}
+        <form method="post" action="/usine/recipes/candidats/{{ candidat.candidate_id }}/approuver">
+          <button type="submit"
+                  class="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:opacity-90">
+            Valider (humain)
+          </button>
+        </form>
+        {% endif %}
+        {% if candidat.statut_courant == "validee" %}
+        <form method="post" action="/usine/recipes/candidats/{{ candidat.candidate_id }}/publier">
+          <button type="submit"
+                  class="rounded-lg bg-vert px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:opacity-90">
+            Publier (write-once)
+          </button>
+        </form>
+        {% endif %}
+        {% if candidat.statut_courant != "refusee" %}
+        <form method="post" action="/usine/recipes/candidats/{{ candidat.candidate_id }}/refuser"
+              class="flex items-end gap-2">
+          <label class="text-xs text-gris">Motif du refus
+            <input type="text" name="motif" maxlength="200"
+                   class="mt-1 block w-56 rounded-lg border border-ligne bg-fond px-2 py-1.5 text-sm" />
+          </label>
+          <button type="submit"
+                  class="rounded-lg border border-ligne bg-carte px-3 py-1.5 text-sm font-medium text-rouge shadow-sm transition hover:border-rouge">
+            Refuser
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <details class="mt-6 rounded-xl border border-ligne bg-carte p-4">
+    <summary class="cursor-pointer text-sm font-semibold">Déposer une nouvelle candidate</summary>
+    <p class="mb-3 mt-2 text-xs text-gris">
+      Mêmes champs que le dépôt E10 (la limite connue D47 est levée — ADR-070 pt 2) : la recipe
+      principale devient le point d'entrée conventionnel <code>recipe.yaml</code> ; sub-recipes et
+      spécifications couvertes par l'empreinte SHA-256. Le dépôt déclenche les contrôles
+      automatiques ; la publication exige ensuite une validation humaine explicite.
+    </p>
+    <form method="post" action="/usine/recipes/candidats" enctype="multipart/form-data"
+          class="grid gap-3 sm:grid-cols-2">
+      <label class="text-sm">Nom de bundle
+        <input type="text" name="bundle" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+               class="mt-1 block w-full rounded-lg border border-ligne bg-fond px-2 py-1.5 font-mono text-sm" />
+      </label>
+      <label class="text-sm">Libellé de version (vide → premier « vN » libre)
+        <input type="text" name="libelle" maxlength="32"
+               class="mt-1 block w-full rounded-lg border border-ligne bg-fond px-2 py-1.5 font-mono text-sm" />
+      </label>
+      <label class="text-sm">Recipe principale (fichier)
+        <input type="file" name="fichier" required
+               class="mt-1 block w-full text-sm file:mr-2 file:rounded-md file:border-0 file:bg-accent-doux file:px-2 file:py-1" />
+      </label>
+      <label class="text-sm">Spécifications (facultatif)
+        <input type="file" name="specifications" multiple
+               class="mt-1 block w-full text-sm" />
+      </label>
+      <label class="text-sm sm:col-span-2">Sub-recipes rattachées (facultatif)
+        <input type="file" name="sub_recipes" multiple class="mt-1 block w-full text-sm" />
+      </label>
+      <div class="sm:col-span-2">
+        <button type="submit"
+                class="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:opacity-90">
+          Déposer et contrôler
+        </button>
+      </div>
+    </form>
+  </details>
+</section>
+
+{% endblock %}

@@ -62,6 +62,7 @@ from orchestrator.journal.evenements import (
     TypeFinExecution,
     horodatage_courant,
 )
+from orchestrator.pilote import catalogue as pilote_catalogue
 from orchestrator.pilote import qualite as pilote_qualite
 from orchestrator.workflows.integrite import (
     reconstruire,
@@ -443,6 +444,27 @@ def _executer_recipe(
             "configuration incomplète",
             non_retryable=True,
         )
+    # E11-F06/ADR-070 pt 4 — exclusion AU LANCEMENT des versions marquées indisponibles
+    # (D19) : les exécutions engagées continuent avec leur référence épinglée ; aucune
+    # suppression physique n'intervient jamais. Flux illisible → refus faute de preuve
+    # (§11 : une erreur de lecture n'est jamais traitée comme « saine »).
+    identifiants_recipe = pilote_catalogue.extraire_identifiants(reference)
+    if identifiants_recipe is not None:
+        disponibilite_recipe = pilote_catalogue.sonder_disponibilite(
+            Path(load_settings().storage.recipes_root), *identifiants_recipe
+        )
+        if disponibilite_recipe is False:
+            raise ApplicationError(
+                f"recipe « {reference} » marquée indisponible (E11-F06/D19) — nouveau "
+                "lancement refusé ; remettre la version à disposition ou choisir une autre version",
+                non_retryable=True,
+            )
+        if disponibilite_recipe is None:
+            raise ApplicationError(
+                f"disponibilité de « {reference} » indéterminée (flux de publications "
+                "illisible) — lancement refusé faute de preuve (§11)",
+                non_retryable=True,
+            )
     mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
     # E11-F05/ADR-067 — instantané immuable du référentiel qualité strict : socle
     # commun + ajouts projet, figé au lancement (D50). Le socle est obligatoire :
@@ -513,7 +535,7 @@ def _executer_recipe(
         "racine_recettes": str(load_settings().storage.recipes_root),
         "borne_execution_s": str(reglages.execution.max_duration_s),
         "grace_period_s": str(reglages.execution.grace_period_s),
-        "dossier_logs": str(racine / ".orchestrator" / "logs"),
+        "dossier_logs": str(racine / ".orchestrator" / "logs" / "executions"),
         "run_id": tache.run_id,
     }
 

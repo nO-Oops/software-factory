@@ -153,8 +153,8 @@ def test_rec009_captures_persistantes_survivent_a_la_terminaison(
     resultat = executeur.surveiller(handle)
 
     assert resultat.succes is True
-    sortie = logs / f"{RUN_ID}-sortie.log"
-    erreurs = logs / f"{RUN_ID}-erreurs.log"
+    sortie = logs / f"{RUN_ID}.sortie.log"
+    erreurs = logs / f"{RUN_ID}.erreurs.log"
     assert sortie.exists() and erreurs.exists()  # survie après terminaison
     assert erreurs.read_text(encoding="utf-8") == "fournisseur injoignable\n"
     # Aucun fichier mkstemp ne traîne dans le répertoire temporaire du test.
@@ -242,7 +242,7 @@ def test_classification_stderr_inchangee_avec_capture_persistante(
     assert resultat.succes is False
     assert resultat.nature == "technique"  # code 1 — transitoire (§8.1)
     assert "erreur fournisseur transitoire" in (resultat.motif or "")
-    assert (logs / f"{RUN_ID}-erreurs.log").exists()  # preuve conservée pour la fiche
+    assert (logs / f"{RUN_ID}.erreurs.log").exists()  # preuve conservée pour la fiche
 
 
 # -- B. run_recipe transmet la destination des journaux ------------------------------------
@@ -266,7 +266,7 @@ class EspionExecuteur:
         self.parametres = dict(parametres)
         dossier = Path(parametres["dossier_logs"])
         dossier.mkdir(parents=True, exist_ok=True)
-        (dossier / f"{parametres['run_id']}-sortie.log").write_text("bonjour\n", encoding="utf-8")
+        (dossier / f"{parametres['run_id']}.sortie.log").write_text("bonjour\n", encoding="utf-8")
         return "handle-espion"
 
     def surveiller(self, handle: str) -> ResultatExecution:
@@ -333,9 +333,10 @@ def test_run_recipe_transmet_la_destination_des_journaux(
     finally:
         module_activites._executeur_en_service = original  # type: ignore[assignment]
 
-    assert espion.parametres["dossier_logs"] == str(racine / ".orchestrator" / "logs")
+    attendu = str(racine / ".orchestrator" / "logs" / "executions")
+    assert espion.parametres["dossier_logs"] == attendu
     assert espion.parametres["run_id"] == resultat["run_id"]
-    capture = racine / ".orchestrator" / "logs" / f"{resultat['run_id']}-sortie.log"
+    capture = racine / ".orchestrator" / "logs" / "executions" / f"{resultat['run_id']}.sortie.log"
     assert capture.exists()  # la simulation de capture a atteri où attendu
 
 
@@ -427,12 +428,12 @@ def _arbre_complet(tmp_path: Path) -> Path:
             },
         ],
     )
-    logs = racine / ".orchestrator" / "logs"
+    logs = racine / ".orchestrator" / "logs" / "executions"
     logs.mkdir(parents=True)
-    (logs / f"{RUN_ID}-sortie.log").write_text(
+    (logs / f"{RUN_ID}.sortie.log").write_text(
         "début de session\nGOOSE_TOKEN=super-secret-123\nfin de session\n", encoding="utf-8"
     )
-    (logs / f"{RUN_ID}-erreurs.log").write_text("attention mineure\n", encoding="utf-8")
+    (logs / f"{RUN_ID}.erreurs.log").write_text("attention mineure\n", encoding="utf-8")
     livrable = racine / "states" / "analysis" / "f-un"
     livrable.mkdir(parents=True)
     (livrable / "livrable.md").write_text("# Livrable\n", encoding="utf-8")
@@ -476,10 +477,10 @@ def test_rec011_purge_paresseuse_chirurgicale(tmp_path: Path) -> None:
     paresseuse, ADR-066) — les noms tiers, liens symboliques et fichiers récents
     sont laissés intacts."""
     racine = tmp_path / "projet"
-    logs = racine / ".orchestrator" / "logs"
+    logs = racine / ".orchestrator" / "logs" / "executions"
     logs.mkdir(parents=True)
-    expire = logs / f"{RUN_ID}-sortie.log"
-    recent = logs / f"{AUTRE_RUN}-erreurs.log"
+    expire = logs / f"{RUN_ID}.sortie.log"
+    recent = logs / f"{AUTRE_RUN}.erreurs.log"
     tiers = logs / "notes-du-proprietaire.log"
     expire.write_text("vieux\n", encoding="utf-8")
     recent.write_text("récent\n", encoding="utf-8")
@@ -496,7 +497,7 @@ def test_rec011_purge_paresseuse_chirurgicale(tmp_path: Path) -> None:
     assert recent.exists() and tiers.exists() and lien.is_symlink()
 
     # Déclenchement paresseux via la liste : un second fichier expiré disparaît.
-    autre_expire = logs / f"{AUTRE_RUN}-sortie.log"
+    autre_expire = logs / f"{AUTRE_RUN}.sortie.log"
     autre_expire.write_text("vieux aussi\n", encoding="utf-8")
     os.utime(autre_expire, (vieux_timestamp, vieux_timestamp))
     _ecrire_run(racine, RUN_ID)
@@ -578,7 +579,7 @@ def test_rec012_masquage_conservatif(ligne: str, doit_masquer: bool) -> None:
 
 def test_logs_pagination_bornee_et_clamp(tmp_path: Path) -> None:
     racine = _arbre_complet(tmp_path)
-    gros = racine / ".orchestrator" / "logs" / f"{RUN_ID}-sortie.log"
+    gros = racine / ".orchestrator" / "logs" / "executions" / f"{RUN_ID}.sortie.log"
     gros.write_text("\n".join(f"ligne {i}" for i in range(450)) + "\n", encoding="utf-8")
 
     page1 = obs.lire_logs(racine, RUN_ID, niveau="sortie", page=1, lignes_par_page=200)
@@ -610,7 +611,7 @@ def test_logs_filtre_flux_et_absence_honnete(tmp_path: Path) -> None:
 
 def test_logs_lien_symbolique_refuse(tmp_path: Path) -> None:
     racine = _arbre_complet(tmp_path)
-    capture = racine / ".orchestrator" / "logs" / f"{RUN_ID}-sortie.log"
+    capture = racine / ".orchestrator" / "logs" / "executions" / f"{RUN_ID}.sortie.log"
     vole = tmp_path / "vole.log"
     vole.write_text("contenu emprunté\n", encoding="utf-8")
     capture.unlink()
@@ -734,7 +735,7 @@ def test_fiche_web_synthese_verdicts_chronologie_logs_masques(usine_web: SimpleN
 
 
 def test_fiche_web_pagination_logs_et_filtres(usine_web: SimpleNamespace) -> None:
-    gros = usine_web.racine / ".orchestrator" / "logs" / f"{RUN_ID}-sortie.log"
+    gros = usine_web.racine / ".orchestrator" / "logs" / "executions" / f"{RUN_ID}.sortie.log"
     gros.write_text("\n".join(f"ligne {i}" for i in range(45)) + "\n", encoding="utf-8")
 
     premiere = usine_web.client.get(f"/usine/demo/executions/{RUN_ID}?niveau=sortie").text

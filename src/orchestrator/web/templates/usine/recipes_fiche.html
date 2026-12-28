@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{#- E11-F06 — Fiche d'une version publiée : métadonnées réellement disponibles
+    (CA-1), manifeste haché fichier par fichier (CA-2), historique du cycle de vie
+    (ADR-070/ADR-073) et action de disponibilité — marque append-only, jamais de
+    suppression physique ; la version reste consultable quand elle est indisponible
+    (CA-6). Zéro JavaScript. -#}
+{% block titre %}{{ detail.bundle }}@{{ detail.libelle }} — Recipe{% endblock %}
+{% block contenu %}
+
+<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="/usine/recipes"
+       class="rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-sm font-medium text-gris shadow-sm transition hover:border-accent hover:text-accent">← Catalogue</a>
+    <h1 class="font-mono text-2xl font-bold tracking-tight">{{ detail.bundle }}@{{ detail.libelle }}</h1>
+    {% if detail.disponible %}
+    <span class="rounded-full bg-vert-doux px-2 py-0.5 text-xs font-medium">disponible</span>
+    {% else %}
+    <span class="rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-medium">indisponible</span>
+    {% endif %}
+  </div>
+  <p class="text-xs italic text-gris">Relevé le {{ releve_le }} (UTC) — {{ detail.statut_affiche }}.</p>
+</div>
+
+{% include "_messages.html" %}
+
+{% if detail.motifs %}
+<div class="mb-6 rounded-xl border border-orange/25 bg-orange-doux p-4">
+  <h2 class="mb-2 text-sm font-semibold">Motifs relevés (honnêtes — §11)</h2>
+  <ul class="list-inside list-disc space-y-1 text-sm text-gris">
+    {% for motif in detail.motifs %}<li>{{ motif }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<section class="mb-8 grid gap-4 lg:grid-cols-2">
+  <div class="rounded-xl border border-ligne bg-carte p-4">
+    <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-gris">Métadonnées</h2>
+    <dl class="space-y-2 text-sm">
+      <div class="flex gap-2"><dt class="w-32 shrink-0 text-gris">Titre</dt><dd>{{ detail.titre or "—" }}</dd></div>
+      <div class="flex gap-2">
+        <dt class="w-32 shrink-0 text-gris">Sub-recipes</dt>
+        <dd>
+          {% if detail.sub_recipes %}
+            {% for nom in detail.sub_recipes %}
+            <span class="mr-1 mb-1 inline-block rounded-full bg-ligne px-2 py-0.5 font-mono text-xs">{{ nom }}</span>
+            {% endfor %}
+          {% else %}—{% endif %}
+        </dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="w-32 shrink-0 text-gris">Empreinte</dt>
+        <dd class="break-all font-mono text-xs">{{ detail.empreinte or "manifeste illisible" }}</dd>
+      </div>
+    </dl>
+    {% if detail.instructions_extrait %}
+    <h3 class="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-gris">Instructions (extrait borné)</h3>
+    <pre class="max-h-40 overflow-auto rounded-lg bg-fond p-3 text-xs leading-relaxed">{{ detail.instructions_extrait }}</pre>
+    {% endif %}
+  </div>
+
+  <div class="rounded-xl border border-ligne bg-carte p-4">
+    <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-gris">Disponibilité (D19)</h2>
+    <p class="mb-3 text-sm text-gris">
+      {% if detail.disponible %}
+      Marquer indisponible exclut cette version des <strong>nouveaux lancements</strong> immédiatement ;
+      les exécutions engagées continuent avec leur référence épinglée ; rien n'est supprimé.
+      {% else %}
+      Cette version est exclue des nouveaux lancements. Les exécutions engagées continuent avec
+      leur référence épinglée. La remise à disposition est une action humaine explicite, tracée.
+      {% endif %}
+    </p>
+    {% if detail.disponible %}
+    <form method="post" action="/usine/recipes/{{ detail.bundle }}/{{ detail.libelle }}/disponibilite">
+      <input type="hidden" name="action" value="marquer_indisponible" />
+      <button type="submit"
+              class="rounded-lg border border-rouge/40 bg-rouge-doux px-3 py-1.5 text-sm font-medium text-rouge shadow-sm transition hover:border-rouge">
+        Marquer indisponible
+      </button>
+    </form>
+    {% else %}
+    <form method="post" action="/usine/recipes/{{ detail.bundle }}/{{ detail.libelle }}/disponibilite">
+      <input type="hidden" name="action" value="remettre_disponible" />
+      <button type="submit"
+              class="rounded-lg bg-vert px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:opacity-90">
+        Remettre à disposition
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+
+<section class="mb-8">
+  <h2 class="mb-3 text-lg font-semibold">Manifeste (fichiers couverts par l'empreinte SHA-256 — §9.2)</h2>
+  {% if not detail.fichiers %}
+  <p class="rounded-xl border border-ligne bg-carte p-4 text-sm text-gris">Aucun fichier listé — voir les motifs relevés ci-dessus.</p>
+  {% else %}
+  <div class="overflow-x-auto rounded-xl border border-ligne bg-carte">
+    <table class="w-full text-left text-sm">
+      <thead class="border-b border-ligne text-xs uppercase tracking-wide text-gris">
+        <tr><th class="px-4 py-2">Chemin</th><th class="px-4 py-2">SHA-256</th><th class="px-4 py-2">Octets</th></tr>
+      </thead>
+      <tbody class="divide-y divide-ligne font-mono text-xs">
+        {% for fichier in detail.fichiers %}
+        <tr>
+          <td class="px-4 py-1.5">{{ fichier.chemin }}</td>
+          <td class="px-4 py-1.5 text-gris" title="{{ fichier.sha256 }}">{{ fichier.sha256[:24] }}…</td>
+          <td class="px-4 py-1.5 text-gris">{{ fichier.octets }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<section>
+  <h2 class="mb-3 text-lg font-semibold">Historique du cycle de vie</h2>
+  {% if not detail.historique %}
+  <p class="rounded-xl border border-ligne bg-carte p-4 text-sm text-gris">
+    Aucun événement E11 pour cette version — antérieure au flux <code>_publications.jsonl</code>
+    (ADR-073) ; le disque fait foi pour son existence.
+  </p>
+  {% else %}
+  <ol class="space-y-2">
+    {% for evenement in detail.historique %}
+    <li class="rounded-xl border border-ligne bg-carte px-4 py-2 text-sm">
+      <span class="font-mono text-xs text-gris">{{ evenement.horodatage }}</span>
+      — <span class="font-medium">{{ evenement.statut }}</span>
+      {% if evenement.candidate_id %}<span class="text-xs text-gris">(candidate {{ evenement.candidate_id[:8] }}…)</span>{% endif %}
+      {% if evenement.validation %}<span class="text-xs text-gris">— oracles : {{ evenement.validation }}</span>{% endif %}
+      {% if evenement.motif %}<span class="text-xs text-rouge">— {{ evenement.motif }}</span>{% endif %}
+      {% if evenement.empreinte %}<span class="block break-all font-mono text-[11px] text-gris">{{ evenement.empreinte }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+</section>
+
+{% endblock %}

@@ -31,7 +31,7 @@ au redémarrage (§8.5, D54/ADR-054) vit dans ``workflows/reconciliation.py``.
 Journaux techniques persistants (E11-F04/ADR-066) : lorsque l'appelant renseigne
 ``dossier_logs`` et ``run_id`` dans ``parametres`` (contrat §8.1 inchangé — clés
 supplémentaires que le factice ignore), les captures stdout/stderr deviennent
-``<dossier_logs>/<run_id>-sortie.log`` et ``-erreurs.log`` : elles survivent à la
+``<dossier_logs>/<run_id>.sortie.log`` et ``.erreurs.log`` : elles survivent à la
 terminaison du processus (REC-009) et leur conservation relève de la purge
 paresseuse de ``pilote.executions``. Sans ces paramètres, les captures restent
 éphémères (comportement historique — supprimées par ``_nettoyer``).
@@ -227,7 +227,7 @@ def _ouvrir_captures(
     Retourne ``(descriptor_sortie, chemin_sortie, descriptor_erreurs,
     chemin_erreurs, persistants)``. Si ``dossier_logs`` et ``run_id`` sont fournis
     (clés supplémentaires du contrat §8.1), les captures sont **persistantes** :
-    ``<dossier_logs>/<run_id>-sortie.log`` et ``-erreurs.log``, survivant à la
+    ``<dossier_logs>/<run_id>.sortie.log`` et ``.erreurs.log``, survivant à la
     terminaison du processus (REC-009) ; la rétention relève alors de la purge
     paresseuse de ``pilote.executions`` (ARB-02/ADR-066). Sinon, captures
     éphémères classiques (``mkstemp``, supprimées par ``_nettoyer``).
@@ -239,8 +239,8 @@ def _ouvrir_captures(
     run_id = parametres.get("run_id")
     if dossier_brut and run_id and "/" not in run_id and ".." not in run_id:
         dossier = Path(dossier_brut)
-        chemin_sortie = dossier / f"{run_id}-sortie.log"
-        chemin_erreurs = dossier / f"{run_id}-erreurs.log"
+        chemin_sortie = dossier / f"{run_id}.sortie.log"
+        chemin_erreurs = dossier / f"{run_id}.erreurs.log"
         try:
             dossier.mkdir(parents=True, exist_ok=True)
             descriptor_sortie = os.open(

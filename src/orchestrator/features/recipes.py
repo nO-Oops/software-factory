@@ -88,6 +88,8 @@ def reconnaitre(racine_recipes: Path) -> tuple[tuple[VersionReconnue, ...], list
 
     prefixe = racine_recipes.name  # motif locateur neutre vis-à-vis du stock (D46)
     for entree_bundle in sorted(racine_recipes.iterdir()):
+        if entree_bundle.name.startswith("_"):
+            continue  # espace réservé E11 (ADR-073) : flux _publications.jsonl, _candidats/
         if entree_bundle.is_file() or entree_bundle.is_symlink():
             motifs.append(
                 f"{prefixe}/{entree_bundle.name} : fichier hors agencement — "
@@ -100,6 +102,8 @@ def reconnaitre(racine_recipes: Path) -> tuple[tuple[VersionReconnue, ...], list
             continue
 
         for entree_version in sorted(entree_bundle.iterdir()):
+            if entree_version.name.startswith("_"):
+                continue  # espace réservé E11 (ADR-073)
             if not entree_version.is_dir():
                 motifs.append(
                     f"{prefixe}/{entree_bundle.name}/{entree_version.name} : fichier hors "

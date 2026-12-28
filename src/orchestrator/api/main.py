@@ -23,6 +23,7 @@ from orchestrator.api.routes import projects as projects_routes
 from orchestrator.config import ConfigurationError, Settings, load_settings
 from orchestrator.filesystem import ProjectRepository
 from orchestrator.services import ProjectService
+from orchestrator.web import catalogue as web_catalogue
 from orchestrator.web import executions as web_executions
 from orchestrator.web import pilotage as web_pilotage
 from orchestrator.web import usine as web_usine
@@ -73,10 +74,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(STATICS_DIR)), name="static")
 
     # Interface E11 (pilotage opérationnel) — montée avant l'usine : les littéraux
-    # /usine/configuration* et /usine/<slug>/executions* priment sur tout gabarit
-    # dynamique éventuel.
+    # /usine/configuration*, /usine/<slug>/executions* et /usine/recipes* primant
+    # sur tout gabarit dynamique éventuel.
     app.include_router(web_pilotage.router)
     app.include_router(web_executions.router)
+    app.include_router(web_catalogue.router)
 
     # Interface usine (E10.10) : écrans HTML de la fabrique. Les vues ne touchent jamais
     # Temporal : seule une action humaine (§7.3/§8.5) construit un lanceur, paresseusement.

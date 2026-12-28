@@ -42,11 +42,11 @@ from orchestrator.workflows.taches import ExecutionTask
 
 #: Sous-dossiers machines du projet (§9.1) — suivi technique et journaux.
 _SOUS_RUNS = "runs"
-_SOUS_LOGS = "logs"
+_SOUS_LOGS = "logs/executions"
 
 #: Suffixes des captures persistantes (alignés sur ``executors/goose.py``).
-_SUFFIXE_SORTIE = "-sortie.log"
-_SUFFIXE_ERREURS = "-erreurs.log"
+_SUFFIXE_SORTIE = ".sortie.log"
+_SUFFIXE_ERREURS = ".erreurs.log"
 
 #: Marqueur du plancher §3.1 — présence réelle exigée, lien symbolique refusé.
 _MARQUEUR_LIVRABLE = "livrable.md"
@@ -269,8 +269,8 @@ def masquer(texte: str) -> tuple[str, bool]:
 
 def purger_logs(racine: Path, jours: int) -> tuple[int, str | None]:
     """Supprime les captures expireées — déclenchée **à la lecture** (aucun cron,
-    ADR-066). Chirurgicale : seuls les fichiers ``<uuid>-sortie.log`` /
-    ``<uuid>-erreurs.log`` à la racine de ``.orchestrator/logs`` sont candidats ;
+    ADR-066). Chirurgicale : seuls les fichiers ``<uuid>.sortie.log`` /
+    ``<uuid>.erreurs.log`` dans ``.orchestrator/logs/executions`` sont candidats ;
     les liens symboliques et noms non conformes sont laissés intacts (§11.3).
 
     Retourne ``(nombre_purgé, motif_du_premier_échec_ou_None)`` — un fichier

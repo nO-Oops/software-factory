@@ -9,6 +9,29 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — lot 4 : catalogue et administration des Recipes (E11-F06)**. Nouveau module
+  ``orchestrator/pilote/catalogue.py`` : inventaire du stock atelier par réutilisation de la
+  résolution E10 ``reconnaitre`` (D42 « lister = résoudre »), étendue de l'espace réservé
+  ``_`` (ADR-073 : flux ``_publications.jsonl``, répertoire ``_candidats/`` — jamais des
+  anomalies d'agencement) ; fiche détaillée avec manifeste haché fichier par fichier et
+  métadonnées réellement disponibles (CA-1/CA-2). Cycle de vie des candidates selon
+  ADR-070 : statuts **clos** dérivés par rejeu d'un flux append-only
+  ``<stock>/_publications.jsonl`` (sérialisation canonique ADR-073, aucun registre
+  autoritaire) — dépôt multipart (la limite connue D47 est levée), contrôles automatiques
+  immédiats (structurels puis oracles Goose best-effort D38 pt 4, mention explicite si le
+  binaire est absent), validation/refus humains explicites (CA-3/CA-4), publication
+  write-once déléguée à ``publier_recipe`` (oracles rejoués, traçage global D46/ADR-046),
+  indisponibilité/remise à disposition tracées sans jamais supprimer (D19/CA-6).
+  **Garde au lancement** dans ``run_recipe`` : une version marquée indisponible est exclue
+  immédiatement des nouveaux lancements (refus fonctionnel non rechargeable) ; un flux
+  illisible rend la disponibilité indéterminée → lancement refusé faute de preuve (§11).
+  Nouveaux écrans web (zéro JavaScript) : ``/usine/recipes`` (inventaire + file des
+  candidates + formulaire de dépôt) et ``/usine/recipes/<bundle>/<libellé>`` (fiche,
+  manifeste, historique du cycle de vie, action de disponibilité) ; lien « Recipes » dans la
+  navigation. Alignement du lot F04 sur l'ADR-073 : captures techniques désormais dans
+  ``.orchestrator/logs/executions/<run-id>.{sortie,erreurs}.log`` (écriture, lecture et
+  purge alignées ensemble). 36 tests Tier 1 dédiés (`tests/test_catalogue_recipes_e11.py`) ;
+  suite complète : 1110 tests verts.
 - **E11 — lot 3 : observabilité des exécutions (E11-F04)**. Les journaux techniques
   cessent d'être éphémères : l'exécuteur Goose dépose désormais ses captures dans
   ``<projet>/.orchestrator/logs/<run_id>-{sortie,erreurs}.log`` quand ``run_recipe``

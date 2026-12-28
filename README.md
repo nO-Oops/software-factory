@@ -27,6 +27,9 @@ src/orchestrator/
 │   ├── executions.py   Routeur E11 /usine/<slug>/executions : observabilité des
 │   │                   exécutions (E11-F04 — liste paginée, fiche de synthèse,
 │   │                   journaux techniques persistants masqués et purgés à la lecture)
+│   ├── catalogue.py    Routeur E11 /usine/recipes : catalogue des Recipes (E11-F06 —
+│   │                   inventaire D42, candidates ADR-070, publication write-once,
+│   │                   disponibilité D19 ; limite connue D47 levée)
 │   ├── tailwind/       Outillage de compilation Tailwind (build local — jamais à l'exécution)
 │   └── static/         Assets vendorisés : tailwind.css, app.css (crochets), htmx.min.js
 ├── features/     Domaine E10 : positions sous states/ (D45), contrat feature.yaml (§9.4),
@@ -45,8 +48,10 @@ src/orchestrator/
                   ADR-065…ADR-076) : console de configuration (F08), référentiel
                   qualité strict (F05 — socle commun + snapshots + porte §9.5),
                   observabilité des exécutions (F04 — logs persistants, fiches de
-                  synthèse, purge paresseuse) ; lots suivants F06…F01 à venir
-                  (pas de base de données, filesystem autoritaire)
+                  synthèse, purge paresseuse), catalogue des Recipes (F06 — cycle de
+                  vie des candidates ADR-070, flux _publications.jsonl, exclusion au
+                  lancement D19) ; lots suivants F07…F01 à venir (pas de base de
+                  données, filesystem autoritaire)
 ```
 
 ## Arbre d'un projet géré et stock atelier de Recipes
@@ -103,7 +108,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (1074 tests + 1 skip documenté)
+pytest -q                          # suite complète (1110 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
