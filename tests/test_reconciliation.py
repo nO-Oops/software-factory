@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
+import subprocess
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,8 +43,10 @@ from orchestrator.scanner.balayage import (
     balayer_projet,
 )
 from orchestrator.workflows import activites
+from orchestrator.workflows import reconciliation as module_reconciliation
 from orchestrator.workflows import worker as module_worker
 from orchestrator.workflows.reconciliation import (
+    ErreurInspectionProcessus,
     InspecteurProcessus,
     ProcessusVivant,
     RapportReconciliation,
@@ -125,6 +128,7 @@ class _InspecteurFaux:
         *,
         ignore_term: bool = False,
         inassimilable: bool = False,
+        pannes: list[Exception | None] | None = None,
     ) -> None:
         self.processus = list(processus or [])
         self.signaux: list[tuple[int, int]] = []
@@ -132,9 +136,16 @@ class _InspecteurFaux:
         self._instant = 0.0
         self._ignore_term = ignore_term
         self._inassimilable = inassimilable
+        # P0-R1 : file d'exceptions levées par ``lister`` (``None`` = appel réussi) —
+        # simule une inspection du système de processus impossible.
+        self._pannes = list(pannes or [])
 
     def lister(self) -> list[ProcessusVivant]:
         self.appels_lister += 1
+        if self._pannes:
+            panne = self._pannes.pop(0)
+            if panne is not None:
+                raise panne
         return list(self.processus)
 
     def signaler(self, pgid: int, sig: int) -> None:
@@ -581,3 +592,136 @@ def test_scanner_ne_resout_pas_constat_reconciliation(tmp_path: Path) -> None:
 
     assert cle not in rapport.constats_resolus
     assert cle in EcrivainJournal(racine).constats_ouverts()
+
+
+# -- P0-R1 (amendement ADR-054, recontrôle E10) : inspection impossible -------------
+
+
+def _ps_fake(returncode: int = 0, stdout: str = "") -> Any:
+    return subprocess.CompletedProcess(
+        args=["ps"], returncode=returncode, stdout=stdout, stderr=""
+    )
+
+
+def test_lister_processus_ps_introuvable_leve(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P0-R1 : ``ps`` inexécutable → erreur typée, jamais une table vide."""
+
+    def introuvable(*args: Any, **kwargs: Any) -> Any:
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(module_reconciliation.subprocess, "run", introuvable)
+    with pytest.raises(ErreurInspectionProcessus):
+        module_reconciliation.lister_processus()
+
+
+def test_lister_processus_delai_depasse_leve(monkeypatch: pytest.MonkeyPatch) -> None:
+    def expire(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd="ps", timeout=10)
+
+    monkeypatch.setattr(module_reconciliation.subprocess, "run", expire)
+    with pytest.raises(ErreurInspectionProcessus):
+        module_reconciliation.lister_processus()
+
+
+def test_lister_processus_code_non_nul_leve(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        module_reconciliation.subprocess, "run", lambda *a, **k: _ps_fake(returncode=1)
+    )
+    with pytest.raises(ErreurInspectionProcessus):
+        module_reconciliation.lister_processus()
+
+
+def test_lister_processus_sortie_inexploitable_leve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stdout non vide sans aucune ligne analysable : inspection peu fiable → erreur."""
+    monkeypatch.setattr(
+        module_reconciliation.subprocess,
+        "run",
+        lambda *a, **k: _ps_fake(stdout="### !!!\n??? ---\n"),
+    )
+    with pytest.raises(ErreurInspectionProcessus):
+        module_reconciliation.lister_processus()
+
+
+def test_lister_processus_table_vide_legitime_apres_succes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inspection réussie sans aucun processus : table vide légitime, pas d'erreur."""
+    monkeypatch.setattr(
+        module_reconciliation.subprocess, "run", lambda *a, **k: _ps_fake(stdout="")
+    )
+    assert module_reconciliation.lister_processus() == []
+
+
+def test_lister_processus_parse_la_table_valide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ligne = "100 100 Wed Dec 24 08:00:00 2025 goose run --recipe x"
+    monkeypatch.setattr(
+        module_reconciliation.subprocess, "run", lambda *a, **k: _ps_fake(stdout=ligne + "\n")
+    )
+    processus = module_reconciliation.lister_processus()
+    assert len(processus) == 1
+    assert processus[0].pid == 100 and processus[0].pgid == 100
+    assert processus[0].debut_epoch is not None
+    assert processus[0].commande == "goose run --recipe x"
+
+
+def test_inspektion_impossible_initiale_bloque_au_lieu_de_cloturer(
+    tmp_path: Path,
+) -> None:
+    """P0-R1 : ps en panne à l'inspection initiale — jamais « groupe absent » : run
+    laissé ouvert, constat persistant, aucun signal, rapport bloquant."""
+    racine = _projet(tmp_path)
+    _demarrer(racine, tache=_tache(pid=100, pgid=100))
+    faux = _InspecteurFaux([_leader()], pannes=[ErreurInspectionProcessus("ps en panne")])
+
+    rapport = reconcilier_racine(racine, slug="demo", inspecteur=faux.inspecteur())
+
+    assert rapport.bloque and rapport.en_attente == (RUN,)
+    assert rapport.cloturees == () and rapport.neutralisees == ()
+    assert faux.signaux == []
+    cle = f"{PREFIXE_CONSTAT_RECONCILIATION}{RUN}"
+    assert EcrivainJournal(racine).constats_ouverts() == [cle]
+    assert EcrivainJournal(racine).executions_sans_termine() == [RUN]
+    assert _fins(racine) == []
+
+
+def test_inspektion_impossible_en_cours_d_escalade_bloque(tmp_path: Path) -> None:
+    """P0-R1 : panne après SIGTERM — la sondage ne peut conclure « groupe vide » :
+    blocage sûr, run ouvert, un seul cran envoyé (SIGKILL jamais atteint)."""
+    racine = _projet(tmp_path)
+    _demarrer(racine, tache=_tache(pid=100, pgid=100))
+    # Première inspection réussie (leader vivant), puis panne pendant la grâce.
+    faux = _InspecteurFaux(
+        [_leader()], ignore_term=True, pannes=[None, ErreurInspectionProcessus("ps en panne")]
+    )
+
+    rapport = reconcilier_racine(
+        racine, slug="demo", grace_period_s=1, inspecteur=faux.inspecteur()
+    )
+
+    assert rapport.bloque and rapport.en_attente == (RUN,)
+    assert faux.signaux == [(100, signal.SIGTERM)]
+    assert EcrivainJournal(racine).executions_sans_termine() == [RUN]
+    assert _fins(racine) == []
+
+
+def test_assurer_reconcilie_leve_si_inspektion_impossible_puis_rejoue(
+    tmp_path: Path,
+) -> None:
+    """P0-R1 : la garde avant nouvelle Recipe bloque tant que l'inspection est
+    impossible ; environnement réparé, elle se rejoue et solde le run."""
+    racine = _projet(tmp_path)
+    _demarrer(racine, tache=_tache(pid=100, pgid=100))
+    reglages = FactorySettings(projets={"demo": ProjetInscrit(root=racine)})
+    en_panne = _InspecteurFaux([], pannes=[ErreurInspectionProcessus("ps en panne")])
+
+    with pytest.raises(ReconciliationBloqueeError):
+        assurer_reconcilie(racine, "demo", reglages, inspecteur=en_panne.inspecteur())
+
+    sain = _InspecteurFaux([])  # ps réparé — plus aucun processus vivant
+    rapport = assurer_reconcilie(racine, "demo", reglages, inspecteur=sain.inspecteur())
+    assert rapport.cloturees == (RUN,)
+    assert EcrivainJournal(racine).constats_ouverts() == []

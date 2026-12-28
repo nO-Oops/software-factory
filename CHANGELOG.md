@@ -5,6 +5,18 @@ et au versionnage sémantique. Les décisions de conception sont consignées dan
 `DECISIONS.md` et `docs/adr/` ; la spécification de référence porte sa propre
 révision (actuellement **0.39**).
 
+## [Non publié]
+
+### Corrigé
+
+- **P0-R1 (recontrôle E10)** — une inspection du système de processus impossible
+  (`ps` inexécutable, délai dépassé, code retour non nul, sortie inexploitable) n'est
+  plus assimilée à un « groupe absent » : `ErreurInspectionProcessus` est levée et la
+  réconciliation bascule sur le blocage sûr existant (constat `reconciliation:<run-id>`,
+  run laissé ouvert, aucun signal, service non démarré et nouvelle Recipe refusée tant
+  que la condition persiste — panne prise en compte aussi **en cours d'escalade**).
+  Amendement ADR-054, décision D63 ; 9 tests Tier 1 dédiés.
+
 ## [0.2.0] — 2026-12-27
 
 Première version du cœur fonctionnel V2 : pipeline validé de bout en bout

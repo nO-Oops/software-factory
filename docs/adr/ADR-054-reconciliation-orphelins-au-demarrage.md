@@ -3,6 +3,8 @@
 - **Date** : 2026-12-27
 - **Statut** : accepté (décision D54 ; issu de l'audit correctif E10 — point P0-02 ; précise
   §8.5/D25 et complète ADR-043/D43)
+- **Amendement** : P0-R1 (2026-12-28, recontrôle E10) — voir la section dédiée en pied
+  de document ; décision D63
 - **Amende** : ADR-025 (point 5 — hygiène au redémarrage) et ADR-043 (points 2 et 6 —
   suivi technique ``runs/`` et réconciliation différée) — corps inchangés, conformément
   à la convention du dépôt
@@ -97,3 +99,36 @@ persistance des métadonnées laissait un crash sans identifiant durable exploit
 - **Traces** : ``DECISIONS.md`` (D54), spécification 03 rév. 0.31, ``CHANGELOG.md``
   0.2.0, ``docs/conception-technique-e10.md`` (§8.2, §8.5, §13, §14, §16), tests
   ``tests/test_reconciliation.py``, ``tests/test_arret_effectif.py``.
+
+## Amendement — P0-R1 (2026-12-28, recontrôle E10)
+
+Le point 1.2 de la Décision retenait « ``ps`` indisponible → table vide → clôture sans
+signal ». Le recontrôle a établi que cette assimilation viole le principe de blocage sûr
+du présent ADR (point 2, « identité non établie ») : une panne d'inspection clôturait un
+run orphelin comme « groupe absent » sans avoir vérifié ni neutralisé son processus,
+autorisant une exécution concurrente dans le même dossier — précisément le risque que
+P0-02 devait éliminer.
+
+**Décision amendée** :
+
+1. ``lister_processus`` distingue strictement *inspection réussie* (table, éventuellement
+   vide) et *inspection impossible* : ``ErreurInspectionProcessus`` est levée si ``ps``
+   est inexécutable (``OSError``), dépasse son délai (``TimeoutExpired``), sort avec un
+   code non nul, ou renvoie une sortie inexploitable (stdout non vide sans aucune ligne
+   analysable).
+2. La réconciliation ne clôture un run « groupe absent » que sur **inspection complète
+   réussie**. Toute panne d'inspection — y compris **en cours d'escalade** (la sondage
+   ne peut alors pas conclure « groupe vide ») — suit la voie du blocage sûr existante :
+   constat persistant ``reconciliation:<run-id>``, run laissé ouvert, aucun signal
+   arbitraire, service non démarré et aucune nouvelle Recipe autorisée
+   (``ReconciliationBloqueeError``, garde rejouée à chaque tentative).
+3. Conséquence assumée : tant que ``ps`` reste inutilisable **alors que** des runs
+   orphelins candidats existent, le démarrage est refusé — la sûreté prime sur la
+   disponibilité (c'est le principe même du blocage sûr). Sans run candidat, aucune
+   inspection n'est tentée : l'indisponibilité de ``ps`` ne bloque rien.
+
+Corps des points 1 à 7 inchangés par ailleurs, conformément à la convention du dépôt.
+Traces : décision D63, tests Tier 1 dédiés de ``tests/test_reconciliation.py``
+(inspection injectée — file de pannes). La spécification n'est pas amendée : §8.5 renvoie
+explicitement le mécanisme à la conception technique, et l'entrée 0.31 de son journal des
+révisions ne codifie pas la clause fautive.

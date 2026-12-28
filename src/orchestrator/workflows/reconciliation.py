@@ -13,14 +13,17 @@ réalité du système de processus. Séquence sûre :
    (démarrage dans la fenêtre ``debut ± tolérance``) et cohérence ``pgid`` — jamais
    de signal sur un PID potentiellement réutilisé (§8.2/D43) ;
 4. **décision** :
-   - groupe absent → processus déjà terminé → clôture (aucun signal) ;
+   - inspection réussie, groupe absent → processus déjà terminé → clôture (aucun
+     signal) — une inspection impossible n'est jamais assimilée à un groupe absent
+     (P0-R1, amendement ADR-054) ;
    - leader identifié, ou descendants orphelins du groupe → **escalade complète**
      (SIGTERM → grâce bornée → SIGKILL) puis confirmation que le groupe est vide
      (descendants compris), clôture ``forcée`` + crans consignés ;
    - leader vivant mais hors fenêtre d'identité (PID réutilisé par un processus sans
      rapport) → **aucun signal OS**, clôture + constat de signalement ;
    - identité non établie (``pid``/``pgid`` absents, ``runs`` absent ou illisible,
-     journal corrompu) → **blocage sûr** : constat D31 persistant, run laissé ouvert,
+     journal corrompu, inspection des processus impossible — P0-R1) → **blocage sûr** :
+     constat D31 persistant, run laissé ouvert,
      aucun signal arbitraire — aucune nouvelle Recipe n'est lancée tant que la
      condition n'est pas levée (``ReconciliationBloqueeError``).
 
@@ -75,6 +78,13 @@ class ReconciliationBloqueeError(RuntimeError):
     nouvelle exécution n'est autorisée, aucun signal OS arbitraire n'est émis."""
 
 
+class ErreurInspectionProcessus(RuntimeError):
+    """Inspection du système de processus impossible — ``ps`` inexécutable, délai
+    dépassé, code retour non nul ou sortie inexploitable (P0-R1, amendement
+    ADR-054). L'absence d'un groupe n'est jamais présumée sur cette voie : l'appelant
+    convertit l'échec en blocage sûr."""
+
+
 @dataclass(frozen=True)
 class ProcessusVivant:
     """Ligne de la table des processus — ``debut_epoch`` vaut ``None`` si ``lstart``
@@ -98,8 +108,14 @@ def _lstart_epoch(texte: str) -> float | None:
 
 def lister_processus() -> list[ProcessusVivant]:
     """Table des processus POSIX via ``ps`` (lecture seule) — ``pid``, ``pgid``,
-    ``lstart``, ``command``. Liste vide si ``ps`` est indisponible : la réconciliation
-    conclura alors « groupe absent » sans jamais émettre de signal."""
+    ``lstart``, ``command``.
+
+    P0-R1 (amendement ADR-054) : une inspection impossible n'est jamais assimilée à
+    une table vide — ``ErreurInspectionProcessus`` est levée si ``ps`` ne peut pas
+    être exécuté, dépasse son délai, sort avec un code non nul, ou renvoie une sortie
+    inexploitable (stdout non vide sans aucune ligne analysable). La table vide ne
+    signifie « aucun processus vivant » que sur inspection complète réussie.
+    """
     try:
         resultat = subprocess.run(  # noqa: S603 — inspection en lecture seule
             ["ps", "-axo", "pid=,pgid=,lstart=,command="],
@@ -108,10 +124,14 @@ def lister_processus() -> list[ProcessusVivant]:
             timeout=10,
             env={**os.environ, "LC_ALL": "C"},
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    except OSError as exc:
+        raise ErreurInspectionProcessus(f"ps inexécutable ({exc})") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ErreurInspectionProcessus("ps au-delà du délai imparti (10 s)") from exc
     if resultat.returncode != 0:
-        return []
+        raise ErreurInspectionProcessus(
+            f"ps en erreur (code retour {resultat.returncode})"
+        )
     processus: list[ProcessusVivant] = []
     for ligne in resultat.stdout.splitlines():
         morceaux = ligne.split(None, 7)  # pid pgid + 5 jetons lstart + commande
@@ -125,6 +145,10 @@ def lister_processus() -> list[ProcessusVivant]:
         commande = morceaux[7] if len(morceaux) > 7 else ""
         processus.append(
             ProcessusVivant(pid=pid, pgid=pgid, debut_epoch=debut, commande=commande)
+        )
+    if not processus and resultat.stdout.strip():
+        raise ErreurInspectionProcessus(
+            "sortie de ps inexploitable — aucune ligne analysable"
         )
     return processus
 
@@ -332,7 +356,8 @@ def _traiter_run(
     constats: list[str],
 ) -> str:
     """Réconcilie un run sans événement de fin — retourne ``cloturee``,
-    ``neutralisee`` ou ``en_attente`` (blocage sûr, D54)."""
+    ``neutralisee`` ou ``en_attente`` (blocage sûr, D54 ; inspection impossible
+    comprise depuis P0-R1)."""
     chemin_run = racine / ".orchestrator" / "runs" / f"{run_id}.json"
     if chemin_run.is_symlink():
         return _bloquer(
@@ -383,7 +408,37 @@ def _traiter_run(
             constats,
         )
 
-    membres = _membres(inspecteur, tache.pgid)
+    try:
+        return _decider_run_goose(
+            ecrivain, racine, run_id, tache, tache.pid, tache.pgid, grace_period_s,
+            inspecteur, constats,
+        )
+    except ErreurInspectionProcessus as exc:
+        return _bloquer(
+            ecrivain,
+            run_id,
+            tache.fonctionnalite,
+            f"inspection du système de processus impossible ({exc}) — absence de "
+            "groupe jamais présumée ; blocage sûr, aucun signal (P0-R1)",
+            constats,
+        )
+
+
+def _decider_run_goose(
+    ecrivain: EcrivainJournal,
+    racine: Path,
+    run_id: str,
+    tache: ExecutionTask,
+    pid: int,
+    pgid: int,
+    grace_period_s: int,
+    inspecteur: InspecteurProcessus,
+    constats: list[str],
+) -> str:
+    """Décision pour une run goose munie de pid/pgid persistés (garde faite par
+    l'appelant — d'où les paramètres entiers) ; peut lever ``ErreurInspectionProcessus``
+    si l'inspection devient impossible (convertie en blocage sûr, P0-R1)."""
+    membres = _membres(inspecteur, pgid)
     if not membres:
         _cloturer(
             ecrivain,
@@ -394,7 +449,7 @@ def _traiter_run(
         )
         return "cloturee"
 
-    leader = next((p for p in membres if p.pid == tache.pid), None)
+    leader = next((p for p in membres if p.pid == pid), None)
     if leader is not None:
         if not _identite_verifiee(leader, tache):
             _cloturer(
@@ -406,7 +461,7 @@ def _traiter_run(
                 "rapport (aucun signal envoyé)",
             )
             return "cloturee"
-        ok, crans = _neutraliser_groupe(inspecteur, tache.pgid, grace_period_s)
+        ok, crans = _neutraliser_groupe(inspecteur, pgid, grace_period_s)
         if not ok:
             return _bloquer(
                 ecrivain,
@@ -428,7 +483,7 @@ def _traiter_run(
     # Leader absent mais membres du groupe vivants : descendants orphelins de la
     # session (un groupe ne peut appartenir qu'à ses propres membres ; un pid réutilisé
     # par un processus sans rapport n'est pas dans ce groupe et n'est jamais visé).
-    ok, crans = _neutraliser_groupe(inspecteur, tache.pgid, grace_period_s)
+    ok, crans = _neutraliser_groupe(inspecteur, pgid, grace_period_s)
     if not ok:
         return _bloquer(
             ecrivain,
@@ -569,6 +624,7 @@ def assurer_reconcilie(
 
 __all__ = [
     "PREFIXE_CONSTAT_RECONCILIATION",
+    "ErreurInspectionProcessus",
     "InspecteurProcessus",
     "ProcessusVivant",
     "RapportReconciliation",
