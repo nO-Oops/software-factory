@@ -99,9 +99,18 @@ def _intention(
 
 
 class FauxLanceur:  # LanceurTemporal déterministe — enregistre les appels
-    def __init__(self, *, workflow_ouvert: bool = False, pannes: int = 0) -> None:
+    def __init__(
+        self,
+        *,
+        workflow_ouvert: bool = False,
+        pannes: int = 0,
+        course_deja_ouvert: bool = False,
+    ) -> None:
         self.workflow_ouvert = workflow_ouvert
         self.pannes = pannes  # échecs techniques de démarrage simulés (P1-06)
+        # P1-R1 : un workflow apparaît entre le signal (false) et le démarrage —
+        # ``demarrer`` répond alors ``None`` (exactement-fois natif, D12/D39).
+        self.course_deja_ouvert = course_deja_ouvert
         self.demarrages: list[DonneesLancement] = []
         self.signaux: list[tuple[str, str, str, dict[str, str]]] = []
 
@@ -110,6 +119,8 @@ class FauxLanceur:  # LanceurTemporal déterministe — enregistre les appels
         if self.pannes > 0:
             self.pannes -= 1
             raise RuntimeError("Temporal indisponible (panne simulée)")
+        if self.course_deja_ouvert:
+            return None
         return None if self.workflow_ouvert else f"{entree.slug}::{entree.fonctionnalite}"
 
     async def signaler(
@@ -454,6 +465,50 @@ def test_reprise_consignee_voie_redemarrage(tmp_path: Path) -> None:
     assert resultat.statut == "consomme" and len(lanceur.demarrages) == 1
     reprises = [e for e in _journal(racine) if e["categorie"] == "Reprises"]
     assert len(reprises) == 1 and reprises[0]["donnees"]["nature"] == "deblocage"
+
+
+def test_reprise_redemarrage_temporal_indisponible_differe(tmp_path: Path) -> None:
+    """P1-R1 — panne Temporal au redémarrage défensif : état transitoire, jamais un
+    rejet. L'intention reste pending (autorisation de reprise non consommée, aucun
+    rejet tracé) ; au cycle suivant, succès sans double workflow ni double événement."""
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    lanceur = FauxLanceur(workflow_ouvert=False, pannes=1)
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "differe"
+    assert chemin.exists()  # toujours pending — aucune consommation, aucun rejet
+    assert not [e for e in _journal(racine) if e["categorie"] == "Reprises"]
+
+    # Cycle suivant — environnement réparé : la reprise aboutit une seule fois.
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "consomme"
+    assert len(lanceur.demarrages) == 2  # un essai en panne, un réussi — jamais doublé
+    reprises = [e for e in _journal(racine) if e["categorie"] == "Reprises"]
+    assert len(reprises) == 1  # traçabilité §8.4 unique
+    assert not chemin.exists()  # renommée consumed/ par la consommation
+
+
+def test_reprise_workflow_deja_ouvert_consomme_et_consigne(tmp_path: Path) -> None:
+    """P1-R1 — sémantique unifiée avec l'élection : ``None`` (workflow déjà ouvert,
+    exactement-fois natif D12/D39) solde l'intention ET conserve la traçabilité §8.4
+    (auparavant « rejete » sans événement « Reprises » — perte de l'autorisation)."""
+    racine, reglages = _projet(tmp_path)
+    _deposer(racine, "f", Position.BLOCKED, pre_blocage=Position.ANALYSIS)
+    chemin = _intention(racine, "f", NatureIntention.REPRISE_BLOQUEE, source=Position.BLOCKED)
+    lanceur = FauxLanceur(course_deja_ouvert=True)  # signaler false puis demarrer → None
+
+    resultat = _consommer(chemin, reglages, lanceur)
+
+    assert resultat.statut == "consomme"
+    assert "exactement-fois" in (resultat.motif or "")
+    assert len(lanceur.demarrages) == 1
+    assert not chemin.exists()  # intention soldée (consumed/)
+    reprises = [e for e in _journal(racine) if e["categorie"] == "Reprises"]
+    assert len(reprises) == 1  # §8.4 conservée même sur la voie exactement-fois
 
 
 # -- D55/ADR-055 — reprise d'une étape désactivée (audit P0-03, §3.6/D21) -----------------

@@ -577,10 +577,26 @@ async def _dispatch(
             tick_id=intention.tick_id,
             borne_execution_s=borne,
         )
-        workflow_id = await lanceur.demarrer(entree)
-        if workflow_id is None:
+        try:
+            workflow_id = await lanceur.demarrer(entree)
+        except Exception as exc:
+            # P1-R1 — défaillance technique du redémarrage défensif : état transitoire
+            # au même titre que l'indisponibilité du signal — l'intention reste pending,
+            # l'autorisation de reprise n'est pas consommée, aucun rejet n'est tracé.
             return ResultatConsommation(
-                "rejete", "workflow déjà ouvert — exactement-fois natif (D12/D39)"
+                "differe",
+                f"redémarrage Temporal impossible ({type(exc).__name__}) — reprise "
+                "conservée pending, nouvelle tentative au prochain cycle",
+            )
+        if workflow_id is None:
+            # Exactement-fois natif (D12/D39) — sémantique unifiée avec l'élection
+            # (P1-R1) : le workflow ouvert satisfait la reprise ; l'intention est
+            # soldée et la traçabilité §8.4 conservée (auparavant « rejete » sans trace).
+            _consigner_reprise(racine, intention)
+            return ResultatConsommation(
+                "consomme",
+                "workflow déjà ouvert — exactement-fois natif (D12/D39)",
+                workflow_id=identifiant_workflow(slug, nom),
             )
         _consigner_reprise(racine, intention)  # §8.4 — traçabilité de la reprise
         return ResultatConsommation("consomme", workflow_id=workflow_id)

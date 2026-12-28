@@ -16,6 +16,13 @@ révision (actuellement **0.39**).
   run laissé ouvert, aucun signal, service non démarré et nouvelle Recipe refusée tant
   que la condition persiste — panne prise en compte aussi **en cours d'escalade**).
   Amendement ADR-054, décision D63 ; 9 tests Tier 1 dédiés.
+- **P1-R1 (recontrôle E10)** — le redémarrage défensif d'un workflow lors d'une reprise
+  bloquée sans workflow actif protège désormais sa panne Temporal : défaillance
+  technique → `differe`, intention conservée pending, autorisation de reprise non
+  consommée, aucun rejet tracé (auparavant : rejet sec et perte de l'autorisation).
+  Sémantique de « workflow déjà ouvert » (`None`) unifiée avec l'élection : intention
+  soldée `consomme` **et** traçabilité §8.4 conservée. Décision D64 ; 2 tests Tier 1
+  dédiés (faux lanceur étendu d'une course).
 
 ## [0.2.0] — 2026-12-27
 
