@@ -395,8 +395,16 @@ interface d'administration complète.
   absent ou lié par lien symbolique → refus sans écriture ni trace ; création
   tracée puis supprimée → intention `reconstruction` vers `backlog`
   (`test_features_creation.py`, `test_web_usine.py`, `test_scanner_balayage.py`).
-- Suite de tests : 975 passés / 1 skip légitime ; ruff et mypy clean
-  (52 fichiers sourcés).
+- Audit correctif E10 — recette et livraison (28 décembre 2026) : venv frais depuis
+  l'archive (`pip install -e ".[dev]"`) → **975 passed, 1 skipped** dont **13
+  intégrations Temporal réelles** (serveur C1 joignable) ; venv frais depuis le dépôt →
+  `ruff` propre, `mypy` 52 fichiers sans erreur, pytest 975 passed + 1 skipped ;
+  archive `software-factory-v2-e10.zip` reconstruite (`--force --preuve-venv-frais`),
+  empreinte SHA-256 consignée hors archive (`docs/empreinte-livraison-e10.txt`), archive
+  historique conservée intacte sous `software-factory-v2-e10-v0.2.0-20261227.zip` ;
+  rapport avant/après `docs/rapport-correction-audit-e10.md` ; sections E/F du rapport
+  de recette renseignées. Suite de tests : 975 passés / 1 skip légitime ; ruff et mypy
+  clean (52 fichiers sourcés).
 
 ### Limites connues
 
@@ -404,7 +412,10 @@ interface d'administration complète.
   reste à répéter une fois avant production.
 - Publication des Recipes sans interface navigateur (route API uniquement —
   ADR-047/D47).
-- Pas d'authentification (ADR-005/D5) : usage local mono-propriétaire assumé.
+- Pas d'authentification (ADR-005/D5) : usage local mono-propriétaire assumé ;
+  l'écoute par défaut reste `127.0.0.1:8000` (`configuration/application.yaml`).
+- Boucle `test ↔ correction` volontairement sans borne ni compteur (D30/§8.2) :
+  risque documenté, intervention humaine possible (annulation §4.5, arrêt §8.5).
 
 ## [0.1.0] — 2026-12-23
 

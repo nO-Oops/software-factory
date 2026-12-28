@@ -1,6 +1,6 @@
 # Rapport de recette E10.11 — Software Factory V2 (sections A–F)
 
-> **Document historique** — état arrêté au **23 décembre 2026** (E10.11), avant D45 à D62 : les sections E (reproductibilité venv frais) et F (livraison + empreinte) restaient à exécuter à cette date, et les compteurs sont ceux du document. La version 0.2.0 (27 décembre 2026) porte la suite à **975 tests passés + 1 skip documenté** — voir [`CHANGELOG.md`](../CHANGELOG.md) et [`conception-technique-e10.md`](conception-technique-e10.md). Les scripts de recette cités sont archivés sous `scripts/archive/`.
+> **Document historique** — état arrêté au **23 décembre 2026** (E10.11) pour les sections A à D, avant D45 à D62 : les compteurs cités sont ceux du document. Les sections **E** (reproductibilité venv frais) et **F** (livraison + empreinte) ont été exécutées et renseignées le **28 décembre 2026**, après la correction de l'audit correctif E10 — voir [`rapport-correction-audit-e10.md`](rapport-correction-audit-e10.md). À la version 0.2.0, la suite compte **975 tests passés + 1 skip documenté** — voir [`CHANGELOG.md`](../CHANGELOG.md) et [`conception-technique-e10.md`](conception-technique-e10.md). Les scripts de recette cités sont archivés sous `scripts/archive/`.
 
 Référence : [ADR-036 pt 9](adr/ADR-036-methodologie-deploiement-e10.md) — recette de
 Phase 7 ; [spécification 03](../specifications/03-Software_Factory_V2_cahier_cadrage_fonctionnel.md)
@@ -205,8 +205,20 @@ suite complète (le marqueur `temporal` saute proprement si le serveur C1 est in
 .venv/bin/python scripts/livrer_e10_11.py --force --preuve-venv-frais
 ```
 
-**Observations à consigner après exécution** : compteurs pytest du venv frais
-(attendu à la date du document : 684 passed + 1 skip, hors intégrations Temporal si serveur absent ; **975 passed + 1 skip** attendus à la version 0.2.0).
+**Observations du 28 décembre 2026** — exécuté sur l'archive livrée (après commit du lot 7) :
+
+- archive extraite dans un scratch, venv **frais** créé, `pip install -e ".[dev]"` ;
+- **suite complète du venv frais : 975 passed, 1 skipped** — dont **13 intégrations Temporal
+  réelles** (serveur C1 joignable — conteneur podman `temporal`, port 7233) et 962 tests
+  Tier 1 + 1 skip documenté (sonde des jumeaux physiques sur filesystem insensible à la
+  casse — macOS) ; durée ≈ 35–40 s ;
+- vérification indépendante dans un venv frais créé depuis le dépôt (`python3 -m venv`,
+  `pip install -e ".[dev]"`) : `ruff check src tests scripts` → *All checks passed!* ;
+  `mypy src` → 52 fichiers, aucune erreur ; `python -m pytest -q` → **975 passed,
+  1 skipped** (34,84 s) ; `-m temporal` → 13 passed ; `-m "not temporal"` → 962 passed,
+  1 skipped.
+
+*(Attendu à la date du document : 684 passed + 1 skip, hors intégrations Temporal si serveur absent.)*
 
 ## F. Livraison et empreinte
 
@@ -222,8 +234,18 @@ suite complète (le marqueur `temporal` saute proprement si le serveur C1 est in
 .venv/bin/python scripts/livrer_e10_11.py            # construction + empreinte
 ```
 
-**Observations à consigner après exécution** : taille de l'archive, empreinte SHA-256,
-liste des archives antérieures constatées intanches.
+**Observations du 28 décembre 2026** — exécuté après le commit du lot 7 :
+
+- archive reconstruite : `software-factory-v2-e10.zip` — contenu trié, exclusions inchangées
+  (`.venv`, `node_modules`, caches, `projects/`, `logs/`, archives, empreinte hors archive) ;
+  la taille et l'empreinte SHA-256 courantes sont consignées **hors archive** dans
+  [`docs/empreinte-livraison-e10.txt`](empreinte-livraison-e10.txt) (ADR-036 pt 9 — l'empreinte
+  ne peut pas être portée par l'archive elle-même) ;
+- **archive historique préservée** : l'ancienne cible (construite le 2026-12-27T18:32:14Z —
+  228 fichiers, 708 133 octets, SHA-256 `380153bd222d0be47aa7f1800065e87c7e38754af5f7dce3f899ac5edc191409`)
+  a été renommée `software-factory-v2-e10-v0.2.0-20261227.zip` ; contenu et empreinte
+  inchangés ; le script la liste comme archive antérieure intacte ;
+- aucune autre archive `*.zip` n'a été modifiée.
 
 ---
 
@@ -235,5 +257,5 @@ liste des archives antérieures constatées intanches.
 | B — Audit confinement + sécurité | **Livré** — 30/31 sondes, 1 observation non bloquante documentée |
 | C — Probes concurrence multi-projet | **Livré** — verdict 0 : plafond 4/4, §5.1/§5.2 conformes, 12/12 chaînes en 8,6 s |
 | D — Parcours fonctionnel scripté | **Livré (Tier 1 + Tier 3)** — Tier 1 : 9/9 ×3, empreintes consignées ; Tier 3 (Goose réel) : **9/9**, sept exécutions LLM tracées, empreinte `3e8dfe67…` ; deux écarts §12 relevés en revue du journal, corrigés et revérifiés (§ B) ; premier passage Tier 3 bloqué par l'exactly-once natif (bug de script — slug fixe — produit correct D12/D39) |
-| E — Reproductibilité venv frais | Script prêt — **observation en attente d'exécution** |
-| F — Livraison + empreinte | Script prêt — **à exécuter en dernier** (archive finale après commit du lot) |
+| E — Reproductibilité venv frais | **Livré (28 déc. 2026)** — venv frais depuis l'archive : `pip install -e ".[dev]"`, **975 passed + 1 skipped** (13 intégrations Temporal réelles, 962 Tier 1 + 1 skip) ; venv frais depuis le dépôt : ruff propre, mypy 52 fichiers, pytest 975 passed + 1 skipped |
+| F — Livraison + empreinte | **Livré (28 déc. 2026)** — archive `software-factory-v2-e10.zip` reconstruite (contenu trié), empreinte SHA-256 hors archive (`docs/empreinte-livraison-e10.txt`) ; archive historique `software-factory-v2-e10-v0.2.0-20261227.zip` intacte (SHA-256 `380153bd…` inchangé) |

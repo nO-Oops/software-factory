@@ -41,7 +41,8 @@ explicite), **D61** (réparation d'un déplacement manuel différée pendant une
 et **D62** (création d'une fonctionnalité depuis l'interface — formulaire explicite,
 garde-fous en amont, dépôt tracé).
 La livraison formelle (archive, empreinte hors archive, preuve en venv frais — sections E/F de la
-recette E10.11) reste à produire pour 0.2.0 (§16).
+recette E10.11) a été exécutée le 28 décembre 2026 après la correction de l'audit correctif E10
+(§16 ; rapport avant/après : `docs/rapport-correction-audit-e10.md`).
 
 ## 2. Architecture générale
 
@@ -1374,12 +1375,15 @@ D60, description facultative au contrat §9.4, dépôt tracé `source: null` / `
 
 1. **Livré** : E10.1 → E10.11 (jalon vert continu), lot du 27 décembre 2026 (D45/D46 + refonte de
    l'interface), version **0.2.0** (`CHANGELOG.md`, `pyproject.toml`).
-2. **Reste à produire pour la livraison 0.2.0** :
-   - sections **E et F** de la recette E10.11 — archive `software-factory-v2-e10.zip` (le script
-     `scripts/livrer_e10_11.py` embarque désormais `recipes/` et `CHANGELOG.md`, exclut les
-     dotfiles), empreinte SHA-256 hors archive, preuve en venv frais ;
-   - option : épinglage `#<sha256>` des références par défaut dans
-     `configuration/application.yaml`.
+2. **Livré le 28 décembre 2026 — livraison 0.2.0 (sections E et F de la recette E10.11)** :
+   rapport avant/après de l'audit correctif E10 `docs/rapport-correction-audit-e10.md` ; venv
+   frais depuis l'archive (`pip install -e ".[dev]"`) → 975 passed + 1 skipped dont 13
+   intégrations Temporal réelles ; venv frais depuis le dépôt → ruff propre, mypy 52 fichiers,
+   pytest 975 passed + 1 skipped ; archive `software-factory-v2-e10.zip` reconstruite
+   (`scripts/livrer_e10_11.py --force --preuve-venv-frais`), empreinte SHA-256 consignée hors
+   archive (`docs/empreinte-livraison-e10.txt`), archive historique conservée intacte sous
+   `software-factory-v2-e10-v0.2.0-20261227.zip`. **Reste en option** : épinglage `#<sha256>`
+   des références par défaut dans `configuration/application.yaml` (arbitrage propriétaire).
 3. **Soldé le 27 décembre 2026 (durcissement)** : refus des liens symboliques du stock atelier,
    empreinte d'exécution sur le manifeste canonique (Subrecipes couvertes), verrou de
    configuration, journalisation globale des changements (registre, intervalle, suppression),
@@ -1431,7 +1435,9 @@ D60, description facultative au contrat §9.4, dépôt tracé `source: null` / `
    description facultative au contrat, dépôt tracé `source: null` / `cible: backlog` /
    `creation: true`, ni signal ni intention — DOC-02 clos) ; spécification rév. 0.39.
 4. **Dettes à arbitrer ou à inscrire au plan** : écart de clé `factory.projets` /
-   `factory.projects` (§5.1) uniquement (§11). Les maquettes de thèmes sont
+   `factory.projects` (§5.1) uniquement (§11) ; boucle `test ↔ correction` sans borne (DOC-06,
+   conservée — §8.2/D30) et absence d'authentification (DOC-07, écoute `127.0.0.1` par défaut —
+   ADR-005/D5, D16) restent des arbitrages propriétaires documentés. Les maquettes de thèmes sont
    conservées sous `docs/themes/` avec un `README.md` (3 propositions statiques pour l'écran
    usine, non intégrées ; les fichiers `*-projet.html` en erreur 404 ont été supprimés le
    2026-12-27) — l'intégration de thèmes reste une décision à prendre.

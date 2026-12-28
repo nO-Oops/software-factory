@@ -331,13 +331,17 @@ est réutilisé tel quel par l'assistant.
 - [`CHANGELOG.md`](CHANGELOG.md) — journal des versions (0.2.0 : cœur fonctionnel V2,
   D45/D46/D47/D48/D49/D50/D51/D52/D53/D54/D55/D56/D57/D58/D59/D60/D61/D62, limites connues) ;
 - [`DECISIONS.md`](DECISIONS.md) — registre des décisions produit (V1 → V2) ;
+- [`docs/rapport-correction-audit-e10.md`](docs/rapport-correction-audit-e10.md) — rapport
+  avant / après de l'audit correctif E10 (P0-01 → P0-04, P1-01 → P1-10, DOC-01 → DOC-08 ;
+  mission : [`specifications/03-02-…`](specifications/03-02-mission_audit_correctif_E10_pour_modele_developpement.md)) ;
 - [`docs/adr/`](docs/adr/) — registre des décisions d'architecture D1 → D62 ;
 - **documents E10** (état au 23 décembre 2026, **avant D45/D46** — voir `CHANGELOG.md`
   pour les écarts : arbre plat, `recipes/` par projet, scripts sous `scripts/archive/`) :
   [`docs/conception-technique-e10.md`](docs/conception-technique-e10.md),
   [`docs/plan-jalons-e10.md`](docs/plan-jalons-e10.md),
   [`docs/matrice-couverture-e10.md`](docs/matrice-couverture-e10.md),
-  [`docs/rapport-recette-e10.md`](docs/rapport-recette-e10.md) ;
+  [`docs/rapport-recette-e10.md`](docs/rapport-recette-e10.md) (sections E/F exécutées le
+  28 décembre 2026) ;
 - [`docs/acceptation-v1.md`](docs/acceptation-v1.md) et
   [`docs/rapport-validation-e8.md`](docs/rapport-validation-e8.md) — acceptation V1 ;
 - [`docs/themes/`](docs/themes/) — maquettes statiques de thèmes pour l'écran « usine »
