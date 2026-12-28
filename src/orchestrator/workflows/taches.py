@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from orchestrator.config import ModeValidation
 from orchestrator.features.positions import Position
+from orchestrator.pilote.qualite import InstantaneQualite
 
 
 class ContexteValidation(BaseModel):
@@ -42,6 +43,10 @@ class ContexteValidation(BaseModel):
     criteres_source: Literal["configuration", "squelette"]  # origine de la checklist
     livrable_attendu: str  # squelette de l'étape (§3.1)
     exigences_gelees_requises: bool  # squelette : types test/delivery (§4.3)
+    referentiel: InstantaneQualite | None = None  # E11-F05 — instantané qualité figé
+    # Champ OPTIONNEL (ADR-067) : un contexte ancien (runs E10 déjà lancés) se
+    # désérialise toujours et conserve exactement le comportement E10 — migration
+    # douce au run suivant, sans réécriture de l'historique Temporal.
 
 
 class PorteHumaine(BaseModel):

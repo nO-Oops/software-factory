@@ -179,6 +179,49 @@
   </form>
 </section>
 
+{#- E11-F05 — Référentiel qualité strict : contrôles applicables par étape (socle
+    commun non affaiblissable + ajouts projet additifs). Les verdicts effective sont
+    figés au lancement de chaque étape (snapshot immuable, REC-015) et consultables
+    dans l'historique ; cette carte montre la composition applicable, pas un état. -#}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <h2 class="text-lg font-bold">Référentiel qualité (E11-F05)</h2>
+  {% if referentiel.motif %}
+  <p class="mt-2 rounded-lg border border-rouge/25 bg-rouge-doux px-3 py-2 text-sm font-medium text-rouge">
+    {{ referentiel.motif }} — référentiel illisible, aucun contrôle affiché (jamais de liste vide trompeuse).
+  </p>
+  {% else %}
+  <p class="mt-1 text-sm italic text-gris">
+    Contrôles figés au lancement de chaque étape (instantané immuable — REC-015).
+    Empreinte du socle commun :
+    <code class="rounded bg-fond px-1.5 py-0.5 font-mono text-xs">{{ referentiel.empreinte_socle }}</code>
+  </p>
+  {% for etape, entrees in referentiel.par_etape.items() %}
+  <div class="mt-3">
+    <h3 class="text-xs font-semibold uppercase tracking-wider text-gris">{{ etape }}</h3>
+    <ul class="mt-1 space-y-1 text-sm">
+      {% for e in entrees %}
+      <li class="flex flex-wrap items-center gap-2">
+        <code class="rounded bg-fond px-1.5 py-0.5 font-mono text-xs">{{ e.id }}</code>
+        <span>{{ e.libelle }}</span>
+        {% if e.origine == "socle_commun" %}
+        <span class="rounded-full bg-accent-doux px-2 py-0.5 text-xs font-medium text-accent">socle commun</span>
+        {% else %}
+        <span class="rounded-full bg-orange-doux px-2 py-0.5 text-xs font-medium text-orange">ajout projet</span>
+        {% endif %}
+        {% if e.obligatoire %}
+        <span class="rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-medium text-rouge">obligatoire</span>
+        {% else %}
+        <span class="rounded-full bg-fond px-2 py-0.5 text-xs text-gris">facultatif</span>
+        {% endif %}
+        <span class="text-xs text-gris">{{ qualite_politiques[e.politique_echec] }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+  {% endif %}
+</section>
+
 {#- Constats persistants (D31) — état courant recalculé par relecture du journal -#}
 {% if projet.constats %}
 <section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">

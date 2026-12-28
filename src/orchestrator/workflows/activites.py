@@ -62,6 +62,7 @@ from orchestrator.journal.evenements import (
     TypeFinExecution,
     horodatage_courant,
 )
+from orchestrator.pilote import qualite as pilote_qualite
 from orchestrator.workflows.integrite import (
     reconstruire,
     remise_en_place,
@@ -443,6 +444,20 @@ def _executer_recipe(
             non_retryable=True,
         )
     mode = workflow_resolu.modes.get(etape_pos, MODES_PAR_DEFAUT[etape_pos])
+    # E11-F05/ADR-067 — instantané immuable du référentiel qualité strict : socle
+    # commun + ajouts projet, figé au lancement (D50). Le socle est obligatoire :
+    # une défaillance de chargement refuse le lancement explicitement — jamais de
+    # repli silencieux ni de référentiel vide (contrainte d'intégration E11).
+    try:
+        instantane_qualite = pilote_qualite.instantaner(
+            etape_pos,
+            pilote_qualite.charger_socle(),
+            workflow_resolu.controles.get(etape_pos),
+        )
+    except pilote_qualite.ReferentielRefuseError as exc:
+        raise ApplicationError(
+            f"référentiel qualité refusé : {exc}", non_retryable=True
+        ) from exc
     # D50/ADR-050 — instantané immuable épinglé au début de l'étape : référence,
     # empreinte (best effort), mode, checklist effective et squelette (§7.1/D30).
     contexte = contexte_validation(
@@ -454,6 +469,7 @@ def _executer_recipe(
         mode=mode,
         controles=workflow_resolu.controles.get(etape_pos),
         appreciations=workflow_resolu.appreciations.get(etape_pos),
+        referentiel=instantane_qualite,
     )
     try:
         position, dossier = localiser(racine, fonctionnalite)  # garde-fous §11.3
@@ -645,10 +661,22 @@ async def validate_step(
         #    pour lui-même (D51, audit P1-04).
         plancher_ok = bool(succes_recipe) and livrable.is_file() and not livrable.is_symlink()
 
-        # 2. Contrôles déterministes épinglés — un verdict par critère, preuve ou motif.
-        verdicts = evaluer_controles(etape_pos, ctx.controles, dossier)
+        # 2. Contrôles — E11-F05/ADR-067 : si le contexte porte l'instantané figé
+        #    au lancement, ses entrées sont évaluées telles quelles (le référentiel
+        #    n'est PAS rechargé ici : une modification pendant le run est sans effet
+        #    sur ce verdict — REC-015) ; sinon chemin E10 exact (migration douce).
+        if ctx.referentiel is not None:
+            verdicts = pilote_qualite.evaluer_instantane(
+                ctx.referentiel,
+                dossier,
+                recipe_reference=ctx.recipe_reference,
+                empreinte_recipe=ctx.empreinte_recipe,
+            )
+        else:
+            verdicts = evaluer_controles(etape_pos, ctx.controles, dossier)
 
-        # 3. Dimensions d'appréciation épinglées — toujours requires_human, jamais passed.
+        # 3. Dimensions d'appréciation épinglées — toujours requires_human, jamais
+        #    passed (canal humain E10 ≡ « awaiting_human » du vocabulaire E11).
         for index, libelle in enumerate(ctx.appreciations, start=1):
             verdicts.append(
                 VerdictCritere(
@@ -659,13 +687,21 @@ async def validate_step(
                 )
             )
 
+        # Porte §9.5 (E11) — obligatoire + (échec OU non exécuté) + politique non
+        # informative ⇒ progression interdite ; chemin legacy E10 inchangé sinon.
+        porte = (
+            pilote_qualite.porte_progression(verdicts, ctx.referentiel)
+            if ctx.referentiel is not None
+            else None
+        )
         echecs = [
             v for v in verdicts if v.nature == "controle" and v.verdict == "failed"
         ]
+        bloquant = porte.bloquant if porte is not None else bool(echecs)
         appreciations_en_automatique = (
             bool(ctx.appreciations) and ctx.mode is ModeValidation.AUTOMATIQUE
         )
-        deterministe = plancher_ok and not echecs and not appreciations_en_automatique
+        deterministe = plancher_ok and not bloquant and not appreciations_en_automatique
 
         motif_echec: str | None = None
         if not plancher_ok:
@@ -674,6 +710,13 @@ async def validate_step(
                 if not succes_recipe
                 else "plancher §3.1 non tenu : marqueur livrable absent"
             )
+        elif porte is not None and porte.bloquant:
+            prefixe = (
+                "intervention humaine requise (§9.5) : "
+                if porte.imposer_blocage_humain
+                else "contrôles bloquants (§9.5) : "
+            )
+            motif_echec = prefixe + " ; ".join(porte.motifs_bloquants)
         elif echecs:
             motif_echec = "contrôles en échec : " + " ; ".join(
                 f"{v.id} — {v.motif}" if v.motif else v.id for v in echecs
@@ -694,6 +737,11 @@ async def validate_step(
         # correction si l'arc effectif existe, sinon blocked (§8.4) ; delivery → None
         # (ancre humaine D17, completed géré par le workflow). Jamais de codage en dur.
         prochaine: Position | None = prochaine_etape(etape_pos, deterministe, graphe)
+        if porte is not None and porte.bloquant and porte.imposer_blocage_humain:
+            # §9.5 — intervention_humaine / non_corrigeable_automatiquement : blocage
+            # imposé indépendamment du graphe effectif (pas de boucle de correction
+            # automatique ; le déblocage relève de l'intervention humaine, §8.4).
+            prochaine = None
 
         criteres_json = [verdict.model_dump(mode="json") for verdict in verdicts]
         donnees: dict[str, Any] = {
@@ -707,6 +755,12 @@ async def validate_step(
         }
         if echecs:
             donnees["controles_en_echec"] = [v.id for v in echecs]
+        if ctx.referentiel is not None:
+            # E11-F05 — traçabilité du snapshot évalué (REC-015) et des échecs
+            # informatifs tracés sans bloquer (§9.5, politique « informatif »).
+            donnees["referentiel_empreinte"] = ctx.referentiel.empreinte_socle
+            if porte is not None and porte.informatifs:
+                donnees["controles_informatifs"] = list(porte.informatifs)
         if motif_echec is not None:
             donnees["motif_echec"] = motif_echec
         EcrivainJournal(racine).consigner(

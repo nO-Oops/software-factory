@@ -33,7 +33,10 @@ from orchestrator.features.contract import decharger
 from orchestrator.features.positions import Position
 
 NatureCritere = Literal["controle", "appreciation"]
-StatutCritere = Literal["passed", "failed", "not_applicable", "requires_human"]
+#: États d'un verdict (E11-F05 spec §4) : ``requires_human`` est le vocabulaire E10
+#: conservé pour « awaiting_human » (validation humaine en attente) ; ``not_run``
+#: (contrôle figé mais non exécuté) est ajouté par E11 — jamais de repli silencieux.
+StatutCritere = Literal["passed", "failed", "not_applicable", "requires_human", "not_run"]
 
 
 class VerdictCritere(BaseModel):
@@ -46,7 +49,8 @@ class VerdictCritere(BaseModel):
     libelle: str
     verdict: StatutCritere
     preuve: dict[str, Any] | None = None  # faits observés (contrôles)
-    motif: str | None = None  # cause d'un échec / d'un sans objet (contrôles)
+    motif: str | None = None  # cause d'un échec / d'un sans objet / d'un non exécuté
+    justification: str | None = None  # ARB-04 — exigée pour « not_applicable » autorisé
 
 
 @dataclass(frozen=True)

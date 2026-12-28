@@ -35,6 +35,7 @@ from typing import Literal
 
 from orchestrator.config import ModeValidation
 from orchestrator.features.positions import Position
+from orchestrator.pilote.qualite import InstantaneQualite
 from orchestrator.workflows.taches import ContexteValidation
 
 
@@ -178,11 +179,16 @@ def contexte_validation(
     mode: ModeValidation,
     controles: list[str] | None,
     appreciations: list[str] | None,
+    referentiel: InstantaneQualite | None = None,
 ) -> ContexteValidation:
     """Instantané immuable épinglé au début de l'étape (D50/ADR-050, D51/ADR-051) —
     contrôles déterministes, appréciations, source de la checklist, livrable attendu et
     drapeau des exigences gelées viennent du squelette et de la configuration résolue
-    résolus au lancement de la Recipe."""
+    résolus au lancement de la Recipe.
+
+    E11-F05 : ``referentiel`` (optionnel) porte l'instantané du référentiel qualité
+    strict figé au lancement (socle commun + ajouts projet — ADR-067) ; absent, le
+    contexte reste exactement celui d'E10 (migration douce)."""
     squelette = squelette_de(etape)
     checklist = checklist_effective(etape, controles, appreciations, mode)
     return ContexteValidation(
@@ -195,4 +201,5 @@ def contexte_validation(
         criteres_source=checklist.source,
         livrable_attendu=squelette.livrable_attendu,
         exigences_gelees_requises=squelette.exigences_gelees,
+        referentiel=referentiel,
     )

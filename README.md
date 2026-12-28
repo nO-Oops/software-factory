@@ -39,8 +39,10 @@ src/orchestrator/
 ├── models/       Modèles Pydantic V1 (contrat manifeste D34 réutilisé par l'usine)
 ├── filesystem/   Repository YAML V1 : atomique, verrouillé, confiné (§11.3)
 └── pilote/       E11 pilotage opérationnel (additif — conception validée 2026-12-28,
-                  ADR-065…ADR-076) : console de configuration (F08) ; lots suivants
-                  F05…F01 à venir (pas de base de données, filesystem autoritaire)
+                  ADR-065…ADR-076) : console de configuration (F08), référentiel
+                  qualité strict (F05 — socle commun + snapshots + porte §9.5) ;
+                  lots suivants F04…F01 à venir (pas de base de données,
+                  filesystem autoritaire)
 ```
 
 ## Arbre d'un projet géré et stock atelier de Recipes
@@ -97,7 +99,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (1006 tests + 1 skip documenté)
+pytest -q                          # suite complète (1039 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 

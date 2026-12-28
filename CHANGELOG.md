@@ -9,6 +9,27 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — lot 2 : référentiel qualité strict (E11-F05)**. Socle commun
+  `configuration/qualite-commune.yaml` (inventaire minimal ARB-03 :
+  `livrable_present`, `exigences_gelees_lisibles`, `empreinte_recipe_verifiee` —
+  cette dernière livrée facultative par prudence, promotion au propriétaire,
+  doctrine D51), schéma strict à clés inconnues refusées et empreinte SHA-256
+  canonique ; nouveau module `orchestrator/pilote/qualite.py` : fusion strictement
+  additive socle + ajouts projet (REC-016 — aucun retrait ni affaiblissement du
+  socle n'est opposable), instantané immuable épinglé au lancement dans
+  `ContexteValidation` (champ optionnel rétrocompatible — migration douce des runs
+  E10, REC-015), évaluation par moteurs propriétaires avec les cinq états
+  (`passed`/`failed`/`not_run`/`requires_human` ≡ awaiting_human/`not_applicable`
+  autorisé seulement si déclaré + justifié — ARB-04), moteur contextuel
+  `empreinte_recipe_verifiee` (revérification du stock atelier D46), porte §9.5 :
+  un contrôle obligatoire en échec ou non exécuté interdit la progression selon la
+  politique d'échec classée avant lancement (`correction_test` via le cycle E10
+  correction→test, `intervention_humaine`/`non_corrigeable_automatiquement` →
+  blocage imposé, `informatif` tracé sans bloquer) ; fiche projet : carte «
+  Référentiel qualité (E11-F05) » (contrôles applicables par étape, origines,
+  obligations, politiques, empreinte du socle — motif honnête si source illisible).
+  33 tests Tier 1 dédiés (`tests/test_qualite_referentiel_e11.py`) ; suite complète :
+  1039 tests verts.
 - **E11 — lot 1 : console de configuration centralisée (E11-F08)**. Arbitrages
   techniques E11 adoptés par le propriétaire le 2026-12-28 (conception
   `docs/conception-technique-e11.md` §8 — ADR-065 à ADR-076, registre DECISIONS).

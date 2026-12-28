@@ -92,6 +92,7 @@ from orchestrator.features.recipes import (
 from orchestrator.features.squelette import creer_squelette
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal, horodatage_courant
+from orchestrator.pilote import qualite as pilote_qualite
 from orchestrator.workflows.activites import deplacer_fonctionnalite
 from orchestrator.workflows.commandes import (
     STATUT_LIVREE,
@@ -642,6 +643,9 @@ async def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectRe
         for evenement in reversed(evenements[-100:])  # les plus récents d'abord
     ]
     portes = await _portes_ouvertes(request, slug, racine)
+    # E11-F05 — contrôles applicables par étape (socle commun + ajouts projet).
+    # Affichage honnête : une source illisible rend son motif, jamais une liste vide.
+    resume_qualite = pilote_qualite.resume_pour_affichage(reglages, slug)
     return templates.TemplateResponse(
         request,
         "usine/projet.html",
@@ -649,6 +653,8 @@ async def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectRe
             "slug": slug,
             "projet": _donnees_projet(racine, portes),
             "lignes": lignes,
+            "referentiel": resume_qualite,
+            "qualite_politiques": pilote_qualite.POLITIQUES_LIBELLES,
             # Bandeaux après 303 (pattern V1 — formulaires utilisables sans JavaScript).
             "info": request.query_params.get("info"),
             "erreur": request.query_params.get("erreur"),

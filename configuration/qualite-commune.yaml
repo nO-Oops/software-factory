@@ -1,0 +1,76 @@
+# =============================================================================
+# Socle qualité commun — E11-F05 « Référentiel qualité strict » (ADR-067)
+# =============================================================================
+# Inventaire initial minimal arrêté par l'arbitrage E11-ARB-03 (adopté le
+# 2026-12-28) : trois contrôles non inventifs, adossés aux moteurs propriétaires
+# existants ou autorisés par l'arbitrage. L'enrichissement métier de ce socle
+# appartient au propriétaire (doctrine D51 : contenu et sémantique des contrôles
+# sont sa décision — la Software Factory ne complète jamais silencieusement).
+#
+# Contrat de production (schéma strict — clés inconnues refusées, doctrine D7) :
+#
+#   version            entier — numéro de schéma du référentiel ;
+#   controles[]        entrées strictes :
+#     id                        identifiant d'un moteur connu du catalogue fermé
+#                               (features/controles.py, D51) ou du moteur contextuel
+#                               E11 « empreinte_recipe_verifiee » (ARB-03) ;
+#     libelle                   définition lisible du contrôle (§4 de la spec F05) ;
+#     etapes                    étapes d'exécution applicables (sous-ensemble clos
+#                               des sept étapes — §3.4) ;
+#     obligatoire               true/false — un contrôle obligatoire en échec ou
+#                               non exécuté interdit la progression (§9.5) ;
+#     politique_echec           classification FIXÉE AVANT LANCEMENT :
+#                                 correction_test — corrigeable par le cycle
+#                                                       correction→test (E10) ;
+#                                 intervention_humaine — blocage avec porte humaine ;
+#                                 non_corrigeable_automatiquement — blocage sans
+#                                                       tentative automatique ;
+#                                 informatif — tracé, jamais bloquant ;
+#     not_applicable_autorise   ARB-04 : « sans objet » n'existe que si le contrôle
+#                               le déclare ; une justification est alors exigée ;
+#     parametres                dictionnaire fermé (vides en Phase 1 — réservés aux
+#                               futurs moteurs paramétrés, décision propriétaire).
+#
+# Interdictions opposables (E11-F05, REC-016) : aucun écran ni route ne modifie ce
+# fichier ; les ajouts projet sont strictement additifs (résolution
+# ``pilote/qualite.py``) et ne peuvent ni retirer, ni désactiver, ni affaiblir une
+# entrée du socle commun. La promotion d'un contrôle non obligatoire vers
+# ``obligatoire: true`` est une décision du propriétaire, matérialisée ici.
+# ----------------------------------------------------------------------------
+
+version: 1
+
+controles:
+  # Marqueur livrable présent dans le dossier de l'étape (§3.1) — plancher
+  # déterministe déjà épinglé par E10 (catalogue fermé D51).
+  - id: livrable_present
+    libelle: "Marqueur livrable présent dans le dossier de l'étape (§3.1)"
+    etapes: [analysis, specifications, architecture, development, test, correction, delivery]
+    obligatoire: true
+    politique_echec: correction_test
+    not_applicable_autorise: false
+    parametres: {}
+
+  # Exigences gelées existantes et lisibles (§4.3) — mêmes étapes que le moteur
+  # E10 correspondant (test, delivery).
+  - id: exigences_gelees_lisibles
+    libelle: "Exigences gelées existantes et lisibles (§4.3)"
+    etapes: [test, delivery]
+    obligatoire: true
+    politique_echec: correction_test
+    not_applicable_autorise: false
+    parametres: {}
+
+  # Empreinte SHA-256 de la Recipe épinglée revérifiée contre le stock atelier au
+  # moment de la validation (moteur contextuel E11 autorisé par ARB-03) : détecte
+  # toute altération du stock depuis l'épinglage (write-once D46). Livré NON
+  # obligatoire par prudence — un run lancé sans empreinte épinglée produirait un
+  # « non exécuté » bloquant ; la promotion vers ``obligatoire: true`` est une
+  # décision du propriétaire (doctrine D51), à matérialiser dans ce fichier.
+  - id: empreinte_recipe_verifiee
+    libelle: "Empreinte de la Recipe épinglée revérifiée contre le stock atelier (D46)"
+    etapes: [analysis, specifications, architecture, development, test, correction, delivery]
+    obligatoire: false
+    politique_echec: correction_test
+    not_applicable_autorise: false
+    parametres: {}
