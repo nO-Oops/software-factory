@@ -1,0 +1,9 @@
+description: "Fournir une fiche détaillée et traçable pour chaque exécution Goose."
+criteres_acceptation:
+  - "La fiche expose run_id, projet, fonctionnalité, étape et référence exacte de Recipe."
+  - "Le contexte de validation épinglé est consultable."
+  - "Une synthèse des événements et journaux est présentée."
+  - "Les logs détaillés disponibles sont consultables en lecture seule."
+  - "La purge des logs techniques ne supprime pas l'historique métier."
+position_pre_blocage: null
+raison_blocage: null

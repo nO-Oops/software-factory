@@ -26,6 +26,24 @@ factory:
     max_duration_s: 7200          # borne de durée par lancement (erreur technique au-delà)
     grace_period_s: 60            # délai SIGTERM → SIGKILL (escalade §8.5)
     max_concurrent_workflows: 4   # D44 — provisoire, avis G6 en attente
+  # --- E11 (pilotage opérationnel) — valeurs adoptées le 2026-12-28 -------------
+  # Arbitrages E11-ARB-01…12 consignés en ADR-065 à ADR-076. Clés inconnues
+  # refusées (doctrine D7) ; édition centralisée via /usine/configuration (E11-F08).
+  interface:                      # ADR-065 — actualisation UI globale, bornes [2..300]
+    intervalle_actualisation_s: 10
+  conservation:                   # ADR-066 — logs techniques : purge paresseuse seule
+    jours_conservation_logs: 30   # jamais l'historique métier ni les preuves (D12)
+    purge_a_la_lecture: true
+  qualite:                        # ADR-067 — socle qualité commun (fichier strict propre)
+    fichier_socle: configuration/qualite-commune.yaml
+  diagnostic:                     # ADR-071 — sondes de santé des composants
+    delai_sonde_temporal_s: 3
+    tolerance_ecarts_orchestration: 0
+  alertes:                        # ADR-069 — fenêtre de regroupement des alertes
+    fenetre_regroupement_s: 3600
+  affichage:                      # ADR-074 — préférences d'affichage (pagination, logs)
+    elements_par_page: 50
+    lignes_logs_affichees: 200
   workflow:                       # §3.4 défauts globaux — surchargeables par projet (D44)
     enabled_steps: [analysis, specifications, architecture, development, test, correction, delivery]
     # transitions omises → arcs par défaut §3.2/§3.3 + décision backlog→ready (D14) ;

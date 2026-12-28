@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{#- E11-F08 / D28 — Historique consultatif des modifications de configuration :
+    lecture seule du journal global append-only. Aucune restauration n'est proposée ;
+    le retour arrière passe par une nouvelle modification. Journal illisible ou
+    lignes corrompues : signalés honnêtement, jamais masqués. -#}
+{% block titre %}Historique de configuration — Software Factory{% endblock %}
+{% block contenu %}
+
+<div class="mb-6 flex flex-wrap items-start justify-between gap-3">
+  <div>
+    <h1 class="text-2xl font-bold tracking-tight">Historique des modifications de configuration</h1>
+    <p class="mt-2 max-w-3xl text-sm italic text-gris">
+      Journal global append-only (<code>config-changes.jsonl</code>) — consultatif
+      seulement (E11-D28) : aucune restauration automatique, le retour arrière est une
+      nouvelle modification qui crée une nouvelle entrée.
+    </p>
+  </div>
+  <a href="/usine/configuration"
+     class="shrink-0 rounded-lg border border-ligne bg-carte px-3.5 py-2 text-sm font-medium text-accent shadow-sm transition hover:border-accent">
+    Retour à la console
+  </a>
+</div>
+
+{% if motif %}
+<p class="mb-4 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-3 text-sm font-medium text-rouge">
+  {{ motif }} — historique incomplet, aucune donnée inventée.
+</p>
+{% endif %}
+{% if corrompues %}
+<p class="mb-4 rounded-lg border border-orange/25 bg-orange-doux px-4 py-3 text-sm font-medium text-orange">
+  {{ corrompues }} ligne{{ "s" if corrompues > 1 else "" }} illisible{{ "s" if corrompues > 1 else "" }}
+  dans le journal — consignation honnête, aucune reconstruction tentée.
+</p>
+{% endif %}
+
+{% if not entrees and not motif %}
+<p class="rounded-lg border border-ligne bg-carte px-4 py-3 text-sm text-gris">
+  Aucune modification de configuration consignée pour l'instant.
+</p>
+{% elif entrees %}
+<div class="overflow-x-auto rounded-xl border border-ligne bg-carte shadow-sm">
+  <table class="w-full text-left text-sm">
+    <thead class="border-b border-ligne text-xs uppercase tracking-wide text-gris">
+      <tr>
+        <th class="px-4 py-2">Date (UTC)</th>
+        <th class="px-4 py-2">Paramètre</th>
+        <th class="px-4 py-2">Avant</th>
+        <th class="px-4 py-2">Après</th>
+        <th class="px-4 py-2">Périmètre</th>
+        <th class="px-4 py-2">Résultat</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entree in entrees %}
+      <tr class="border-b border-ligne/60 last:border-0">
+        <td class="whitespace-nowrap px-4 py-2 text-gris">{{ entree.get("horodatage", "—") }}</td>
+        <td class="px-4 py-2"><code>{{ entree.get("cle", entree.get("nature", "—")) }}</code></td>
+        <td class="px-4 py-2">{% if "avant" in entree %}<code>{{ entree.avant }}</code>{% else %}—{% endif %}</td>
+        <td class="px-4 py-2">{% if "apres" in entree %}<code>{{ entree.apres }}</code>{% else %}—{% endif %}</td>
+        <td class="px-4 py-2">{{ entree.get("perimetre", "—") }}</td>
+        <td class="px-4 py-2">{{ entree.get("resultat", entree.get("nature", "—")) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

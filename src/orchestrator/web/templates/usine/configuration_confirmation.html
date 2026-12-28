@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{#- E11-F08 / D29 — Confirmation renforcée d'un paramètre sensible : valeur
+    actuelle, nouvelle valeur, conséquences et risques AVANT toute écriture.
+    Annuler ou fermer cette page n'a aucun effet métier (principe E11-D08). -#}
+{% block titre %}Confirmation — Configuration E11{% endblock %}
+{% block contenu %}
+
+<div class="mx-auto max-w-2xl">
+  <h1 class="text-2xl font-bold tracking-tight">Confirmation requise — paramètre sensible</h1>
+  <p class="mt-2 text-sm text-gris">
+    « {{ descripteur.chemin_cle }} » appartient à la famille des paramètres sensibles
+    (E11-D29 : socle qualité, conservation, diagnostic/réconciliation). La
+    modification n'est appliquée qu'après validation explicite ci-dessous.
+  </p>
+
+  <dl class="mt-6 space-y-3 rounded-xl border border-ligne bg-carte p-5 shadow-sm text-sm">
+    <div class="flex gap-2">
+      <dt class="w-44 shrink-0 font-semibold text-gris">Paramètre</dt>
+      <dd>{{ descripteur.libelle }} (<code>{{ descripteur.chemin_cle }}</code>)</dd>
+    </div>
+    <div class="flex gap-2">
+      <dt class="w-44 shrink-0 font-semibold text-gris">Valeur actuelle</dt>
+      <dd><code>{{ valeur_courante }}</code></dd>
+    </div>
+    <div class="flex gap-2">
+      <dt class="w-44 shrink-0 font-semibold text-gris">Nouvelle valeur</dt>
+      <dd><code>{{ valeur_proposee }}</code></dd>
+    </div>
+    <div class="flex gap-2">
+      <dt class="w-44 shrink-0 font-semibold text-gris">Conséquences</dt>
+      <dd>{{ descripteur.consequence }}</dd>
+    </div>
+    <div class="flex gap-2">
+      <dt class="w-44 shrink-0 font-semibold text-gris">Risques</dt>
+      <dd class="text-orange">{{ descripteur.risque }}</dd>
+    </div>
+  </dl>
+
+  <form method="post" action="/usine/configuration" class="mt-6 flex items-center gap-3">
+    <input type="hidden" name="section" value="{{ section }}">
+    <input type="hidden" name="cle" value="{{ cle }}">
+    <input type="hidden" name="valeur" value="{{ valeur_saisie }}">
+    <input type="hidden" name="confirmation" value="oui">
+    <button type="submit"
+            class="rounded-lg border border-accent/40 bg-carte px-4 py-2 text-sm font-semibold text-accent shadow-sm transition hover:bg-accent-doux">
+      Confirmer la modification
+    </button>
+    <a href="/usine/configuration"
+       class="rounded-lg border border-ligne bg-carte px-4 py-2 text-sm font-medium text-gris shadow-sm transition hover:border-rouge hover:text-rouge">
+      Annuler (aucun effet)
+    </a>
+  </form>
+
+  <p class="mt-4 text-xs text-gris">
+    La validation humaine ne remplace pas la validation stricte côté serveur : bornes,
+    types et clés inconnues restent vérifiés au chargement (doctrine D7). Toute
+    modification est consignée au journal global (E11-D28).
+  </p>
+</div>
+{% endblock %}

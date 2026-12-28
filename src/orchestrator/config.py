@@ -290,6 +290,85 @@ class TemporalReglages(BaseModel):
     task_queue: str = "software-factory"
 
 
+# ---------------------------------------------------------------------------
+# E11 (pilotage opérationnel) — sections additives validées le 2026-12-28
+# (arbitrages E11-ARB-01…12, ADR-065 à ADR-076). Doctrine D7 : clés inconnues
+# refusées à tous les étages ; valeurs bornées ; aucun repli silencieux.
+# ---------------------------------------------------------------------------
+
+
+class InterfaceReglages(BaseModel):
+    """E11-F08 / D05-D06 — actualisation de l'interface (ADR-065).
+
+    Intervalle global unique pour toutes les vues E11, indépendant de l'intervalle
+    de scan E10 (ADR-026 inchangé). Les bornes [2..300] empêchent tout polling
+    abusif comme tout rafraîchissement inutilisablement lent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    intervalle_actualisation_s: int = Field(default=10, ge=2, le=300)
+
+
+class ConservationReglages(BaseModel):
+    """E11-F08 / D12 — conservation des logs techniques (ADR-066).
+
+    Purge seule, planifiée paresseusement (démarrage puis au plus 1×/heure à la
+    lecture). La purge ne touche jamais l'historique métier, les suivis de runs,
+    les instantanés qualité ni les preuves durables. Paramètres sensibles (D29).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    jours_conservation_logs: int = Field(default=30, ge=1, le=3650)
+    purge_a_la_lecture: bool = True
+
+
+class QualiteReglages(BaseModel):
+    """E11-F08 / D13-D16 — pointeur du socle qualité commun (ADR-067).
+
+    Le socle vit dans son propre fichier YAML à schéma strict, empreinté
+    indépendamment d'``application.yaml`` (l'instantané d'étape embarque sa
+    version/empreinte — D16). Chemin relatif ancré sur la racine du dépôt (même
+    doctrine que ``storage:``). Paramètre sensible (D29).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    fichier_socle: Path = Path("configuration/qualite-commune.yaml")
+
+
+class DiagnosticReglages(BaseModel):
+    """E11-F08 / D21-D24 — paramètres de diagnostic (ADR-071). Sensibles (D29)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Délai maximum (secondes) des sondes de connexion Temporal.
+    delai_sonde_temporal_s: int = Field(default=3, ge=1, le=30)
+    #: Tolérance (nombre de runs) aux écarts workflows ouverts ↔ runs ouverts.
+    tolerance_ecarts_orchestration: int = Field(default=0, ge=0, le=100)
+
+
+class AlertesReglages(BaseModel):
+    """E11-F03 / D09 — regroupement des alertes (ADR-069). Paramètre ordinaire."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Fenêtre pendant laquelle une alerte active absorbe ses récurrences.
+    fenetre_regroupement_s: int = Field(default=3600, ge=60, le=86400)
+
+
+class AffichageReglages(BaseModel):
+    """E11-F08 / D33 + ARB-10 — préférences d'affichage (ADR-074). Ordinaires."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Éléments par page des listes paginées côté serveur.
+    elements_par_page: int = Field(default=50, ge=10, le=200)
+    #: Lignes de logs techniques affichées par défaut (navigation par plages).
+    lignes_logs_affichees: int = Field(default=200, ge=20, le=2000)
+
+
 class SurchargesProjet(BaseModel):
     """Surcharges par projet (§3.4, D44) — héritage dynamique du global.
 
@@ -371,12 +450,23 @@ class FactorySettings(BaseModel):
     scan_interval_s: int = Field(default=60, ge=5)
     temporal: TemporalReglages = Field(default_factory=TemporalReglages)
     execution: ExecutionReglages = Field(default_factory=ExecutionReglages)
+    # --- E11 (pilotage opérationnel) — additif ; absence = défauts complets -------
+    interface: InterfaceReglages = Field(default_factory=InterfaceReglages)
+    conservation: ConservationReglages = Field(default_factory=ConservationReglages)
+    qualite: QualiteReglages = Field(default_factory=QualiteReglages)
+    diagnostic: DiagnosticReglages = Field(default_factory=DiagnosticReglages)
+    alertes: AlertesReglages = Field(default_factory=AlertesReglages)
+    affichage: AffichageReglages = Field(default_factory=AffichageReglages)
     workflow: WorkflowGlobal = Field(default_factory=WorkflowGlobal)
     #: Registre de projets (D44) — clés = identifiants slug du projet.
     projets: dict[ProjectId, ProjetInscrit] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _valider_recettes_et_ancrer_racines(self) -> FactorySettings:
+        if not self.qualite.fichier_socle.is_absolute():
+            # E11/ADR-067 — ancrage sur la racine du dépôt, même doctrine que
+            # `storage:` et le registre de projets (jamais le répertoire courant).
+            self.qualite.fichier_socle = (REPO_ROOT / self.qualite.fichier_socle).resolve()
         for position, reference in self.workflow.recipes.items():
             motifs = _motifs_reference_recipe(position, reference)
             if motifs:

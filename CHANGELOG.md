@@ -7,6 +7,26 @@ révision (actuellement **0.39**).
 
 ## [Non publié]
 
+### Ajouté
+
+- **E11 — lot 1 : console de configuration centralisée (E11-F08)**. Arbitrages
+  techniques E11 adoptés par le propriétaire le 2026-12-28 (conception
+  `docs/conception-technique-e11.md` §8 — ADR-065 à ADR-076, registre DECISIONS).
+  Nouvelle section stricte `factory:` de la configuration (interfaces d'actualisation
+  UI bornées [2..300] s — ADR-065 ; conservation des logs techniques : purge seule
+  30 j paresseuse — ADR-066 ; pointeur du socle qualité commun — ADR-067 ; sondes de
+  diagnostic — ADR-071 ; fenêtre de regroupement des alertes — ADR-069 ; préférences
+  d'affichage — ADR-074), nouveau paquet `orchestrator/pilote/` (service
+  `configuration.py` : édition chirurgicale du YAML sous verrou, validation avant
+  écriture avec rejet atomique REC-025, écriture atomique, relecture de vérification
+  avec retour arrière, consignation au journal global), routeur web
+  `orchestrator/web/pilotage.py` (`GET/POST /usine/configuration`,
+  `GET /usine/configuration/historique`), écrans Jinja2 (console par sections avec
+  marquage des paramètres sensibles D29, confirmation détaillée sans effet à
+  l'annulation, historique consultatif non restaurable D28), lien de navigation
+  « Configuration » dans l'en-tête commun. 20 tests Tier 1 dédiés
+  (`tests/test_web_configuration_e11.py`) ; suite complète : 1006 tests verts.
+
 ### Corrigé
 
 - **P0-R1 (recontrôle E10)** — une inspection du système de processus impossible
