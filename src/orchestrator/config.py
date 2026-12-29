@@ -69,6 +69,11 @@ class StorageSettings(BaseModel):
     #: Stock atelier de Recipes (D46/ADR-046) — version unique partagée par tous les
     #: projets ; chemin relatif ancré sur la racine du dépôt comme ``projects_root``.
     recipes_root: Path = Path("recipes")
+    #: Racine des Memory Models par projet (E11-F09, conception §3.2/§4.4 —
+    #: arbitrage propriétaire Q3 du 2026-12-29) : HORS dépôt git, les artefacts
+    #: volumineux n'y sont jamais versionnés ; chemin relatif ancré sur la racine
+    #: du dépôt comme ``projects_root`` (défaut : sibling du dépôt).
+    memories_root: Path = Path("../software-factory-memoires")
 
 
 class LoggingSettings(BaseModel):
@@ -665,6 +670,9 @@ class Settings(BaseModel):
         stock = self.storage.recipes_root
         if not stock.is_absolute():
             self.storage.recipes_root = (REPO_ROOT / stock).resolve()
+        memoires = self.storage.memories_root
+        if not memoires.is_absolute():
+            self.storage.memories_root = (REPO_ROOT / memoires).resolve()
         journal = self.logging.root
         if not journal.is_absolute():
             self.logging.root = (REPO_ROOT / journal).resolve()

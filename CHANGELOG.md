@@ -9,6 +9,48 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11-F09 — conception technique adoptée en bloc (2026-12-29)**. Document
+  ``docs/conception-technique-e11-f09.md`` : architecture cible (deux mémoires
+  paramétriques INDÉPENDANTES par projet — Conception / Développement — n'ayant
+  jamais vocation à remplacer les sources de vérité), réponse aux quinze points du
+  cadrage §18.11, protocole de spike comparatif falsifiable (E11-D45 : baseline RAG
+  documentaire T0 contre candidats paramétriques locaux T1/T2/T2bis + distant en
+  opt-in T3, sonde de plateforme CUDA/MPS/MLX, neuf métriques, critères de décision
+  gain ≥ 15 points absolus sur T0 et latence p95 ≤ 2×T0 — le spike peut réfuter
+  l'orientation), proposition REC-031…REC-042 et feuille d'arbitrage
+  ARB-F09-01…15 adoptée en bloc par le propriétaire, ARB-F09-10 tranché le même
+  jour : **GPU local comme axe principal, modèles distants paramétrables en
+  opt-in explicite**. Convention de numérotation « E11-Dxx » adoptée (Q2) pour
+  désambiguïser D34–D45 face au registre E10 D01–D62.
+
+- **E11 — lot 9.1 : socle registre des Memory Models (E11-F09)** — première
+  tranche de la conception ci-dessus, sans aucun engagement technologique modèle
+  (gelé jusqu'au spike comparatif obligatoire E11-D45). Nouveau paquet
+  ``memoire/`` : ``corpus.py`` (règles d'inclusion/exclusion versionnées dans
+  ``configuration/corpus-memoires.yaml`` — expressions régulières compilées au
+  chargement, identifiants de motifs uniques ; collecte déterministe avec denylist
+  et refus des liens symboliques ; scanner de secrets à double filet qui BLOQUE
+  toute construction avant tout effet de bord sans jamais reproduire la valeur
+  détectée ; instantanés immuables à manifeste canonique et identifiant adressé par
+  contenu ``inst-<empreinte[:16]>`` — déduplication propre, changement postérieur
+  à l'instantané ⇒ identifiant distinct REC-033/034·E11-D41/D42 ; copie dans un
+  dossier voisin + revérification SHA-256 octet à octet + ``os.rename`` atomique,
+  comportement tout ou rien) ; ``registre.py`` (emplacements normalisés confinés
+  sous ``storage.memories_root``, formats slug/version fermés validés avant tout
+  accès disque, candidates liées à leur instantané jamais écrasables E11-D42,
+  journal JSONL append-only à genres clos — une ligne non conforme lève
+  franchement plutôt que de taire, intégrité rejouée pièce à pièce SANS
+  réparation §11, pointeur de version active écrit atomiquement
+  mkstemp+fsync+``os.replace``, résolution de version confinée inter-projets
+  E11-D34/D36). Nouvelle clé ``storage.memories_root`` (défaut
+  ``../software-factory-memoires`` — HORS dépôt git, arbitrage Q3 ; ancrage
+  identique à ``projects_root``). 38 tests Tier 1 hermétiques (ni modèle, ni
+  réseau, ni serveur Temporal — uniquement dépôts et racines temporaires) — suite
+  complète portée à 1302 tests passés. Lots suivants conditionnés au spike : 9.2
+  pipelines & constructeur, 9.3 porte humaine & publication, 9.4 épinglage &
+  injection (impact du contrat Recipe/F06 soumis à arbitrage spécifique), 9.5
+  réconciliation.
+
 - **E11 — arbitrage « état global » : option B adoptée par le propriétaire (2026-12-29)**.
   La taxonomie restée ouverte depuis la conception (§5.2 F01) est tranchée : **trois
   niveaux clos**, chacun expliquable par des faits énumérés — « Attention requise »

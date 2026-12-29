@@ -1,0 +1,91 @@
+# =============================================================================
+# Règles de constitution des corpus des Memory Models — E11-F09 (lot 9.1)
+# =============================================================================
+# Fichier VERSIONNÉ dans le dépôt : les règles d'inclusion/exclusion ne vivent
+# jamais enfouies dans le code (conception technique F09 §4.2, ARB adoptés le
+# 2026-12-29). Chargement validé par ``orchestrator.memoire.corpus`` :
+# clés inconnues refusées (doctrine D7), expressions régulières compilées au
+# chargement — toute règle invalide bloque avec un signal franc.
+#
+# Principe directeur : mieux vaut sur-bloquer (signal franc, ajustable ici) que
+# sous-inclure silencieusement. La mémoire est dérivée des sources de vérité ;
+# elle ne les remplace jamais (E11-D37).
+
+version: 1
+
+# ----------------------------------------------------------------------------
+# Corpus CONCEPTION — connaissances fonctionnelles et de conception faisant
+# autorité pour ce qui est attendu et décidé (cadre §18.3). Les journaux
+# d'exécution, temporaires, artefacts de build et versions documentaires
+# anciennes sont exclus du corpus actif par défaut.
+# ----------------------------------------------------------------------------
+conception:
+  inclusions:
+    - "specifications/**/*.md"
+    - "docs/adr/**/*.md"
+    - "docs/conception-technique-e11.md"
+    - "docs/conception-technique-e11-f09.md"
+  exclusions:
+    - "**/.DS_Store"
+    - "**/*.png"
+    - "**/*.jpg"
+
+# ----------------------------------------------------------------------------
+# Corpus DÉVELOPPEMENT — implémentation réelle, qualité et historique technique
+# (cadre §18.4). La configuration non secrète est incluse ; les secrets sont
+# refusés en double filet (denylist ci-dessous + scanner de contenu).
+# ----------------------------------------------------------------------------
+developpement:
+  inclusions:
+    - "src/**/*.py"
+    - "tests/**/*.py"
+    - "scripts/**/*.py"
+    - "pyproject.toml"
+    - "README.md"
+    - "CHANGELOG.md"
+  exclusions:
+    - ".venv/**"
+    - "**/__pycache__/**"
+    - "**/*.pyc"
+    - "**/.pytest_cache/**"
+
+# ----------------------------------------------------------------------------
+# Denylist permanente : motifs de chemins refusés dans TOUT corpus, quel que
+# soit le type de mémoire. Un fichier de la denylist présent dans le dépôt est
+# simplement exclu de la collecte (jamais copié, jamais scanné pour rien).
+# ----------------------------------------------------------------------------
+denylist:
+  - "*.pem"
+  - "*.key"
+  - "*.p12"
+  - "*.pfx"
+  - ".env"
+  - ".env.*"
+  - "secrets*"
+  - "*secret*"
+  - "id_rsa*"
+  - "id_ed25519*"
+  - "*.kdbx"
+
+# ----------------------------------------------------------------------------
+# Motifs de secrets détectés par CONTENU. Toute détection BLOQUE la création
+# d'un instantané avant tout effet de bord (copie annulée, signal franc).
+# Le rapport ne porte que : chemin relatif, numéro de ligne, identifiant de
+# motif — la valeur détectée n'est jamais reproduite dans les journaux, les
+# messages ou les rapports (conception §4.10, ARB-F09-08).
+# ----------------------------------------------------------------------------
+motifs_secret:
+  - id: cle-acces-aws
+    motif: 'AKIA[0-9A-Z]{16}'
+  - id: jeton-github
+    motif: 'gh[pousr]_[A-Za-z0-9]{36,}'
+  - id: jeton-openai
+    motif: 'sk-[A-Za-z0-9_-]{20,}'
+  - id: entete-cle-privee
+    motif: '-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY'
+  - id: jeton-jwt
+    motif: 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
+  - id: mot-de-passe-en-clair
+    motif: '(?i)(password|passwd|motdepasse|mot_de_passe|mdp)\s*[:=]\s*\S{6,}'
+  - id: jdbc-chainee
+    motif: '(jdbc|postgres(ql)?|mysql|mongodb)(\+[a-z]+)?://[^/\s]+:[^@\s]+@'

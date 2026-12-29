@@ -52,7 +52,7 @@ src/orchestrator/
 ├── services/     Règles métier V1 (transitions, validations — conservées)
 ├── models/       Modèles Pydantic V1 (contrat manifeste D34 réutilisé par l'usine)
 ├── filesystem/   Repository YAML V1 : atomique, verrouillé, confiné (§11.3)
-└── pilote/       E11 pilotage opérationnel (additif — conception validée 2026-12-28,
+├── pilote/       E11 pilotage opérationnel (additif — conception validée 2026-12-28,
                   ADR-065…ADR-076) : console de configuration (F08), référentiel
                   qualité strict (F05 — socle commun + snapshots + porte §9.5),
                   observabilité des exécutions (F04 — logs persistants, fiches de
@@ -67,6 +67,15 @@ src/orchestrator/
                   marquant « périmé » REC-003, agrégats factuels, état global à trois niveaux
                   clos (option B — arbitrage 2026-12-29)) ; epic E11 achevé
                   en 8 lots (pas de base de données, filesystem autoritaire)
+└── memoire/      Memory Models par projet (E11-F09 — lot 9.1 socle registre,
+                  conception adoptée 2026-12-29) : corpus versionnés
+                  (configuration/corpus-memoires.yaml), collecte déterministe,
+                  scanner de secrets bloquant, instantanés immuables adressés par
+                  contenu, candidates liées à leur instantané, journal append-only,
+                  intégrité rejouée sans réparation, pointeur actif atomique,
+                  résolution confinée inter-projets (E11-D34/D36) ; stockage HORS
+                  dépôt via storage.memories_root (Q3) — technologie modèle gelée
+                  jusqu'au spike comparatif E11-D45
 ```
 
 ## Arbre d'un projet géré et stock atelier de Recipes
@@ -123,7 +132,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (1264 tests + 1 skip documenté)
+pytest -q                          # suite complète (1302 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 
@@ -159,6 +168,7 @@ variable d'environnement `SOFTWARE_FACTORY_CONFIG` pour pointer une autre carte
 storage:
   projects_root: projects        # racine des projets gérés (défaut)
   recipes_root: recipes          # stock atelier de Recipes (D46) — ancré sur le dépôt
+  memories_root: ../software-factory-memoires  # Memory Models F09 — HORS dépôt (Q3)
 
 logging:
   level: INFO
