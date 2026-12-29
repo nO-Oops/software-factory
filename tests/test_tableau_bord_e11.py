@@ -14,6 +14,7 @@ temporaires via ``SOFTWARE_FACTORY_CONFIG``, mémoire des cartes vidée par test
 from __future__ import annotations
 
 import hashlib
+import html
 import os
 import shutil
 import stat
@@ -472,3 +473,142 @@ def test_permissions_restaurtees_apres_tests(usine: SimpleNamespace) -> None:
     for racine in (usine.racine, usine.autre_racine):
         droits = stat.S_IMODE((racine / "states").stat().st_mode)
         assert droits & stat.S_IRUSR and droits & stat.S_IWUSR, racine
+
+
+# -- Option B — état global consolidé (arbitrage propriétaire 2026-12-29) -------------------------
+
+def test_etat_actif_projet_sain(usine: SimpleNamespace) -> None:
+    """Niveau « Actif » — projets sains : aucune alerte, aucun blocage, sources
+    lues. Le bandeau porte le niveau consolidé, chaque carte son propre badge."""
+    corps = usine.client.get("/usine").text
+
+    assert "État global : Actif" in corps
+    assert corps.count(">Actif<") == 2  # une carte par projet inscrit
+
+
+def test_etat_surveillance_fonctionnalite_bloquee(usine: SimpleNamespace) -> None:
+    """« Surveillance » — fonctionnalité bloquée (§8.4), fait énuméré et préfixé
+    du slug dans le titre explicatif."""
+    _deposer(usine.racine, "delta", Position.BLOCKED)
+
+    corps = usine.client.get("/usine").text
+
+    assert "État global : Surveillance" in corps
+    assert "demo — 1 fonctionnalité(s) bloquée(s) (§8.4)" in corps
+    assert ">Surveillance<" in corps
+
+
+def test_etat_surveillance_alerte_avertissement(usine: SimpleNamespace) -> None:
+    """« Surveillance » aussi pour une alerte d'avertissement active (D09) —
+    le constat D31 de déplacement manuel dérive en avertissement."""
+    EcrivainJournal(usine.racine).consigner_constat(
+        "deplacement-manuel:x", fonctionnalite="x"
+    )
+    _deriver()
+
+    # Le fait porte une apostrophe, échappée en &#39; dans l'attribut title —
+    # la comparaison se fait sur le texte déchapé (pas d'accouplement à Jinja).
+    corps = html.unescape(usine.client.get("/usine").text)
+
+    assert "État global : Surveillance" in corps
+    assert "1 alerte(s) d'avertissement active(s) (D09)" in corps
+
+
+def test_etat_attention_alerte_critique(usine: SimpleNamespace) -> None:
+    """« Attention requise » — alerte critique active (constat de collision
+    d'identité, grille figée F03/ADR-069)."""
+    EcrivainJournal(usine.racine).consigner_constat(
+        "collision-identite:x", fonctionnalite="x"
+    )
+    _deriver()
+
+    corps = usine.client.get("/usine").text
+
+    assert "État global : Attention requise" in corps
+    assert "1 alerte(s) critique(s) active(s) (D09)" in corps
+
+
+def test_etat_attention_source_en_echec_puis_retour(usine: SimpleNamespace) -> None:
+    """« Attention requise » dès qu'une source est en échec — carte fraîche puis
+    carte périmée (REC-003), retour au niveau sain après restauration."""
+    _deposer(usine.racine, "alpha", Position.ANALYSIS)
+    assert "État global : Actif" in usine.client.get("/usine").text
+
+    dossier_states = usine.racine / "states"
+    original = stat.S_IMODE(dossier_states.stat().st_mode)
+    os.chmod(dossier_states, 0o000)
+    try:
+        degrade = usine.client.get("/usine").text
+    finally:
+        os.chmod(dossier_states, original)
+
+    assert "État global : Attention requise" in degrade
+    assert "Données périmées" in degrade
+    assert "données indisponibles ou périmées" in degrade
+    assert "État global : Actif" in usine.client.get("/usine").text
+
+
+def test_priorite_pire_niveau_gagne(usine: SimpleNamespace) -> None:
+    """Entre projets, le pire niveau gagne l'indicateur global ; chaque carte
+    conserve son propre niveau et ses propres faits."""
+    _deposer(usine.racine, "delta", Position.BLOCKED)  # demo → Surveillance
+    EcrivainJournal(usine.autre_racine).consigner_constat(
+        "collision-identite:y", fonctionnalite="y"
+    )
+    _deriver()  # autre → Attention requise
+
+    corps = usine.client.get("/usine").text
+
+    assert "État global : Attention requise" in corps
+    assert corps.count(">Attention requise<") == 1  # carte « autre »
+    assert corps.count(">Surveillance<") == 1  # carte « demo »
+
+
+def test_indicateur_global_pire_entre_projets(usine: SimpleNamespace) -> None:
+    """Un seul projet bloqué suffit à hisser l'indicateur global en
+    « Surveillance » — les projets sains gardent leur badge « Actif »."""
+    _deposer(usine.autre_racine, "sigma", Position.BLOCKED)
+
+    corps = usine.client.get("/usine").text
+
+    assert "État global : Surveillance" in corps
+    assert ">Actif<" in corps  # carte « demo » intacte
+
+
+def test_erreurs_registre_forcent_attention(usine: SimpleNamespace) -> None:
+    """Racine manquante (D44) : le projet illisible exige une intervention —
+    l'indicateur global passe en « Attention requise », fait énuméré."""
+    shutil.rmtree(usine.racine)
+
+    corps = usine.client.get("/usine").text
+
+    assert "État global : Attention requise" in corps
+    assert "absent du registre ou racine manquante (D44)" in corps
+
+
+def test_etats_clos_trois_niveaux_seulement() -> None:
+    """Verrou de gouvernance : la taxonomie adoptée compte exactement trois
+    niveaux clos — ni quatrième état, ni libellé improvisé."""
+    assert set(pl.LIBELLES_ETATS_GLOBAUX.values()) == {
+        "Attention requise", "Surveillance", "Actif",
+    }
+    assert set(pl.TONS_ETATS_GLOBAUX) == set(pl.ORDRE_ETATS_GLOBAUX)
+    assert pl.ORDRE_ETATS_GLOBAUX[0] is pl.EtatGlobal.ATTENTION  # priorité
+    assert [niveau.value for niveau in pl.ORDRE_ETATS_GLOBAUX] == [
+        "attention-requise", "surveillance", "actif",
+    ]
+
+
+def test_carte_indisponible_porte_attention() -> None:
+    """Unité — une carte sans données est immédiatement en « Attention requise »
+    avec son motif franc énuméré (jamais un niveau neutre trompeur)."""
+    carte = pl.carte_indisponible("orphelin", "dossier « states/ » introuvable")
+
+    assert carte.etat is pl.EtatGlobal.ATTENTION
+    assert "dossier « states/ » introuvable" in carte.motifs_etat[0]
+
+
+def test_indicateur_global_sans_projet() -> None:
+    """Unité — registre vide : la règle close donne « Actif » (rien à surveiller)
+    sans fait déclencheur ; le bandeau affiche alors « 0 projet inscrit »."""
+    assert pl.etat_global_usine([], erreurs_registre=[]) == (pl.EtatGlobal.ACTIF, ())

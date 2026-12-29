@@ -1,8 +1,9 @@
 {#- E11-F02 — Fragment d'état du projet : bloc d'en-tête inclus dans la coque et
     servi seul par /usine/{slug}/etat (polling HTMX léger, ARB-01/ADR-065).
     Autonomisant : la section portée ses propres attributs hx-*, elle survit à son
-    propre échange outerHTML. Agrégats factuels uniquement — la taxonomie d'un
-    « état global » calculé reste à confirmer (F01) ; ici rien n'est jugé, tout
+    propre échange outerHTML. Agrégats factuels uniquement — la taxonomie de l'« état
+    global » a été tranchée pour le tableau de bord F01 (option B, arbitrage
+    2026-12-29) ; cet en-tête projet reste factuel : ici rien n'est jugé, tout
     est compté. Erreurs de sources affichées telles quelles (§11, REC-005). -#}
 {% set libelles_gravites_fr = {"critique": "Critique", "avertissement": "Avertissement", "information": "Information"} %}
 {% set tons_gravites_fr = {"critique": "bg-rouge-doux text-rouge", "avertissement": "bg-orange-doux text-orange", "information": "bg-fond text-gris"} %}

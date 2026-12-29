@@ -623,8 +623,14 @@ def usine_tableau(request: Request) -> HTMLResponse:
             )
         )
 
-    # Agrégats globaux — factuels uniquement : aucun libellé d'« état global »
-    # synthétisé n'est calculé (taxonomie restant à confirmer, conception §5.2 F01).
+    # Niveau consolidé « état global » — option B (arbitrage propriétaire
+    # 2026-12-29) : pire niveau des projets, erreurs de registre comprises ;
+    # chaque niveau reste expliquable par les faits énumérés joints au bandeau.
+    etat_global, motifs_etat = pilote_lecture.etat_global_usine(
+        cartes, erreurs_registre=erreurs_registre
+    )
+
+    # Agrégats globaux — factuels, complétés par le niveau consolidé ci-dessus.
     tick, motif_scans = pilote_lecture.dernier_scan(reglages)
     agregats = {
         "nb_projets": len(cartes) + len(erreurs_registre),
@@ -644,6 +650,9 @@ def usine_tableau(request: Request) -> HTMLResponse:
         "actualise_le": horodatage_courant(),
         "dernier_scan": tick,
         "motif_scans": motif_scans,
+        "libelle_etat": pilote_lecture.LIBELLES_ETATS_GLOBAUX[etat_global],
+        "ton_etat": pilote_lecture.TONS_ETATS_GLOBAUX[etat_global],
+        "motifs_etat": motifs_etat,
     }
     return templates.TemplateResponse(
         request,
@@ -652,6 +661,8 @@ def usine_tableau(request: Request) -> HTMLResponse:
             "cartes": cartes,
             "erreurs_registre": erreurs_registre,
             "agregats": agregats,
+            "libelles_etats": pilote_lecture.LIBELLES_ETATS_GLOBAUX,
+            "tons_etats": pilote_lecture.TONS_ETATS_GLOBAUX,
             # Bandeaux après 303 (pattern V1 — formulaires utilisables sans JavaScript).
             "info": request.query_params.get("info"),
             "erreur": request.query_params.get("erreur"),

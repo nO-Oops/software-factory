@@ -48,13 +48,18 @@
   </a>
 </div>
 
-{#- Agrégats globaux — factuels uniquement : aucun libellé d'« état global » synthétisé
-    n'est calculé (taxonomie restant à confirmer, conception §5.2 F01). Les trois
-    horodatages distincts exigés par le cahier F01 §4 sont affichés séparément :
-    dernière actualisation (ici), dernier scan (flux F07) et dernière activité
-    métier (par carte, ci-dessous). -#}
+{#- Agrégats globaux — faits bruts + niveau consolidé « état global » (option B,
+    arbitrage propriétaire 2026-12-29) : trois états clos, chacun expliqué par les
+    faits énumérés portés en titre. Les trois horodatages distincts exigés par le
+    cahier F01 §4 restent affichés séparément : dernière actualisation (ici),
+    dernier scan (flux F07) et dernière activité métier (par carte, ci-dessous). -#}
 <section class="mb-6 rounded-xl border border-ligne bg-carte p-4 shadow-sm" aria-label="Agrégats globaux">
   <div class="flex flex-wrap items-center gap-2 text-xs">
+    {#- Niveau consolidé (option B) — le titre porte les faits justificatifs. -#}
+    <span class="whitespace-nowrap rounded-full px-2.5 py-1 font-bold {{ agregats.ton_etat }}"
+          title="{{ agregats.motifs_etat | join(' · ') }}">
+      État global : {{ agregats.libelle_etat }}
+    </span>
     <span class="whitespace-nowrap rounded-full bg-fond px-2.5 py-1 font-semibold">
       {{ agregats.nb_projets }} projet{{ "s" if agregats.nb_projets > 1 else "" }} inscrit{{ "s" if agregats.nb_projets > 1 else "" }}
     </span>
@@ -102,6 +107,9 @@
         {%- if carte.nom != carte.slug %}
         <span class="ml-2 text-sm font-medium text-gris">{{ carte.nom }}</span>
         {%- endif %}
+        {#- Niveau consolidé du projet (option B) — faits justificatifs en titre. -#}
+        <span class="inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {{ tons_etats[carte.etat] }}"
+              title="{{ carte.motifs_etat | join(' · ') }}">{{ libelles_etats[carte.etat] }}</span>
         {%- if carte.comptes.get("blocked", 0) %}
         <span class="inline-flex items-center whitespace-nowrap rounded-full bg-orange-doux px-2 py-0.5 text-xs font-semibold text-orange">{{ carte.comptes.get("blocked") }} à débloquer (§8.4)</span>
         {%- endif %}

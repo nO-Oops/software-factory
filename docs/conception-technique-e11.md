@@ -552,6 +552,17 @@ obligatoires par lot (matrice recette : REC-008/009/023/024).
 - Tests : REC-001/002/003 + projet vide/plein/bloqué, fs inaccessible, manifeste invalide,
   collision, actualisation réussie puis échec (instantané marqué périmé).
 
+> **Arbitrage propriétaire du 2026-12-29 — taxonomie de l'« état global » : option B
+> retenue.** Trois niveaux clos, règle explicite et explicable par des faits énumérés :
+> « Attention requise » (alerte critique active OU source en échec — données
+> indisponibles ou périmées comprises), « Surveillance » (fonctionnalité bloquée OU
+> alerte d'avertissement active), « Actif » (sinon). Entre projets, le pire niveau
+> gagne ; les erreurs de registre (racine manquante D44) comptent en « Attention
+> requise ». Couche d'affichage pure — rien n'est stocké (CA-6). Implémenté dans
+> ``pilote/lecture.py`` (``EtatGlobal``, ``etat_global``, ``etat_global_usine``) ; la
+> mention【taxonomie à confirmer】ci-dessus reste la trace de la question ouverte
+> avant arbitrage.
+
 ## 8. Feuille d'arbitrage (cahier §17) — **ADOPTÉE EN TOTALITÉ le 2026-12-28** (ADR-065…ADR-076)
 
 Légende : **Rec.** = recommandation de cette étude ; chaque point reste à valider par

@@ -9,6 +9,22 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — arbitrage « état global » : option B adoptée par le propriétaire (2026-12-29)**.
+  La taxonomie restée ouverte depuis la conception (§5.2 F01) est tranchée : **trois
+  niveaux clos**, chacun expliquable par des faits énumérés — « Attention requise »
+  (alerte critique active OU source en échec, données indisponibles ou périmées
+  comprises), « Surveillance » (fonctionnalité bloquée OU alerte d'avertissement
+  active), « Actif » (sinon). Entre projets, le pire niveau gagne ; les erreurs de
+  registre (racine manquante D44) comptent en « Attention requise ». Couche
+  d'affichage pure — rien n'est stocké (CA-6 lecture seule préservée).
+  Implémentation : ``pilote/lecture.py`` (``EtatGlobal``, ``_evaluer_etat``,
+  ``etat_global``, ``etat_global_usine`` ; champs ``etat``/``motifs_etat`` des cartes
+  recalculés à chaque relevé), route ``GET /usine`` (puce consolidée en tête de
+  bandeau + badge par carte, faits justificatifs portés en titre), note datée dans la
+  conception §E11-F01 honorant la mention d'origine comme trace. 11 tests Tier 1
+  (escalade des trois niveaux, priorité entre projets, échec de source par chmod
+  restauré, D44, verrou d'ensemble clos) — suite complète portée à 1264 tests passés.
+
 - **E11 — lot 8 : tableau de bord global (E11-F01) — clôture de l'epic E11**. Route
   ``GET /usine`` promue en accueil consolidé sur place (conception : « remplace l'agrégat
   actuel » — aucune route nouvelle) : carte complète par projet inscrit. **Extension de

@@ -15,14 +15,17 @@ append-only (§12/D31) et les alertes proviennent du cycle de vie F03
 3. **Aucune règle inventée** — la distribution suit le découpage D03/F01
    (neuf étapes opérationnelles backlog…delivery ; nœuds structurels séparés),
    construite depuis les constantes existantes ``POSITIONS_ENTREE`` +
-   ``ETAPES_EXECUTION``. La taxonomie d'un « état global » calculé reste à
-   confirmer (F01) : l'en-tête F02 n'affiche que des agrégats factuels.
+   ``ETAPES_EXECUTION``. La taxonomie de l'« état global » a été tranchée par
+   arbitrage propriétaire du 2026-12-29 (option B — trois niveaux clos, voir
+   ``etat_global``) ; l'en-tête projet F02 reste purement factuel.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -413,7 +416,7 @@ def paginer(elements: list[Any], page: int, par_page: int) -> tuple[list[Any], i
     return elements[depart : depart + taille], total_pages, page_eff
 
 
-# -- Agrégats d'en-tête (factuels — aucune taxonomie d'état global inventée) ----------------------
+# -- Agrégats d'en-tête F02 (factuels — le niveau consolidé relève de F01/option B) --------
 
 
 def alertes_du_projet(
@@ -447,7 +450,8 @@ def agreges_en_tete(
 
     Contient : totaux E10 (réutilisés tels quels), runs ouverts (journal),
     alertes du projet (flux F03) et la fraîcheur de chaque source. Aucun jugement
-    global n'est calculé : la taxonomie d'état consolidé reste à confirmer (F01).
+    global n'est calculé ici : le niveau consolidé (option B, arbitrage
+    propriétaire 2026-12-29) est porté par le tableau de bord F01 via ``etat_global``.
     """
     moments: dict[str, ModeleFraicheur] = {}
 
@@ -502,8 +506,9 @@ PREFIXE_CONSTAT_COLLISION = "collision-identite:"
 class CarteProjet:
     """Carte complète d'un projet inscrit — données factuelles uniquement.
 
-    Aucun jugement consolidé n'est calculé : la taxonomie d'« état global » reste
-    à confirmer (conception §5.2 F01 【taxonomie à confirmer】). La carte porte
+    Le niveau d'« état global » suit la règle explicite adoptée (option B —
+    arbitrage propriétaire 2026-12-29) : trois états clos, chacun expliquable par
+    des faits énumérés (``etat_global``). La carte porte
     les signaux explicites et explicables exigés par le cahier F01 §4 : compteurs
     dérivés des dossiers ``states/``, distribution des neuf étapes opérationnelles
     (D03), nœuds structurels séparés, alertes par gravité (D09), dernière activité
@@ -525,6 +530,8 @@ class CarteProjet:
     collisions: tuple[str, ...]  # noms en collision — signalés, jamais attribués
     fraicheurs: tuple[ModeleFraicheur, ...]  # une entrée par source réellement lue
     lu_le: str  # instant du relevé de cette carte (UTC, format Z)
+    etat: EtatGlobal  # niveau consolidé (option B) — recalculé à chaque relevé
+    motifs_etat: tuple[str, ...] = ()  # faits énumératifs justificatifs du niveau
     perimee: bool = False  # servie depuis la mémoire après échec de lecture (REC-003)
     erreur_totale: str | None = None  # motif bloquant (source filesystem indisponible)
 
@@ -539,7 +546,7 @@ class CarteProjet:
         ]
 
 
-#: Mémoire éphémère des dernières cartes lues avec succès — cache process local (ARB-11),
+#: Mémoire éphémère des dernières cartes lues avec succès — cache local au processus (ARB-11),
 #: jamais autoritaire : reconstruite au prochain relevé réussi, elle ne sert qu'à marquer
 #: « périmé » la dernière donnée connue quand une source devient indisponible (REC-003,
 #: scénario 4 du cahier F01). Rien sur disque, rien en base de données métier.
@@ -596,6 +603,14 @@ def carte_indisponible(slug: str, erreur_totale: str) -> CarteProjet:
     Jamais de zéros fabriqués : la carte porte le motif bloquant et l'onglet
     correspondant affiche l'indisponibilité au lieu d'un inventaire trompeur.
     """
+    gravites_zero: dict[str, int] = dict.fromkeys(pilote_alertes.GRAVITES_VALIDES, 0)
+    moments = (fraicheur("filesystem", erreur=erreur_totale),)
+    etat, motifs = _evaluer_etat(
+        erreur_totale=erreur_totale,
+        fraicheurs=moments,
+        comptes={},
+        actives_par_gravite=gravites_zero,
+    )
     return CarteProjet(
         slug=slug,
         nom=slug,
@@ -606,12 +621,14 @@ def carte_indisponible(slug: str, erreur_totale: str) -> CarteProjet:
         distribution=Distribution(operationnels=(), structurels=(), total=0),
         runs_ouverts=(),
         derniere_activite=None,
-        actives_par_gravite=dict.fromkeys(pilote_alertes.ORDRE_GRAVITES, 0),
+        actives_par_gravite=gravites_zero,
         nb_resolues=0,
         constats_ouverts=0,
         collisions=(),
-        fraicheurs=(fraicheur("filesystem", erreur=erreur_totale),),
+        fraicheurs=moments,
         lu_le=horodatage_courant(),
+        etat=etat,
+        motifs_etat=motifs,
         perimee=False,
         erreur_totale=erreur_totale,
     )
@@ -628,7 +645,9 @@ def carte_memorisee(slug: str, erreur_totale: str) -> CarteProjet | None:
     memorisee = _MEMOIRE_CARTES.get(slug)
     if memorisee is None:
         return None
-    return replace(memorisee, perimee=True, erreur_totale=erreur_totale)
+    degradee = replace(memorisee, perimee=True, erreur_totale=erreur_totale)
+    etat, motifs = etat_global(degradee)
+    return replace(degradee, etat=etat, motifs_etat=motifs)
 
 
 def construire_carte(
@@ -686,6 +705,12 @@ def construire_carte(
     if motif_manifeste:
         moments.append(fraicheur("manifeste", erreur=motif_manifeste))
 
+    etat, motifs_etat = _evaluer_etat(
+        erreur_totale=None,
+        fraicheurs=tuple(moments),
+        comptes=comptes,
+        actives_par_gravite=comptes_gravites,
+    )
     carte = CarteProjet(
         slug=slug,
         nom=nom or slug,
@@ -702,6 +727,8 @@ def construire_carte(
         collisions=collisions,
         fraicheurs=tuple(moments),
         lu_le=lu_le,
+        etat=etat,
+        motifs_etat=motifs_etat,
     )
     _MEMOIRE_CARTES[slug] = carte
     return carte
@@ -714,3 +741,119 @@ def dernier_scan(reglages: Settings) -> tuple[TickScan | None, str | None]:
     ``(None, motif)`` = flux illisible (jamais supposé sain par défaut).
     """
     return lire_dernier_tick_scan(reglages.logging.root)
+
+
+# -- E11 — « état global » consolidé (option B — arbitrage propriétaire 2026-12-29) -----------
+
+class EtatGlobal(StrEnum):
+    """Trois niveaux clos — règle explicite adoptée par le propriétaire (option B).
+
+    Aucun quatrième niveau n'existe : la règle tient en trois lignes et chaque
+    niveau se justifie par des faits énumérés (exigence d'explicabilité du cahier
+    F01 §4). Couche d'affichage pure — aucun stockage, aucun effet (CA-6).
+    """
+
+    ATTENTION = "attention-requise"
+    SURVEILLANCE = "surveillance"
+    ACTIF = "actif"
+
+
+#: Priorité décroissante — indice = rang ; le pire niveau rencontré gagne.
+ORDRE_ETATS_GLOBAUX: tuple[EtatGlobal, ...] = (
+    EtatGlobal.ATTENTION,
+    EtatGlobal.SURVEILLANCE,
+    EtatGlobal.ACTIF,
+)
+
+LIBELLES_ETATS_GLOBAUX: dict[EtatGlobal, str] = {
+    EtatGlobal.ATTENTION: "Attention requise",
+    EtatGlobal.SURVEILLANCE: "Surveillance",
+    EtatGlobal.ACTIF: "Actif",
+}
+
+#: Classes utilitaires déjà compilées dans ``tailwind.css`` — aucune classe fantôme.
+TONS_ETATS_GLOBAUX: dict[EtatGlobal, str] = {
+    EtatGlobal.ATTENTION: "bg-rouge-doux text-rouge",
+    EtatGlobal.SURVEILLANCE: "bg-orange-doux text-orange",
+    EtatGlobal.ACTIF: "bg-vert-doux text-vert",
+}
+
+
+def _evaluer_etat(
+    *,
+    erreur_totale: str | None,
+    fraicheurs: tuple[ModeleFraicheur, ...],
+    comptes: dict[str, int],
+    actives_par_gravite: dict[str, int],
+) -> tuple[EtatGlobal, tuple[str, ...]]:
+    """Applique la règle de l'option B aux faits d'une carte.
+
+    Règle (arbitrage 2026-12-29), dans l'ordre : « Attention requise » si une
+    alerte critique est active ou si une source est en échec (y compris données
+    indisponibles ou périmées) ; sinon « Surveillance » si une fonctionnalité est
+    bloquée ou une alerte d'avertissement est active ; sinon « Actif ». Chaque
+    branche retourne les faits qui l'ont déclenchée — explicabilité exigée.
+    """
+    if erreur_totale is not None:
+        faits_attention = [f"données indisponibles ou périmées — {erreur_totale}"]
+    else:
+        faits_attention = [
+            f"source « {modele.source} » en échec — {modele.erreur}"
+            for modele in fraicheurs
+            if modele.erreur is not None
+        ]
+    critiques = int(actives_par_gravite.get("critique", 0))
+    if critiques:
+        faits_attention.append(f"{critiques} alerte(s) critique(s) active(s) (D09)")
+    if faits_attention:
+        return EtatGlobal.ATTENTION, tuple(faits_attention)
+
+    bloquees = int(comptes.get("blocked", 0))
+    avertissements = int(actives_par_gravite.get("avertissement", 0))
+    faits_surveillance: list[str] = []
+    if bloquees:
+        faits_surveillance.append(f"{bloquees} fonctionnalité(s) bloquée(s) (§8.4)")
+    if avertissements:
+        faits_surveillance.append(
+            f"{avertissements} alerte(s) d'avertissement active(s) (D09)"
+        )
+    if faits_surveillance:
+        return EtatGlobal.SURVEILLANCE, tuple(faits_surveillance)
+    return EtatGlobal.ACTIF, ()
+
+
+def etat_global(carte: CarteProjet) -> tuple[EtatGlobal, tuple[str, ...]]:
+    """Niveau consolidé d'une carte + faits énumératifs justificatifs."""
+    return _evaluer_etat(
+        erreur_totale=carte.erreur_totale,
+        fraicheurs=carte.fraicheurs,
+        comptes=carte.comptes,
+        actives_par_gravite=carte.actives_par_gravite,
+    )
+
+
+def etat_global_usine(
+    cartes: Sequence[CarteProjet], *, erreurs_registre: Sequence[dict[str, str]]
+) -> tuple[EtatGlobal, tuple[str, ...]]:
+    """Indicateur consolidé du tableau de bord — pire niveau des projets, chaque
+    fait préfixé de son slug pour rester explicable.
+
+    Les erreurs de registre (racine manquante, D44) comptent comme « Attention
+    requise » : un projet inscrit mais illisible exige une intervention. Sans
+    aucun projet, la règle close donne « Actif » (rien à surveiller) — le bandeau
+    d'agrégats affiche alors « 0 projet inscrit ».
+    """
+    rangs = {niveau: rang for rang, niveau in enumerate(ORDRE_ETATS_GLOBAUX)}
+    pire = EtatGlobal.ACTIF
+    candidats: list[tuple[int, str]] = []
+    for carte in cartes:
+        niveau, faits = etat_global(carte)
+        pire = min(pire, niveau, key=rangs.__getitem__)
+        candidats.extend((rangs[niveau], f"{carte.slug} — {fait}") for fait in faits)
+    for entree in erreurs_registre:
+        pire = min(pire, EtatGlobal.ATTENTION, key=rangs.__getitem__)
+        candidats.append(
+            (rangs[EtatGlobal.ATTENTION], f"{entree['slug']} — {entree['erreur']}")
+        )
+    candidats.sort(key=lambda paire: paire[0])
+    return pire, tuple(fait for _, fait in candidats)
