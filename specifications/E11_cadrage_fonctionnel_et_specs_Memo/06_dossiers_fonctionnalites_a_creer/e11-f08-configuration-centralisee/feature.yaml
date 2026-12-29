@@ -1,0 +1,9 @@
+description: "Mettre en place la console centralisée de configuration E11."
+criteres_acceptation:
+  - "Les paramètres E11 sont regroupés dans un écran unique."
+  - "Les valeurs invalides sont rejetées sans effet partiel."
+  - "Les modifications sont appliquées immédiatement après validation."
+  - "Les paramètres sensibles nécessitent une confirmation détaillée."
+  - "L'historique est consultatif et ne permet pas de restauration automatique."
+position_pre_blocage: null
+raison_blocage: null

@@ -1,0 +1,9 @@
+description: "Mettre en place le référentiel qualité commun et les contrôles additionnels par projet."
+criteres_acceptation:
+  - "Le socle commun ne peut pas être supprimé ou affaibli par un projet."
+  - "Les contrôles spécifiques sont uniquement additifs."
+  - "Les contrôles sont figés au lancement de chaque étape."
+  - "Un contrôle obligatoire échoué ou non exécuté interdit la progression."
+  - "Chaque résultat est associé à une preuve ou une justification explicite."
+position_pre_blocage: null
+raison_blocage: null

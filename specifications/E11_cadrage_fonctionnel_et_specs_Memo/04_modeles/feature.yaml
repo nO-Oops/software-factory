@@ -1,0 +1,8 @@
+# Modèle d'une fonctionnalité E10 destinée à être admise dans ready.
+# À adapter et à faire valider par l'opérateur avant intégration au projet.
+description: "Description fonctionnelle précise de la fonctionnalité."
+criteres_acceptation:
+  - "Critère d'acceptation vérifiable 1."
+  - "Critère d'acceptation vérifiable 2."
+position_pre_blocage: null
+raison_blocage: null

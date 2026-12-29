@@ -1,0 +1,8 @@
+description: "Mettre en place la vue détaillée d'un projet organisée en quatre onglets."
+criteres_acceptation:
+  - "L'en-tête du projet reste visible dans chaque onglet."
+  - "Les onglets Workflow, Fonctionnalités, Activité et Alertes sont accessibles."
+  - "Les informations correspondent aux sources E10 et leurs erreurs de lecture sont visibles."
+  - "La navigation n'effectue aucune mutation métier."
+position_pre_blocage: null
+raison_blocage: null

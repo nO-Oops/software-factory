@@ -1,0 +1,9 @@
+description: "Mettre en place le tableau de bord global de la Software Factory."
+criteres_acceptation:
+  - "La page d'accueil présente l'ensemble des projets gérés."
+  - "Chaque projet expose les compteurs par position et la distribution opérationnelle."
+  - "Les positions blocked, completed et cancelled sont séparées de la barre de distribution."
+  - "Les données périmées ou incomplètes sont explicitement signalées."
+  - "La consultation ne modifie aucun état métier."
+position_pre_blocage: null
+raison_blocage: null

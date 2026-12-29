@@ -1,0 +1,9 @@
+description: "Mettre en place le catalogue consultable et administrable des Recipes partagées."
+criteres_acceptation:
+  - "Le catalogue propose une vue liste et des fiches détaillées."
+  - "Les versions publiées et leurs hashes restent immuables."
+  - "La publication exige des contrôles automatiques réussis et une validation humaine."
+  - "Une version indisponible est exclue des nouveaux lancements."
+  - "Les références des exécutions passées restent consultables."
+position_pre_blocage: null
+raison_blocage: null

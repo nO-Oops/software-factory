@@ -1,0 +1,10 @@
+description: "Mettre en place le diagnostic technique et la réconciliation supervisée."
+criteres_acceptation:
+  - "La santé de Temporal, Goose, scanner, exécutions et filesystem est visible."
+  - "Une source indisponible n'est jamais présentée comme saine."
+  - "Le scan manuel ne modifie pas la planification périodique."
+  - "Toute correction de réconciliation est proposée puis approuvée explicitement."
+  - "Les préconditions sont revérifiées juste avant correction."
+  - "Les diagnostics et décisions sont historisés."
+position_pre_blocage: null
+raison_blocage: null

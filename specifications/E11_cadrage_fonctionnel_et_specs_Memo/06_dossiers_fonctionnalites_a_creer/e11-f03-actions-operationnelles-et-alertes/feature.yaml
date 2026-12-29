@@ -1,0 +1,9 @@
+description: "Permettre les actions opérationnelles autorisées depuis l'interface et gérer les alertes."
+criteres_acceptation:
+  - "Les actions sont revalidées côté serveur au moment de leur exécution."
+  - "Les actions sensibles nécessitent une confirmation détaillée."
+  - "Les commandes humaines respectent le protocole durable E10."
+  - "Les alertes actives et résolues sont consultables et historisées."
+  - "Aucun succès n'est annoncé avant confirmation effective."
+position_pre_blocage: null
+raison_blocage: null

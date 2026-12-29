@@ -1,0 +1,10 @@
+description: "Gestion de deux Memory Models indépendants par projet : conception et développement, avec reconstruction contrôlée, validation humaine, versionnement et réconciliation en lecture seule."
+criteres_acceptation:
+  - "Deux mémoires indépendantes sont gérées par projet, sans accès inter-projets."
+  - "Les corpus conception et développement sont séparés et inspectables."
+  - "Chaque candidate est liée à un instantané immuable et à un manifeste de sources."
+  - "Une validation humaine est requise avant publication."
+  - "Les exécutions épinglent les versions exactes des mémoires utilisées."
+  - "La réconciliation est en lecture seule et produit des écarts traçables."
+position_pre_blocage: null
+raison_blocage: null

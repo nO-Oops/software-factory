@@ -1,0 +1,60 @@
+{
+  "release": "E11",
+  "version": "0.1",
+  "status": "functional_scope_for_review",
+  "features": [
+    {
+      "id": "E11-F01",
+      "slug": "tableau-de-bord-global",
+      "title": "Tableau de bord global",
+      "specification": "E11-F01_tableau-de-bord-global.md"
+    },
+    {
+      "id": "E11-F02",
+      "slug": "detail-projet-et-navigation",
+      "title": "Détail projet et navigation par onglets",
+      "specification": "E11-F02_detail-projet-et-navigation.md"
+    },
+    {
+      "id": "E11-F03",
+      "slug": "actions-operationnelles-et-alertes",
+      "title": "Actions opérationnelles et gestion des alertes",
+      "specification": "E11-F03_actions-operationnelles-et-alertes.md"
+    },
+    {
+      "id": "E11-F04",
+      "slug": "observabilite-des-executions",
+      "title": "Observabilité des exécutions",
+      "specification": "E11-F04_observabilite-des-executions.md"
+    },
+    {
+      "id": "E11-F05",
+      "slug": "referentiel-qualite-strict",
+      "title": "Référentiel qualité strict",
+      "specification": "E11-F05_referentiel-qualite-strict.md"
+    },
+    {
+      "id": "E11-F06",
+      "slug": "catalogue-recipes",
+      "title": "Catalogue et administration des Recipes",
+      "specification": "E11-F06_catalogue-recipes.md"
+    },
+    {
+      "id": "E11-F07",
+      "slug": "diagnostic-et-reconciliation",
+      "title": "Diagnostic technique et réconciliation contrôlée",
+      "specification": "E11-F07_diagnostic-et-reconciliation.md"
+    },
+    {
+      "id": "E11-F08",
+      "slug": "configuration-centralisee",
+      "title": "Console de configuration E11",
+      "specification": "E11-F08_configuration-centralisee.md"
+    },
+    {
+      "id": "E11-F09",
+      "name": "Memory Models par projet",
+      "file": "E11-F09_memory-models-par-projet.md"
+    }
+  ]
+}
