@@ -74,6 +74,12 @@
     {#- Actions du projet regroupées à droite : Modifier (crayon) puis Supprimer (corbeille) -#}
     <div class="flex flex-wrap items-center gap-2">
       {%- if projet.racine %}
+      {#- E11-F02 — point d'entrée du détail projet par onglets (coque + 4 vues) -#}
+      <a href="/usine/{{ projet.slug }}"
+         title="Détail du projet « {{ projet.slug }} » par onglets (E11-F02)"
+         class="inline-flex items-center rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-xs font-semibold text-accent shadow-sm transition hover:border-accent">
+        Détail par onglets
+      </a>
       <a href="/usine/{{ projet.slug }}/modifier"
          title="Modifier le projet « {{ projet.slug }} »"
          class="inline-flex items-center gap-1.5 rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-xs font-semibold text-accent shadow-sm transition hover:border-accent">

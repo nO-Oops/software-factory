@@ -419,8 +419,10 @@ def _constats_ouverts(racine: Path) -> list[dict[str, str]]:
     message affiché quand le scanner l'a consigné."""
     try:
         evenements = EcrivainJournal(racine).lire_evenements()
-    except (OSError, StorageError):
-        return []  # journal illisible — l'écran continue de rendre (§12 best-effort)
+    except (OSError, StorageError, CorruptProjectDataError):
+        # Journal illisible OU non conforme (§12) — l'écran continue de rendre ;
+        # la chronologie F02 affiche de son côté le motif franc (jamais un vide trompeur).
+        return []
     etats: dict[str, dict[str, str]] = {}
     for evenement in evenements:
         donnees = evenement.donnees if isinstance(evenement.donnees, dict) else {}
@@ -453,11 +455,11 @@ def _derniers_verdicts(racine: Path) -> dict[tuple[str, str], list[dict[str, str
 
     Lus dans l'événement « Résultats des validations » (§12 — le journal est la
     mémoire, D24) : chaque critère porte statut, libellé et motif/preuve. Best-effort :
-    un journal illisible laisse l'écran rendre sans verdicts."""
+    un journal illisible OU non conforme laisse l'écran rendre sans verdicts."""
     try:
         evenements = EcrivainJournal(racine).lire_evenements()
-    except (OSError, StorageError):
-        return {}
+    except (OSError, StorageError, CorruptProjectDataError):
+        return {}  # §12 best-effort — la chronologie F02 affiche le motif franc ailleurs
     verdicts: dict[tuple[str, str], list[dict[str, str]]] = {}
     for evenement in evenements:
         if evenement.categorie is not CategorieJournal.RESULTATS_VALIDATIONS:
@@ -632,7 +634,8 @@ async def usine_projet(request: Request, slug: str) -> HTMLResponse | RedirectRe
         return _retour(f"projet « {slug} » absent du registre (D44).", erreur=True)
     try:
         evenements = EcrivainJournal(racine).lire_evenements()
-    except (OSError, StorageError) as exc:
+    except (OSError, StorageError, CorruptProjectDataError) as exc:
+        # Journal illisible OU non conforme — bandeau franc, jamais une page morte.
         return _retour(f"journal illisible — {exc}", erreur=True)
     lignes = [
         {

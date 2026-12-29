@@ -1,0 +1,123 @@
+{% extends "usine/projet_coque.html" %}
+{#- E11-F02 — Onglet Alertes (CA-5) : alertes actives et historique résolu DU PROJET
+    uniquement, via le cycle de vie F03 (ADR-069). Filtre local clos (période) +
+    pagination ARB-11. La résolution n'est jamais une action manuelle (D09) : elle
+    découle de la vérification effective opérée par la dérivation. Aucune suppression
+    possible depuis cette page ; vue globale : /usine/alertes. -#}
+{% macro badge_gravite(gravite) -%}
+{%- set tons = {"critique": "bg-rouge-doux text-rouge", "avertissement": "bg-orange-doux text-orange", "information": "bg-fond text-gris"} -%}
+<span class="rounded-full {{ tons.get(gravite.value, 'bg-fond text-gris') }} px-2 py-0.5 text-xs font-semibold">{{ libelles_gravites[gravite] }}</span>
+{%- endmacro %}
+{% block contenu_onglet %}
+<form method="get" action="/usine/{{ slug }}/alertes" class="flex flex-wrap items-end gap-3">
+  <label class="grid gap-1 text-sm">
+    <span class="text-xs font-semibold uppercase tracking-wider text-gris">Période (filtre local)</span>
+    <select name="periode" class="rounded-lg border border-ligne bg-carte px-3 py-2 text-sm">
+      {% for cle in periodes %}
+      <option value="{{ cle }}" {% if filtres.periode == cle %}selected{% endif %}>{{ "Tout l'historique" if cle == "tout" else cle }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="rounded-lg bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent/85">Filtrer</button>
+  {% if filtres.periode and filtres.periode != "tout" %}
+  <a href="/usine/{{ slug }}/alertes" class="rounded-lg border border-ligne bg-carte px-3.5 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">Réinitialiser</a>
+  {% endif %}
+  <a href="/usine/alertes" class="ml-auto rounded-lg border border-ligne bg-carte px-3.5 py-2 text-sm font-medium transition hover:border-accent hover:text-accent">Vue globale des alertes →</a>
+</form>
+
+{% for avis in avis_filtres %}
+<p class="mt-3 rounded-lg border border-orange bg-orange-doux px-4 py-3 text-sm font-medium text-orange">{{ avis }}</p>
+{% endfor %}
+
+{% for motif in motifs_alertes %}
+<p class="mt-3 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-3 text-sm font-medium text-rouge">
+  Source d'alertes illisible : {{ motif }} — le relevé ci-dessous est incomplet (ceci
+  n'est pas une liste vide normale, §11).
+</p>
+{% endfor %}
+
+<h2 class="mt-4 text-lg font-bold">
+  Alertes actives
+  <span class="text-sm font-normal text-gris">({{ nb_actives_total }} au total pour ce projet)</span>
+</h2>
+{% if not actives %}
+<p class="mt-2 rounded-lg border border-ligne bg-fond px-4 py-3 text-sm text-gris">
+  Aucune alerte active pour ce projet au relevé courant{% if motifs_alertes %} — sous réserve des sources illisibles signalées ci-dessus{% endif %}.
+</p>
+{% else %}
+<table class="mt-2 w-full border-t border-ligne text-sm">
+  <thead>
+    <tr class="border-b border-ligne text-left text-xs uppercase tracking-wider text-gris">
+      <th class="py-2 pr-3">Gravité</th>
+      <th class="py-2 pr-3">Catégorie</th>
+      <th class="py-2 pr-3">Sujet</th>
+      <th class="py-2 pr-3">Description</th>
+      <th class="py-2 pr-3">Ouverte</th>
+      <th class="py-2">Occurrences</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for alerte in actives %}
+    <tr class="border-b border-ligne align-top last:border-0">
+      <td class="py-2 pr-3">{{ badge_gravite(alerte.gravite) }}</td>
+      <td class="py-2 pr-3"><code class="text-xs">{{ alerte.categorie }}</code></td>
+      <td class="py-2 pr-3 text-xs">
+        {%- if alerte.sujet.projet %}{{ alerte.sujet.projet }}{% endif -%}
+        {%- if alerte.sujet.fonctionnalite %} · {{ alerte.sujet.fonctionnalite }}{% endif -%}
+        {%- if alerte.sujet.composant %} · {{ alerte.sujet.composant }}{% endif -%}
+        {%- if alerte.sujet.run_id %} · run {{ alerte.sujet.run_id[:8] }}{% endif -%}
+      </td>
+      <td class="py-2 pr-3">{{ alerte.description }}</td>
+      <td class="py-2 pr-3"><code class="text-xs">{{ alerte.ouverture }}</code></td>
+      <td class="py-2 text-xs">{{ alerte.occurrences }} — vue {{ alerte.derniere_vue }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2 class="mt-6 text-lg font-bold">
+  Historique résolu
+  <span class="text-sm font-normal text-gris">({{ nb_resolues_total }} consignée{{ "s" if nb_resolues_total > 1 else "" }} — consultation seule, D09)</span>
+</h2>
+{% if not resolues %}
+<p class="mt-2 text-sm text-gris">Aucune alerte résolue consignée pour ce projet.</p>
+{% else %}
+<table class="mt-2 w-full border-t border-ligne text-sm">
+  <thead>
+    <tr class="border-b border-ligne text-left text-xs uppercase tracking-wider text-gris">
+      <th class="py-2 pr-3">Gravité</th>
+      <th class="py-2 pr-3">Catégorie</th>
+      <th class="py-2 pr-3">Description</th>
+      <th class="py-2 pr-3">Ouverte</th>
+      <th class="py-2">Résolution vérifiée</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for alerte in resolues %}
+    <tr class="border-b border-ligne align-top last:border-0 opacity-80">
+      <td class="py-2 pr-3">{{ badge_gravite(alerte.gravite) }}</td>
+      <td class="py-2 pr-3"><code class="text-xs">{{ alerte.categorie }}</code></td>
+      <td class="py-2 pr-3">{{ alerte.description }}</td>
+      <td class="py-2 pr-3"><code class="text-xs">{{ alerte.ouverture }}</code></td>
+      <td class="py-2 text-xs">
+        <code>{{ alerte.resolution }}</code>{% if alerte.motif_resolution %} — {{ alerte.motif_resolution }}{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if total_pages > 1 %}
+<nav class="mt-4 flex items-center gap-3 text-sm" aria-label="Pagination">
+  {% if page > 1 %}
+  <a href="/usine/{{ slug }}/alertes?page={{ page - 1 }}{% if filtres.periode and filtres.periode != 'tout' %}&periode={{ filtres.periode }}{% endif %}" class="rounded-lg border border-ligne bg-carte px-3 py-1.5 transition hover:border-accent hover:text-accent">← Précédent</a>
+  {% endif %}
+  <span class="text-xs text-gris">page {{ page }} / {{ total_pages }} — {{ par_page }} par page (ARB-11)</span>
+  {% if page < total_pages %}
+  <a href="/usine/{{ slug }}/alertes?page={{ page + 1 }}{% if filtres.periode and filtres.periode != 'tout' %}&periode={{ filtres.periode }}{% endif %}" class="rounded-lg border border-ligne bg-carte px-3 py-1.5 transition hover:border-accent hover:text-accent">Suivant →</a>
+  {% endif %}
+</nav>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,81 @@
+{% extends "usine/projet_coque.html" %}
+{#- E11-F02 — Onglet Workflow (CA-2) : distribution des neuf étapes opérationnelles
+    (D03 — backlog…delivery ; nœuds structurels séparés), douze positions E10 dans
+    leur ordre de déclaration, exécutions ouvertes liées à leur fiche F04. Barre de
+    distribution peinte avec la palette publiée en variables CSS (app.css) — aucune
+    classe Tailwind non compilée n'est introduite. -#}
+{% block contenu_onglet %}
+<h2 class="text-lg font-bold">Distribution du flux (D03)</h2>
+{% if distribution.total %}
+<div class="mt-2 flex h-7 w-full overflow-hidden rounded-lg border border-ligne"
+     role="img" aria-label="Distribution de {{ distribution.total }} fonctionnalités sur les neuf étapes opérationnelles">
+  {% set teintes = ["var(--accent)", "var(--vert)", "var(--orange)", "var(--rouge)", "var(--gris)"] %}
+  {% for segment in distribution.operationnels if segment.valeur %}
+  <div style="width: {{ segment.largeur_pct }}%; background: {{ teintes[loop.index0 % 5] }}"
+       title="{{ segment.libelle }} : {{ segment.valeur }}"></div>
+  {% endfor %}
+</div>
+<ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gris">
+  {% for segment in distribution.operationnels %}
+  <li class="inline-flex items-center gap-1.5">
+    <span class="inline-block h-2.5 w-2.5 rounded-sm" style="background: {{ teintes[loop.index0 % 5] }}" aria-hidden="true"></span>
+    {{ segment.libelle }} : <strong class="text-encre">{{ segment.valeur }}</strong>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="mt-2 rounded-lg border border-ligne bg-fond px-4 py-3 text-sm text-gris">
+  Le projet ne comporte encore aucune fonctionnalité — la distribution est vide pour
+  ce motif explicite, jamais pour une source illisible (§4.1).
+</p>
+{% endif %}
+
+<h2 class="mt-6 text-lg font-bold">Nœuds structurels</h2>
+<dl class="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+  {% for segment in distribution.structurels %}
+  <dt class="inline">{{ segment.libelle }} :</dt>
+  <dd class="inline font-semibold {{ 'text-orange' if segment.position == 'blocked' else ('text-vert' if segment.position in ('completed', 'cancelled') else '') }}">{{ segment.valeur }}</dd>
+  {% endfor %}
+</dl>
+
+<h2 class="mt-6 text-lg font-bold">Positions (ordre E10)</h2>
+<table class="mt-2 w-full border-t border-ligne text-sm">
+  <thead>
+    <tr class="border-b border-ligne text-left text-xs uppercase tracking-wider text-gris">
+      <th class="py-2 pr-4">Position</th>
+      <th class="py-2 pr-4">Effectif</th>
+      <th class="py-2">Fonctionnalités</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for groupe in positions_affichees %}
+    <tr class="border-b border-ligne align-top last:border-0 {% if not groupe.noms %}opacity-45{% endif %}">
+      <th class="py-2 pr-4 text-left font-semibold {{ 'text-orange' if groupe.position == 'blocked' else ('text-vert' if groupe.position in ('completed', 'cancelled') else '') }}">{{ groupe.position }}</th>
+      <td class="py-2 pr-4">{{ groupe.nb }}</td>
+      <td class="py-2">
+        {%- if groupe.noms %}{{ groupe.noms | join(" · ") }}{% else %}<em class="text-gris">vide</em>{% endif -%}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2 class="mt-6 text-lg font-bold">Exécutions ouvertes (§8.5/D25)</h2>
+{% if agreges.motif_runs %}
+<p class="mt-2 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-3 text-sm font-medium text-rouge">
+  {{ agreges.motif_runs }} — les exécutions ouvertes ne peuvent pas être certifiées
+  (ceci n'est pas une liste vide normale).
+</p>
+{% elif agreges.runs_ouverts %}
+<ul class="mt-2 space-y-1 text-sm">
+  {% for run_id in agreges.runs_ouverts %}
+  <li>
+    <a href="/usine/{{ slug }}/executions/{{ run_id }}" class="text-accent hover:underline"><code>{{ run_id }}</code></a>
+    — démarrée sans fin consignée ; fiche d'exécution disponible.
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="mt-2 text-sm text-gris">Aucune exécution ouverte au relevé courant.</p>
+{% endif %}
+{% endblock %}

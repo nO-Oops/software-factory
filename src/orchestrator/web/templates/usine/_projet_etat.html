@@ -1,0 +1,40 @@
+{#- E11-F02 — Fragment d'état du projet : bloc d'en-tête inclus dans la coque et
+    servi seul par /usine/{slug}/etat (polling HTMX léger, ARB-01/ADR-065).
+    Autonomisant : la section portée ses propres attributs hx-*, elle survit à son
+    propre échange outerHTML. Agrégats factuels uniquement — la taxonomie d'un
+    « état global » calculé reste à confirmer (F01) ; ici rien n'est jugé, tout
+    est compté. Erreurs de sources affichées telles quelles (§11, REC-005). -#}
+{% set libelles_gravites_fr = {"critique": "Critique", "avertissement": "Avertissement", "information": "Information"} %}
+{% set tons_gravites_fr = {"critique": "bg-rouge-doux text-rouge", "avertissement": "bg-orange-doux text-orange", "information": "bg-fond text-gris"} %}
+<section id="etat-projet" class="mt-4 rounded-xl border border-ligne bg-carte p-4"
+         hx-get="/usine/{{ slug }}/etat"
+         hx-trigger="every {{ intervalle_actualisation_s }}s"
+         hx-swap="outerHTML">
+  <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+    <span><strong>{{ agreges.total }}</strong> fonctionnalité{{ "s" if agreges.total > 1 else "" }}</span>
+    {% if agreges.nb_bloquees %}
+    <span class="text-orange"><strong>{{ agreges.nb_bloquees }}</strong> bloquée{{ "s" if agreges.nb_bloquees > 1 else "" }} — reprise à autoriser (§8.4)</span>
+    {% endif %}
+    {% for gravite, nombre in agreges.comptes_gravites.items() if nombre %}
+    <span class="rounded-full px-2 py-0.5 text-xs font-semibold {{ tons_gravites_fr.get(gravite, 'bg-fond text-gris') }}">{{ nombre }} alerte{{ "s" if nombre > 1 else "" }} {{ libelles_gravites_fr.get(gravite, gravite)|lower }}</span>
+    {% endfor %}
+    {% if agreges.runs_ouverts %}
+    <span><strong>{{ agreges.runs_ouverts|length }}</strong> exécution{{ "s" if agreges.runs_ouverts|length > 1 else "" }} ouverte{{ "s" if agreges.runs_ouverts|length > 1 else "" }} (§8.5/D25)</span>
+    {% endif %}
+    {% if agreges.constats %}
+    <span class="text-orange"><strong>{{ agreges.constats|length }}</strong> constat{{ "s" if agreges.constats|length > 1 else "" }} persistant{{ "s" if agreges.constats|length > 1 else "" }} (D31)</span>
+    {% endif %}
+    {% if not agreges.nb_bloquees and not agreges.actives and not agreges.runs_ouverts and not agreges.constats %}
+    <span class="text-gris">Rien à signaler : pas de blocage, pas d'alerte active, pas d'exécution ouverte, pas de constat.</span>
+    {% endif %}
+  </div>
+  {% if agreges.motif_runs %}
+  <p class="mt-2 rounded-lg border border-rouge/25 bg-rouge-doux px-3 py-2 text-xs font-medium text-rouge">{{ agreges.motif_runs }} — les exécutions ouvertes ne peuvent pas être certifiées.</p>
+  {% endif %}
+  <p class="mt-2 text-xs text-gris">
+    Relevé de :
+    {%- for source, moment in agreges.moments.items() %}
+    {{ source }} à <code>{{ moment.lu_le }}</code>{% if moment.erreur %} <span class="font-medium text-rouge">(illisible : {{ moment.erreur }})</span>{% endif %}{% if not loop.last %} ·{% endif %}
+    {%- endfor %}
+  </p>
+</section>

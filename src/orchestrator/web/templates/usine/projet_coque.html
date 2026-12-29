@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{#- E11-F02 — Coque du détail projet : en-tête d'état persistant (fragment pollé)
+    + navigation des quatre onglets (ensemble clos F02). Chaque onglet étend cette
+    coque et remplit `contenu_onglet` ; le contexte projet est conservé quel que
+    soit l'onglet (REC-004). Bandeaux portés par base.html (_messages.html). -#}
+{% block titre %}Projet {{ slug }} — {{ libelle_onglet }}{% endblock %}
+{% block contenu %}
+<nav class="text-xs text-gris" aria-label="Fil d'Ariane">
+  <a href="/usine" class="hover:underline">Usine</a> ›
+  <span class="font-medium">projet « {{ slug }} »</span>
+  · <a href="/usine/{{ slug }}/journal" class="text-accent hover:underline">journal opérationnel (actions E10)</a>
+</nav>
+<h1 class="mt-1 text-2xl font-bold">Projet « {{ slug }} »</h1>
+<p class="mt-1 text-sm text-gris">
+  Quatre vues du même état — le filesystem demeure la source de vérité métier (§9.1) ;
+  les positions E10 sont rendues sans réinterprétation.
+</p>
+
+{% include "usine/_projet_etat.html" %}
+
+<nav class="mt-4 flex flex-wrap gap-1 border-b border-ligne" aria-label="Onglets du projet">
+  {% for cle, libelle in onglets.items() %}
+  <a href="/usine/{{ slug }}/{{ cle }}"
+     class="rounded-t-lg px-3.5 py-2 text-sm font-medium transition {{ 'border-b-2 border-accent bg-accent-doux text-accent' if cle == onglet else 'text-gris hover:text-accent' }}"{% if cle == onglet %} aria-current="page"{% endif %}>{{ libelle }}</a>
+  {% endfor %}
+</nav>
+
+<div class="mt-4">
+  {% block contenu_onglet %}{% endblock %}
+</div>
+{% endblock %}

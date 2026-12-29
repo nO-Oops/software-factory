@@ -31,6 +31,7 @@ from orchestrator.web import catalogue as web_catalogue
 from orchestrator.web import diagnostics as web_diagnostics
 from orchestrator.web import executions as web_executions
 from orchestrator.web import pilotage as web_pilotage
+from orchestrator.web import projet as web_projet
 from orchestrator.web import usine as web_usine
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ def _installer_badge_alertes(app: FastAPI) -> None:
         web_diagnostics,
         web_executions,
         web_pilotage,
+        web_projet,
         web_usine,
     ):
         module.templates.env.globals["badge_alertes"] = badge_alertes
@@ -124,6 +126,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Interface usine (E10.10) : écrans HTML de la fabrique. Les vues ne touchent jamais
     # Temporal : seule une action humaine (§7.3/§8.5) construit un lanceur, paresseusement.
     app.include_router(web_usine.router)
+
+    # E11-F02 — détail projet par onglets. Monté APRÈS web_usine : les routes E10 à
+    # segment littéral (/journal, /modifier, /executions…) priment sur le motif
+    # générique /usine/{slug}/{onglet} ; l'ordre d'inclusion fait foi (FastAPI).
+    app.include_router(web_projet.router)
 
     _installer_badge_alertes(app)
 

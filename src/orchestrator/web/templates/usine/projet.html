@@ -67,7 +67,8 @@
         </th>
         <td class="py-3 align-top">
           {% for f in groupe.membres %}
-          <div class="mb-3 flex flex-wrap items-start gap-3 last:mb-0">
+          <div id="fonctionnalite-{{ f.nom }}" class="mb-3 flex flex-wrap items-start gap-3 last:mb-0">
+            {#- E11-F02 — ancre de deep-link depuis l'onglet Fonctionnalités/Activité -#}
             {#- Pastille de fonctionnalité — teinte d'état -#}
             <div class="inline-flex max-w-full flex-col gap-1 rounded-lg border px-3 py-2 text-sm {% if f.bloquee %}border-orange bg-orange-doux/60{% elif f.retournable %}border-rouge bg-rouge-doux/60{% else %}border-ligne bg-fond{% endif %}">
               <span class="flex flex-wrap items-center gap-2 font-medium">

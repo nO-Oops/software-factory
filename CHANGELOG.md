@@ -9,6 +9,42 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — lot 7 : détail projet et navigation par onglets (E11-F02)**. Coque projet
+  ``GET /usine/{slug}`` (onglet par défaut Workflow) + ``GET /usine/{slug}/{onglet}``
+  (ensemble clos workflow | fonctionnalites | activite | alertes — toute autre valeur
+  refusée franchement), routeur ``web/projet.py`` monté **après** ``web_usine`` pour que
+  les routes E10 à segment littéral gardent la priorité (garde de masquage documentée
+  ``/usine/administration``, verrouillée par test). **En-tête d'état persistant** :
+  fragment autonome ``/usine/{slug}/etat`` rechargé par polling HTMX léger à
+  ``factory.interface.intervalle_actualisation_s`` (ARB-01/ADR-065, bornes [2..300]) —
+  bibliothèque vendorisée seule, zéro JavaScript maison (D3) ; agrégats factuels
+  (totaux E10 réutilisés, exécutions ouvertes D25, constats D31, alertes actives par
+  gravité, fraîcheur horodatée par source) — aucune taxonomie d'« état global » calculé
+  n'est inventée (elle reste à confirmer pour F01). **Nouveau module
+  ``pilote/lecture.py``** : modèles de lecture composeurs sans duplication (§5.1) —
+  ``ModeleFraicheur`` (horodatage UTC + erreur par source, §11), chronologie d'activité
+  datée des quatre familles closes nommées par la conception (transitions ←
+  TRANSITIONS+DEPLACEMENTS_DOSSIERS, exécutions ← DEMARRAGE_FIN_EXECUTIONS, décisions ←
+  DECISIONS_HUMAINES+REFUS_ET_MOTIFS+REPRISES, constats ← marqueur D31 prioritaire sur
+  la catégorie), rendus défensifs qui n'échouent jamais, distribution D03 (neuf étapes
+  opérationnelles backlog…delivery composées depuis les constantes existantes, nœuds
+  structurels séparés), aplatissement alphabétique E10, filtres locaux clos et
+  pagination ARB-11. Quatre gabarits d'onglets : Workflow (barre de distribution peinte
+  avec la palette publiée en variables CSS, douze positions dans l'ordre E10, exécutions
+  ouvertes liées à la fiche F04), Fonctionnalités (identité/position/accès au détail —
+  deep-link vers la carte opérationnelle du journal E10 via ancre additive
+  ``#fonctionnalite-<nom>``, filtre local douze positions), Activité (chronologie plus
+  récent d'abord, filtre famille clos, panneau dédié « Historique illisible » — jamais
+  une liste vide trompeuse, REC-005/scénario 3), Alertes (actives + historique résolu
+  du projet via le cycle de vie F03, filtre période clos, consultation seule D09). Point
+  d'entrée « Détail par onglets » au registre. **Correctif annexe (faille latente E10
+  révélée par les tests)** : ``_constats_ouverts``, ``_derniers_verdicts`` et l'écran
+  journal n'interceptaient pas ``CorruptProjectDataError`` — un journal corrompu faisait
+  tomber le registre entier en enveloppe JSON ; clauses élargies conformes à l'intention
+  documentée (« l'écran continue de rendre », §12 best-effort), l'onglet Activité F02
+  affichant de son côté le motif franc. 31 tests Tier 1 (sonde injectée, horloge factice,
+  deux projets temporaires) — suite complète à 1232 tests passés.
+
 - **E11 — lot 6 : actions opérationnelles et alertes graduées (E11-F03)**. Dialogue de
   confirmation détaillé (CA-2) autour des cinq mutations E10 existantes — approbation/refus
   d'une porte humaine (D52/D58), arrêt (D53), reprise autorisée (D55), annulation (D22) :
