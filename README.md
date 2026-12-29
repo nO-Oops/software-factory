@@ -63,8 +63,9 @@ src/orchestrator/
                   alertes graduées (F03 — dérivation §6.3/ADR-069, jetons d'idempotence
                   §6.7/D07), détail projet et navigation (F02 — modèles de lecture
                   ``lecture.py``, chronologie quatre familles closes, distribution
-                  D03) ; lot suivant F01 à venir (pas de base de données, filesystem
-                  autoritaire)
+                  D03), tableau de bord global (F01 — carte projet complète, mémoire éphémère
+                  marquant « périmé » REC-003, agrégats factuels) ; epic E11 achevé
+                  en 8 lots (pas de base de données, filesystem autoritaire)
 ```
 
 ## Arbre d'un projet géré et stock atelier de Recipes
@@ -121,7 +122,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                          # suite complète (1232 tests + 1 skip documenté)
+pytest -q                          # suite complète (1253 tests + 1 skip documenté)
 ruff check src/ tests/ scripts/    # lint (line-length 100)
 mypy src/                          # typage statique
 

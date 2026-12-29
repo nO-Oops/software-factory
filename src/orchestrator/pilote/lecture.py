@@ -22,7 +22,7 @@ append-only (§12/D31) et les alertes proviennent du cycle de vie F03
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,11 +30,17 @@ from pydantic import BaseModel, ConfigDict
 
 from orchestrator.config import Settings
 from orchestrator.errors import CorruptProjectDataError, StorageError, UnsafePathError
-from orchestrator.features.positions import ETAPES_EXECUTION, Position
+from orchestrator.features.positions import (
+    DOSSIER_ETATS,
+    ETAPES_EXECUTION,
+    Position,
+)
+from orchestrator.features.projet import FICHIER_PROJET, lire_projet
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal, horodatage_courant
 from orchestrator.pilote import alertes as pilote_alertes
 from orchestrator.pilote.alertes import Alerte
+from orchestrator.pilote.diagnostics import TickScan, lire_dernier_tick_scan
 
 #: Exceptions de lecture rencontrées sur un journal ou un flux illisible — toutes
 #: réduites à un motif franc (§11), jamais avalées en silence ni traitées comme vide.
@@ -484,3 +490,227 @@ def agreges_en_tete(
         "chronologie": chronologie.entrees,
         "motifs_chronologie": chronologie.motifs,
     }
+
+
+# -- E11-F01 — cartes projet complètes (tableau de bord global) -------------------------
+
+#: Préfixe des constats D31 d'identité en collision — grille figée F03/ADR-069.
+PREFIXE_CONSTAT_COLLISION = "collision-identite:"
+
+
+@dataclass(frozen=True)
+class CarteProjet:
+    """Carte complète d'un projet inscrit — données factuelles uniquement.
+
+    Aucun jugement consolidé n'est calculé : la taxonomie d'« état global » reste
+    à confirmer (conception §5.2 F01 【taxonomie à confirmer】). La carte porte
+    les signaux explicites et explicables exigés par le cahier F01 §4 : compteurs
+    dérivés des dossiers ``states/``, distribution des neuf étapes opérationnelles
+    (D03), nœuds structurels séparés, alertes par gravité (D09), dernière activité
+    métier et fraîcheur horodatée de chaque source (§11).
+    """
+
+    slug: str
+    nom: str  # nom du manifeste V1 (D34), sinon repli sur le slug
+    description: str  # description courte du manifeste (tronquée), sinon ""
+    motif_manifeste: str | None  # signal franc si le manifeste est inutilisable
+    total: int  # inventaire E10 validé — jamais un état stocké
+    comptes: dict[str, int]  # position → compteur (ordre de déclaration E10)
+    distribution: Distribution  # barre D03 — opérationnels + structurels séparés
+    runs_ouverts: tuple[str, ...]  # démarrés sans fin consignée (§8.5/D25)
+    derniere_activite: EntreeChronologie | None  # tête de chronologie (quatre familles)
+    actives_par_gravite: dict[str, int]  # gravités closes D09 → nombre d'actives
+    nb_resolues: int
+    constats_ouverts: int  # D31 — comptage ; le détail vit dans l'écran projet
+    collisions: tuple[str, ...]  # noms en collision — signalés, jamais attribués
+    fraicheurs: tuple[ModeleFraicheur, ...]  # une entrée par source réellement lue
+    lu_le: str  # instant du relevé de cette carte (UTC, format Z)
+    perimee: bool = False  # servie depuis la mémoire après échec de lecture (REC-003)
+    erreur_totale: str | None = None  # motif bloquant (source filesystem indisponible)
+
+    @property
+    def structurels_populaires(self) -> list[tuple[str, int]]:
+        """Nœuds structurels peuplés (completed/blocked/cancelled) — affichés séparément
+        de la barre de distribution (REC-002/D03), ordre de déclaration E10."""
+        return [
+            (str(position), int(self.comptes.get(str(position), 0)))
+            for position in POSITIONS_STRUCTURELLES_AFFICHEES
+            if int(self.comptes.get(str(position), 0)) > 0
+        ]
+
+
+#: Mémoire éphémère des dernières cartes lues avec succès — cache process local (ARB-11),
+#: jamais autoritaire : reconstruite au prochain relevé réussi, elle ne sert qu'à marquer
+#: « périmé » la dernière donnée connue quand une source devient indisponible (REC-003,
+#: scénario 4 du cahier F01). Rien sur disque, rien en base de données métier.
+_MEMOIRE_CARTES: dict[str, CarteProjet] = {}
+
+
+def oublier_memoire_cartes() -> None:
+    """Vide la mémoire des cartes — herméticité des tests (§11 : rien ne survit)."""
+    _MEMOIRE_CARTES.clear()
+
+
+def sonder_filesystem(racine: Path) -> str | None:
+    """Sonde la racine ``states/`` — un dossier illisible ne doit jamais devenir un
+    zéro silencieux (§11). Retourne ``None`` si l'inventaire peut être lu, sinon le
+    motif franc : dossier absent = squelette incomplet ; dossier illisible = source
+    indisponible (REC-003)."""
+    dossier = racine / DOSSIER_ETATS
+    try:
+        list(dossier.iterdir())
+    except FileNotFoundError:
+        return f"dossier « {DOSSIER_ETATS}/ » absent — squelette géré incomplet (§9.1)"
+    except OSError as exc:
+        return f"dossier « {DOSSIER_ETATS}/ » illisible — {exc}"
+    return None
+
+
+def _lire_manifeste(racine: Path) -> tuple[str, str, str | None]:
+    """ ``(nom, description courte, motif)`` — manifeste V1 (D34) via le lecteur officiel.
+
+    Manifeste absent = état légitime (repli sur le slug, aucun motif) ; lien
+    symbolique (§11.3) ou contenu non conforme au contrat V1 = signal franc, jamais
+    un plantage ni un nom inventé.
+    """
+    chemin = racine / FICHIER_PROJET
+    if chemin.is_symlink():
+        return "", "", f"manifeste « {FICHIER_PROJET} » lié symboliquement (§11.3) — non suivi"
+    if not chemin.is_file():
+        return "", "", None
+    try:
+        projet = lire_projet(racine)
+    except CorruptProjectDataError as exc:
+        return "", "", f"manifeste « {FICHIER_PROJET} » inutilisable — {exc}"
+    description = projet.description
+    return (
+        str(projet.name)[:120],
+        str(description)[:240] if description is not None else "",
+        None,
+    )
+
+
+def carte_indisponible(slug: str, erreur_totale: str) -> CarteProjet:
+    """Carte sans données — source indisponible et aucune mémoire antérieure (§11).
+
+    Jamais de zéros fabriqués : la carte porte le motif bloquant et l'onglet
+    correspondant affiche l'indisponibilité au lieu d'un inventaire trompeur.
+    """
+    return CarteProjet(
+        slug=slug,
+        nom=slug,
+        description="",
+        motif_manifeste=None,
+        total=0,
+        comptes={},
+        distribution=Distribution(operationnels=(), structurels=(), total=0),
+        runs_ouverts=(),
+        derniere_activite=None,
+        actives_par_gravite=dict.fromkeys(pilote_alertes.ORDRE_GRAVITES, 0),
+        nb_resolues=0,
+        constats_ouverts=0,
+        collisions=(),
+        fraicheurs=(fraicheur("filesystem", erreur=erreur_totale),),
+        lu_le=horodatage_courant(),
+        perimee=False,
+        erreur_totale=erreur_totale,
+    )
+
+
+def carte_memorisee(slug: str, erreur_totale: str) -> CarteProjet | None:
+    """Dernière carte connue marquée « périmée » (REC-003/scénario 4) — ``None``
+    s'il n'existe pas de mémoire antérieure.
+
+    Le ``lu_le`` d'origine est conservé : la date affichée reste celle du dernier
+    relevé réussi, l'échec courant étant porté par ``erreur_totale``. Aucune
+    fraîcheur fabriquée.
+    """
+    memorisee = _MEMOIRE_CARTES.get(slug)
+    if memorisee is None:
+        return None
+    return replace(memorisee, perimee=True, erreur_totale=erreur_totale)
+
+
+def construire_carte(
+    reglages: Settings, *, slug: str, racine: Path, synthese: dict[str, Any]
+) -> CarteProjet:
+    """Construit la carte complète depuis l'inventaire E10 (``synthese``), le journal
+    et les alertes F03.
+
+    Chaque source est lue indépendamment : un journal ou un flux d'alertes cassé
+    décore la carte d'un motif, sans jamais effacer le filesystem (lecture
+    partielle signalée, cahier F01 §4). Une carte réussie rejoint la mémoire
+    éphémère (ARB-11) pour supporter le marquage « périmé » ultérieur.
+    """
+    lu_le = horodatage_courant()
+    groupes = synthese.get("positions")
+    comptes = compter_positions(groupes if isinstance(groupes, list) else [])
+    distribution = construire_distribution(comptes)
+    nom, description, motif_manifeste = _lire_manifeste(racine)
+
+    chronologie = lire_chronologie(racine)
+    derniere = chronologie.entrees[0] if chronologie.entrees else None
+    if derniere is not None and derniere.famille == "constats":
+        # Doctrine E10 : le détail des constats vit dans l'écran projet — le tableau
+        # de bord ne porte que le fait daté, jamais la clé (registre synthétique).
+        derniere = derniere.model_copy(
+            update={"resume": "constat D31 consigné — détail consultable sur la fiche projet"}
+        )
+    identifiants_runs, motif_runs = runs_ouverts(racine)
+
+    try:
+        actives, resolues, motifs_alertes = alertes_du_projet(reglages, slug)
+    except _ERREURS_LECTURE as exc:
+        actives, resolues = [], []
+        motifs_alertes = (f"flux d'alertes illisible : {exc}",)
+
+    comptes_gravites: dict[str, int] = dict.fromkeys(pilote_alertes.ORDRE_GRAVITES, 0)
+    for alerte in actives:
+        cle = str(getattr(alerte.gravite, "value", alerte.gravite))
+        if cle in comptes_gravites:
+            comptes_gravites[cle] += 1
+
+    constats = [constat for constat in synthese.get("constats", []) if isinstance(constat, dict)]
+    collisions = tuple(
+        str(constat.get("cle", ""))[len(PREFIXE_CONSTAT_COLLISION) :]
+        for constat in constats
+        if str(constat.get("cle", "")).startswith(PREFIXE_CONSTAT_COLLISION)
+    )
+
+    moments = [fraicheur("filesystem")]
+    erreur_journal = chronologie.motifs[0] if chronologie.motifs else motif_runs
+    moments.append(fraicheur("journal", erreur=erreur_journal))
+    moments.append(
+        fraicheur("alertes", erreur="; ".join(motifs_alertes) if motifs_alertes else None)
+    )
+    if motif_manifeste:
+        moments.append(fraicheur("manifeste", erreur=motif_manifeste))
+
+    carte = CarteProjet(
+        slug=slug,
+        nom=nom or slug,
+        description=description,
+        motif_manifeste=motif_manifeste,
+        total=int(synthese.get("total", distribution.total)),
+        comptes=comptes,
+        distribution=distribution,
+        runs_ouverts=tuple(identifiants_runs),
+        derniere_activite=derniere,
+        actives_par_gravite=comptes_gravites,
+        nb_resolues=len(resolues),
+        constats_ouverts=len(constats),
+        collisions=collisions,
+        fraicheurs=tuple(moments),
+        lu_le=lu_le,
+    )
+    _MEMOIRE_CARTES[slug] = carte
+    return carte
+
+
+def dernier_scan(reglages: Settings) -> tuple[TickScan | None, str | None]:
+    """Dernier tick de scan historisé (flux ``scans.jsonl`` — E11-F07/ADR-073).
+
+    ``(None, None)`` = flux absent (état légitime avant premier tick) ;
+    ``(None, motif)`` = flux illisible (jamais supposé sain par défaut).
+    """
+    return lire_dernier_tick_scan(reglages.logging.root)

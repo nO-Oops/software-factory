@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titre %}Usine — Software Factory{% endblock %}
+{% block titre %}Tableau de bord global — Usine{% endblock %}
 {% block contenu %}
 
 {#- Corbeille de suppression d'un projet (§5.1/D44) — confirmation explicite par saisie
@@ -14,7 +14,7 @@
         strictement identiques (h-4 w-4 + shrink-0 : jamais écrasées en flex). -#}
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
          stroke-width="1.75" class="h-4 w-4 shrink-0" aria-hidden="true">
-      <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+      <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.682-.107 1.022-.166m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
     </svg>
   </summary>
   <div class="absolute right-0 top-full z-30 mt-1 w-80 space-y-2 rounded-lg border border-ligne bg-carte p-3 text-left shadow-lg">
@@ -35,9 +35,11 @@
 {#- En-tête de page : titre, rappel doctrinal et accès administration -#}
 <div class="mb-6 flex flex-wrap items-start justify-between gap-3">
   <div>
-    <h1 class="text-2xl font-bold tracking-tight">Usine à projets</h1>
+    <h1 class="text-2xl font-bold tracking-tight">Tableau de bord global</h1>
     <p class="mt-2 max-w-3xl text-sm italic text-gris">
-        Chaque projet renvoie vers sa fiche : liste des états, constats persistants et historique des modifications.
+      Vue consolidée des projets gérés — volumes, distribution, alertes et fraîcheur des
+      sources. Ouvrir un projet mène à son détail par onglets ; le journal opérationnel
+      conserve les actions E10.
     </p>
   </div>
   <a href="/usine/administration"
@@ -46,56 +48,184 @@
   </a>
 </div>
 
-
-{% for projet in projets %}
-<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
-  {% if projet.erreur %}
-  {#- Projet en erreur (racine manquante, D44) — la corbeille reste proposée : c'est
-      précisément le cas d'entrée obsolète à retirer du registre. -#}
-  <div class="flex flex-wrap items-center gap-2">
-    <h2 class="text-lg font-bold">{{ projet.slug }}</h2>
-    {{ corbeille_suppression(projet.slug) }}
+{#- Agrégats globaux — factuels uniquement : aucun libellé d'« état global » synthétisé
+    n'est calculé (taxonomie restant à confirmer, conception §5.2 F01). Les trois
+    horodatages distincts exigés par le cahier F01 §4 sont affichés séparément :
+    dernière actualisation (ici), dernier scan (flux F07) et dernière activité
+    métier (par carte, ci-dessous). -#}
+<section class="mb-6 rounded-xl border border-ligne bg-carte p-4 shadow-sm" aria-label="Agrégats globaux">
+  <div class="flex flex-wrap items-center gap-2 text-xs">
+    <span class="whitespace-nowrap rounded-full bg-fond px-2.5 py-1 font-semibold">
+      {{ agregats.nb_projets }} projet{{ "s" if agregats.nb_projets > 1 else "" }} inscrit{{ "s" if agregats.nb_projets > 1 else "" }}
+    </span>
+    {%- if agregats.nb_bloquees %}
+    <span class="whitespace-nowrap rounded-full bg-orange-doux px-2.5 py-1 font-semibold text-orange">
+      {{ agregats.nb_bloquees }} à débloquer (§8.4)
+    </span>
+    {%- endif %}
+    {%- if agregats.critiques %}
+    <span class="whitespace-nowrap rounded-full bg-rouge-doux px-2.5 py-1 font-semibold text-rouge">
+      {{ agregats.critiques }} alerte{{ "s" if agregats.critiques > 1 else "" }} critique{{ "s" if agregats.critiques > 1 else "" }}
+    </span>
+    {%- endif %}
+    {%- if agregats.sources_en_echec %}
+    <span class="whitespace-nowrap rounded-full bg-orange-doux px-2.5 py-1 font-semibold text-orange">
+      {{ agregats.sources_en_echec }} source{{ "s" if agregats.sources_en_echec > 1 else "" }} en échec
+    </span>
+    {%- endif %}
+    <span class="ml-auto whitespace-nowrap text-gris">Dernière actualisation :
+      <code>{{ agregats.actualise_le }}</code></span>
+    <span class="whitespace-nowrap text-gris">Dernier scan :
+      {%- if agregats.dernier_scan %}<code>{{ agregats.dernier_scan.horodatage }}</code>
+        ({{ agregats.dernier_scan.origine }}){% if agregats.dernier_scan.erreurs %} — {{ agregats.dernier_scan.erreurs | length }} erreur(s) consignées{% endif %}
+      {%- elif agregats.motif_scans %}<span class="text-orange">{{ agregats.motif_scans }}</span>
+      {%- else %}aucun scan historisé pour l'instant{% endif %}</span>
   </div>
-  <p class="mt-3 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-3 text-sm font-medium text-rouge">{{ projet.erreur }}</p>
-  {% else %}
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h2 class="text-lg font-bold">
-      {%- if projet.racine %}<a href="/usine/{{ projet.slug }}/journal" class="text-accent hover:underline">{{ projet.slug }}</a>{% else %}{{ projet.slug }}{% endif -%}
-      {%- if projet.nb_bloquees %}
-      <span class="inline-flex items-center whitespace-nowrap rounded-full bg-orange-doux px-2 py-0.5 text-xs font-semibold text-orange">{{ projet.nb_bloquees }} à débloquer (§8.4)</span>
+</section>
+
+{% for carte in cartes %}
+<section class="mb-5 rounded-xl border bg-carte p-5 shadow-sm {% if carte.perimee %}border-orange{% elif carte.erreur_totale %}border-rouge{% else %}border-ligne{% endif %}">
+  {#- Source indisponible — bannière franche : données périmées si une mémoire antérieure
+      existe (REC-003/scénario 4), indisponibilité sinon. Jamais de zéros fabriqués. -#}
+  {%- if carte.erreur_totale %}
+  <div class="mb-3 rounded-lg border px-4 py-3 text-sm font-medium {% if carte.perimee %}border-orange bg-orange-doux text-orange{% else %}border-rouge/25 bg-rouge-doux text-rouge{% endif %}">
+    {%- if carte.perimee %}Données périmées — dernier relevé réussi {{ carte.lu_le }} : {{ carte.erreur_totale }}
+    {%- else %}Source indisponible — {{ carte.erreur_totale }}{% endif %}
+  </div>
+  {%- endif %}
+  <div class="flex flex-wrap items-start justify-between gap-2">
+    <div class="min-w-0">
+      <h2 class="text-lg font-bold">
+        {#- CA-5 : le clic sur le projet ouvre sa vue détaillée (coque F02 par onglets). -#}
+        <a href="/usine/{{ carte.slug }}" class="text-accent hover:underline"
+           title="Ouvrir le détail du projet « {{ carte.slug }} » par onglets">{{ carte.slug }}</a>
+        {%- if carte.nom != carte.slug %}
+        <span class="ml-2 text-sm font-medium text-gris">{{ carte.nom }}</span>
+        {%- endif %}
+        {%- if carte.comptes.get("blocked", 0) %}
+        <span class="inline-flex items-center whitespace-nowrap rounded-full bg-orange-doux px-2 py-0.5 text-xs font-semibold text-orange">{{ carte.comptes.get("blocked") }} à débloquer (§8.4)</span>
+        {%- endif %}
+        {#- Compteurs par position — seuls les états peuplés sont indiqués (continuité E10) ;
+            blocked/completed/cancelled restent séparés de la barre de distribution (REC-002). -#}
+        {% for position, nombre in carte.comptes.items() if nombre %}
+        <span class="inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 font-semibold text-xs {% if position == 'blocked' %}bg-orange-doux text-orange{% elif position in ('completed', 'cancelled') %}bg-vert-doux text-vert{% else %}bg-fond text-gris{% endif %}">{{ position }} : {{ nombre }}</span>
+        {% endfor %}
+        {%- if carte.collisions %}
+        <span class="inline-flex items-center whitespace-nowrap rounded-full bg-rouge-doux px-2 py-0.5 text-xs font-semibold text-rouge"
+              title="Constats D31 d'identité en collision — signalés, jamais attribués arbitrairement">
+          {{ carte.collisions | length }} collision{{ "s" if carte.collisions | length > 1 else "" }} d'identité (D31)
+        </span>
+        {%- endif %}
+        {%- if carte.constats_ouverts %}
+        <span class="inline-flex items-center whitespace-nowrap rounded-full bg-orange-doux px-2 py-0.5 text-xs font-semibold text-orange">{{ carte.constats_ouverts }} constat{{ "s" if carte.constats_ouverts > 1 else "" }} persistant{{ "s" if carte.constats_ouverts > 1 else "" }} (D31)</span>
+        {%- endif %}
+        {%- if carte.runs_ouverts %}
+        <a href="/usine/{{ carte.slug }}/executions"
+           class="inline-flex items-center whitespace-nowrap rounded-full bg-fond px-2 py-0.5 text-xs font-semibold text-gris transition hover:text-accent"
+           title="Exécutions démarrées sans fin consignée (§8.5/D25)">
+          {{ carte.runs_ouverts | length }} exécution{{ "s" if carte.runs_ouverts | length > 1 else "" }} ouverte{{ "s" if carte.runs_ouverts | length > 1 else "" }}
+        </a>
+        {%- endif %}
+        {%- for gravite, nombre in carte.actives_par_gravite.items() if nombre %}
+        <a href="/usine/{{ carte.slug }}/alertes"
+           class="inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold {% if gravite == 'critique' %}bg-rouge-doux text-rouge{% elif gravite == 'avertissement' %}bg-orange-doux text-orange{% else %}bg-fond text-gris{% endif %}"
+           title="Alertes actives — gravité {{ gravite }} (D09)">{{ nombre }} {{ gravite }}</a>
+        {%- endfor %}
+      </h2>
+      {%- if carte.description %}
+      <p class="mt-1 text-sm text-gris">{{ carte.description }}</p>
       {%- endif %}
-      {% for poste in projet.repartition %}
-      <span class="inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 font-semibold text-xs {% if poste.position == 'blocked' %}bg-orange-doux text-orange{% elif poste.position in ('completed', 'cancelled') %}bg-vert-doux text-vert{% else %}bg-fond text-gris{% endif %}">{{ poste.position }} : {{ poste.nb }}</span>
-      {% endfor %}
-      {%- if projet.nb_constats %}
-      <span class="inline-flex items-center whitespace-nowrap rounded-full bg-orange-doux px-2 py-0.5 text-xs font-semibold text-orange">{{ projet.nb_constats }} constat{{ "s" if projet.nb_constats > 1 else "" }} persistant{{ "s" if projet.nb_constats > 1 else "" }} (D31)</span>
+      {%- if carte.motif_manifeste %}
+      <p class="mt-1 text-xs text-orange">{{ carte.motif_manifeste }}</p>
       {%- endif %}
-    </h2>
-    {#- Actions du projet regroupées à droite : Modifier (crayon) puis Supprimer (corbeille) -#}
+    </div>
+    {#- Actions du projet regroupées à droite : détail, Modifier (crayon), corbeille -#}
     <div class="flex flex-wrap items-center gap-2">
-      {%- if projet.racine %}
       {#- E11-F02 — point d'entrée du détail projet par onglets (coque + 4 vues) -#}
-      <a href="/usine/{{ projet.slug }}"
-         title="Détail du projet « {{ projet.slug }} » par onglets (E11-F02)"
+      <a href="/usine/{{ carte.slug }}"
+         title="Détail du projet « {{ carte.slug }} » par onglets (E11-F02)"
          class="inline-flex items-center rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-xs font-semibold text-accent shadow-sm transition hover:border-accent">
         Détail par onglets
       </a>
-      <a href="/usine/{{ projet.slug }}/modifier"
-         title="Modifier le projet « {{ projet.slug }} »"
+      <a href="/usine/{{ carte.slug }}/modifier"
+         title="Modifier le projet « {{ carte.slug }} »"
          class="inline-flex items-center gap-1.5 rounded-lg border border-ligne bg-carte px-2.5 py-1.5 text-xs font-semibold text-accent shadow-sm transition hover:border-accent">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.75" class="h-4 w-4 shrink-0" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82l-4.512.51.51-4.512 14.032-14.031Z" />
         </svg>
       </a>
-      {%- endif %}
-      {{ corbeille_suppression(projet.slug) }}
+      {{ corbeille_suppression(carte.slug) }}
     </div>
   </div>
-  {#- Répartition par état — seuls les états contenant des fonctionnalités sont
-      indiqués (teintes sémantiques : bloquée orange, terminaux verts) ; un projet
-      sans fonctionnalité n'affiche rien. Le détail vit dans l'écran projet. -#}
+  {%- if not carte.erreur_totale %}
+  {#- Barre de distribution — neuf étapes opérationnelles seulement (D03) ; la nature de
+      distribution (et non un taux de complétion) est rappelée sous la barre. Segments à
+      valeur nulle omis : un projet vide ne dessine rien (continuité E10). -#}
+  {% if carte.distribution.total %}
+  {#- Peinture identique à l'onglet Workflow F02 : palette publiée en variables CSS
+      (app.css), cyclée par segment — aucune classe Tailwind non compilée. -#}
+  {% set teintes = ["var(--accent)", "var(--vert)", "var(--orange)", "var(--rouge)", "var(--gris)"] %}
+  <div class="mt-4">
+    <div id="barre-distribution" class="flex h-3 w-full overflow-hidden rounded-full border border-ligne bg-fond"
+         role="img" aria-label="Distribution des éléments sur les étapes opérationnelles">
+      {% for segment in carte.distribution.operationnels if segment.valeur %}
+      <span data-position="{{ segment.position }}"
+            style="width: {{ segment.largeur_pct }}%; background: {{ teintes[loop.index0 % 5] }}"
+            class="h-full" title="{{ segment.libelle }} : {{ segment.valeur }}"></span>
+      {% endfor %}
+    </div>
+    <p class="mt-1.5 text-xs text-gris">Distribution sur les étapes opérationnelles — ce n'est
+      pas un taux de complétion (D03).</p>
+    <ul class="mt-0.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gris">
+      {% for segment in carte.distribution.operationnels if segment.valeur %}
+      <li class="inline-flex items-center gap-1.5">
+        <span class="inline-block h-2.5 w-2.5 rounded-sm"
+              style="background: {{ teintes[loop.index0 % 5] }}" aria-hidden="true"></span>
+        {{ segment.libelle }} : <strong class="text-encre">{{ segment.valeur }}</strong>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
   {% endif %}
+  {#- Nœuds structurels — compteurs séparés de la barre (REC-002/D03), ordre E10. -#}
+  {% if carte.structurels_populaires %}
+  <p id="noeuds-structurels" class="mt-2 text-xs text-gris">Nœuds structurels (séparés — D03) :
+    {%- for position, nombre in carte.structurels_populaires %}
+    {{ position }} : <strong>{{ nombre }}</strong>{{ " · " if not loop.last }}
+    {%- endfor %}</p>
+  {% endif %}
+  {#- Dernière activité métier — tête de la chronologie des quatre familles closes (F02). -#}
+  <p class="mt-3 text-xs text-gris">Dernière activité métier :
+    {%- if carte.derniere_activite %}
+    <code>{{ carte.derniere_activite.horodatage }}</code> [{{ carte.derniere_activite.famille }}]
+    {{ carte.derniere_activite.resume }}
+    {%- else %}
+    aucune activité consignée dans les quatre familles — le journal demeure la source
+    autoritaire.
+    {%- endif %}</p>
+  {#- Fraîcheur par source (§11) — horodatage UTC de relevé + motif franc le cas échéant. -#}
+  <p class="mt-1 text-xs text-gris">Relevé :
+    {%- for modele in carte.fraicheurs %}
+    <strong>{{ modele.source }}</strong> <code>{{ modele.lu_le }}</code>
+    {%- if modele.erreur %} <span class="{% if carte.perimee %}text-orange{% else %}text-rouge{% endif %}">— {{ modele.erreur }}</span>{% endif %}
+    {{ " · " if not loop.last }}
+    {%- endfor %}</p>
+  <p class="mt-2"><a href="/usine/{{ carte.slug }}/journal"
+     class="text-xs font-medium text-accent hover:underline">journal opérationnel (actions E10)</a></p>
+  {%- endif %}
+</section>
+{% endfor %}
+
+{#- Erreurs de registre (racine manquante, D44) — la corbeille reste proposée : c'est
+    précisément le cas d'entrée obsolète à retirer du registre (continuité E10). -#}
+{% for entree in erreurs_registre %}
+<section class="mb-5 rounded-xl border border-ligne bg-carte p-5 shadow-sm">
+  <div class="flex flex-wrap items-center gap-2">
+    <h2 class="text-lg font-bold">{{ entree.slug }}</h2>
+    {{ corbeille_suppression(entree.slug) }}
+  </div>
+  <p class="mt-3 rounded-lg border border-rouge/25 bg-rouge-doux px-4 py-3 text-sm font-medium text-rouge">{{ entree.erreur }}</p>
 </section>
 {% endfor %}
 

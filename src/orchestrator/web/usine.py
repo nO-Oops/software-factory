@@ -93,6 +93,7 @@ from orchestrator.features.squelette import creer_squelette
 from orchestrator.journal.ecrivain import EcrivainJournal
 from orchestrator.journal.evenements import CategorieJournal, horodatage_courant
 from orchestrator.pilote import jetons as pilote_jetons
+from orchestrator.pilote import lecture as pilote_lecture
 from orchestrator.pilote import qualite as pilote_qualite
 from orchestrator.workflows.activites import deplacer_fonctionnalite
 from orchestrator.workflows.commandes import (
@@ -577,40 +578,80 @@ def _donnees_projet(
 
 @router.get("/usine")
 def usine_tableau(request: Request) -> HTMLResponse:
-    """Fonctionnalités par position + motifs de non-admission (§4.2 — verdicts
-    recalculés D27, jamais stockés) + constats persistants (D31). Lecture seule : toute
-    mutation passe par un formulaire explicite (§4.2 — le glisser-déposer manuel
-    n'autorise jamais rien), chacun tracé (D16/D24)."""
-    reglages = _reglages_factory()
-    projets: list[dict[str, Any]] = []
-    for slug in sorted(reglages.projets):  # ordre déterministe (D27)
-        entree: dict[str, Any] = {
-            "slug": str(slug), "total": 0, "nb_bloquees": 0, "nb_constats": 0,
-            "repartition": []}
-        racine = _racine_projet(reglages, str(slug))
+    """E11-F01 — tableau de bord global : cartes complètes de tous les projets
+    inscrits dès l'ouverture de l'application.
+
+    Les compteurs dérivent des dossiers sous ``states/`` et ne sont jamais stockés
+    comme état métier ; la barre représente la distribution des neuf étapes
+    opérationnelles (D03), les nœuds structurels étant séparés ; collisions
+    d'identité, lectures partielles et sources indisponibles sont signalées —
+    aucune donnée ambiguë n'est attribuée arbitrairement (cahier F01 §4).
+    Lecture seule (CA-6) : aucun rafraîchissement ne touche un dossier, un
+    workflow ou une Recipe.
+    """
+    reglages = load_settings()
+    cartes: list[pilote_lecture.CarteProjet] = []
+    erreurs_registre: list[dict[str, str]] = []
+    for slug in sorted(reglages.factory.projets):  # ordre déterministe (D27)
+        identifiant = str(slug)
+        racine = _racine_projet(reglages.factory, identifiant)
         if racine is None:
-            entree["erreur"] = f"projet « {slug} » absent du registre ou racine manquante (D44)"
-            projets.append(entree)
+            erreurs_registre.append(
+                {
+                    "slug": identifiant,
+                    "erreur": (
+                        f"projet « {identifiant} » absent du registre ou racine manquante (D44)"
+                    ),
+                }
+            )
             continue
-        entree["racine"] = str(racine)
-        # Compteurs de synthèse uniquement — la liste des états, les constats et
-        # l'historique vivent dans l'écran projet (/usine/<slug>/journal).
+        erreur_filesystem = pilote_lecture.sonder_filesystem(racine)
+        if erreur_filesystem is not None:
+            # Source indisponible — repli sur la dernière carte connue marquée
+            # « périmée » (REC-003 / scénario 4) ; sans mémoire, carte « indisponible ».
+            memorisee = pilote_lecture.carte_memorisee(identifiant, erreur_filesystem)
+            cartes.append(
+                memorisee
+                if memorisee is not None
+                else pilote_lecture.carte_indisponible(identifiant, erreur_filesystem)
+            )
+            continue
         synthese = _donnees_projet(racine)
-        entree["total"] = synthese["total"]
-        entree["nb_bloquees"] = synthese["nb_bloquees"]
-        entree["nb_constats"] = len(synthese["constats"])
-        # Répartition par état — seuls les états peuplés sont indiqués ; un état à
-        # zéro fonctionnalité disparaît de la synthèse (projet vide : rien du tout).
-        entree["repartition"] = [
-            {"position": groupe["position"], "nb": len(groupe["membres"])}
-            for groupe in synthese["positions"] if groupe["membres"]
-        ]
-        projets.append(entree)
+        cartes.append(
+            pilote_lecture.construire_carte(
+                reglages, slug=identifiant, racine=racine, synthese=synthese
+            )
+        )
+
+    # Agrégats globaux — factuels uniquement : aucun libellé d'« état global »
+    # synthétisé n'est calculé (taxonomie restant à confirmer, conception §5.2 F01).
+    tick, motif_scans = pilote_lecture.dernier_scan(reglages)
+    agregats = {
+        "nb_projets": len(cartes) + len(erreurs_registre),
+        "nb_bloquees": sum(
+            int(carte.comptes.get(str(Position.BLOCKED), 0)) for carte in cartes
+        ),
+        # Ensemble clos des gravités D09 — les critiques attirent l'attention.
+        "critiques": sum(
+            int(carte.actives_par_gravite.get("critique", 0)) for carte in cartes
+        ),
+        "sources_en_echec": sum(
+            1
+            for carte in cartes
+            if carte.erreur_totale is not None
+            or any(modele.erreur is not None for modele in carte.fraicheurs)
+        ),
+        "actualise_le": horodatage_courant(),
+        "dernier_scan": tick,
+        "motif_scans": motif_scans,
+    }
     return templates.TemplateResponse(
         request,
         "usine/tableau.html",
         {
-            "projets": projets,
+            "cartes": cartes,
+            "erreurs_registre": erreurs_registre,
+            "agregats": agregats,
             # Bandeaux après 303 (pattern V1 — formulaires utilisables sans JavaScript).
             "info": request.query_params.get("info"),
             "erreur": request.query_params.get("erreur"),

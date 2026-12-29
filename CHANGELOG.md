@@ -9,6 +9,34 @@ révision (actuellement **0.39**).
 
 ### Ajouté
 
+- **E11 — lot 8 : tableau de bord global (E11-F01) — clôture de l'epic E11**. Route
+  ``GET /usine`` promue en accueil consolidé sur place (conception : « remplace l'agrégat
+  actuel » — aucune route nouvelle) : carte complète par projet inscrit. **Extension de
+  ``pilote/lecture.py``** : modèle ``CarteProjet`` (nom/description du manifeste V1 via le
+  lecteur officiel ``features.projet.lire_projet``, compteurs ×12 positions dérivés des
+  dossiers ``states/`` — jamais stockés comme état métier, barre de distribution D03 des
+  neuf étapes opérationnelles à segments nuls omis, nœuds structurels séparés REC-002,
+  exécutions ouvertes §8.5/D25 liées à la fiche F04, alertes actives par gravité D09,
+  collisions d'identité D31 signalées sans attribution arbitraire, dernière activité
+  métier, fraîcheur horodatée par source §11) ; ``sonder_filesystem`` sonde ``states/`` —
+  un dossier illisible ne devient jamais un zéro silencieux ; **mémoire éphémère** (ARB-11)
+  de la dernière carte réussie marquant « périmé » les données en cas d'échec avec son vrai
+  horodatage de relevé (REC-003/scénario 4), carte « indisponible » motivée sans mémoire
+  antérieure — aucun zéro fabriqué ; ``dernier_scan`` lit le flux F07 ``scans.jsonl``.
+  L'en-tête ne porte que des agrégats factuels (projets inscrits, blocages cumulés,
+  alertes critiques cumulées, sources en échec) et les trois horodatages distincts exigés
+  par le cahier F01 §4 (dernière actualisation, dernier scan, dernière activité métier) :
+  **aucun libellé d'« état global » synthétisé n'est calculé** — la taxonomie reste à
+  confirmer (conception §5.2 « taxonomie à confirmer »), elle est soumise au propriétaire
+  plutôt qu'inventée. Les constats des cartes sont assainis (fait daté seul, la clé vit
+  dans l'écran projet — doctrine E10). Lecture seule CA-6 prouvée par empreinte d'arbre
+  complète (SHA-256) avant/après deux visites. Formes E10 verrouillées par tests : corbeille
+  à confirmation explicite (§5.1/D44), formulaire d'intervalle (D26), silence du projet
+  vide, erreur de registre D44. 21 tests Tier 1 (simulation REC-003 par chmod restauré,
+  sonde injectée, remise à zéro de la mémoire par test) — suite complète portée à 1253
+  tests passés. **Epic E11 achevé en 8 lots (F01…F08), les 12 arbitrages du cahier §8
+  traduits en ADR-065…ADR-076.**
+
 - **E11 — lot 7 : détail projet et navigation par onglets (E11-F02)**. Coque projet
   ``GET /usine/{slug}`` (onglet par défaut Workflow) + ``GET /usine/{slug}/{onglet}``
   (ensemble clos workflow | fonctionnalites | activite | alertes — toute autre valeur
